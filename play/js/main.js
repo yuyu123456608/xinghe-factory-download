@@ -1173,6 +1173,12 @@ function update(dt, now) {
   }
   // 特效计时
   for (let i = G.effects.length - 1; i >= 0; i--) { G.effects[i].ttl -= dt; if (G.effects[i].ttl <= 0) G.effects.splice(i, 1); }
+  // 死亡倒计时每帧刷新，保证界面只显示整数秒且立刻反映当前秒数
+  const localDead = p && p.dead;
+  if (localDead) {
+    $('deathOverlay').classList.remove('hidden');
+    $('respawnText').textContent = `${Math.ceil(Math.max(0, p.respawn || 0))} 秒后在出生点重生`;
+  }
   // 每 0.25 秒刷新建造栏数量与 HUD
   buildRefreshTimer -= dt;
   if (buildRefreshTimer <= 0) { buildRefreshTimer = 0.35; updateHud(); if (G.modal === null) refreshBuildCounts(); }
