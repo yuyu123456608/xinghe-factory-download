@@ -14,6 +14,8 @@ const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PLAYER_COLORS = ['#4fa3ff', '#ffb84a', '#7ed36b', '#ff6b8a', '#c38cff', '#52d6d0', '#ff8b52', '#d9d95b'];
+export const RELOAD_TIME = 1.6; // 更换弹匣耗时（秒）
+export const INTERACT_RANGE = 8; // 拆除遗址 / 墓碑与客户端界面自动关闭的交互距离（格）
 
 // 确定性随机数，用于配方概率产物，保证同一存档回放一致
 function nextRand(state) {
@@ -348,7 +350,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     followers: [], lastUtility: 0,
     nests: [], nextEnemyId: 1,
     enemies: [], acidShots: [], nextShotId: 1, spitterAcc: 0, bots: [], circuits: [], blueprints: {},
-    signals: {}, effects: [], chat: [],
+    signals: {}, effects: [], deathMarkers: [], chat: [],
     tasks: { tracked: null, entries: {}, stats: { manualHarvest: {} } },
     fog: new Array(W * H).fill(0),
     victory: false, rocketsLaunched: 0, rocketPartsMax: 100,
@@ -684,8 +686,9 @@ export function addPlayer(state, id, name, colorIdx = 0) {
     id, name: String(name || '工程师').slice(0, 16), color: PLAYER_COLORS[colorIdx % PLAYER_COLORS.length],
     x: state.spawn.x, y: state.spawn.y, dir: 1, hp: 100, maxHp: 100,
     inv: { ...STARTER_KIT }, magazines: [], activeMagId: null, nextMagId: 1, ammoVersion: 2,
+    reloadLeft: 0, reloadTotal: 0, reloadMagId: null,
     equippedWeapon: 'pistol', armor: null, equipGrid: null, speedBonus: 1, nightVision: false, beltImmunity: false,
-    craftQueue: [], dead: false, respawn: 0,
+    craftQueue: [], dead: false, respawn: 0, spawnGuard: 0,
     cooldown: 0, lastHarvest: -10, lastDamage: -10, lastMsg: 0, kills: 0, joinedAt: state.time, online: true
   };
   for (const [type, count] of Object.entries(STARTER_MAGAZINE_COUNTS)) {
@@ -755,10 +758,17 @@ export function ensurePlayerMagazines(player) {
   }
   if (!player.equippedWeapon) player.equippedWeapon = 'pistol';
   if (player.armor === undefined) player.armor = null;
+  if (!Number.isFinite(player.reloadLeft)) player.reloadLeft = 0;
+  if (!Number.isFinite(player.reloadTotal)) player.reloadTotal = 0;
+  if (player.reloadMagId === undefined) player.reloadMagId = null;
+  if (!Number.isFinite(player.spawnGuard)) player.spawnGuard = 0;
   const fits = m => m && m.ammo > 0 && magazineFitsWeapon(player.equippedWeapon, m.type);
   if (!player.activeMagId || !player.magazines.some(m => m.id === player.activeMagId && fits(m))) {
     const mag = player.magazines.find(fits) || null;
     player.activeMagId = mag?.id || null;
+    if (player.reloadLeft > 0 && !player.magazines.some(m => m.id === player.reloadMagId && fits(m))) {
+      player.reloadLeft = 0; player.reloadTotal = 0; player.reloadMagId = null;
+    }
   }
 }
 // 武器与弹匣兼容性
@@ -786,6 +796,7 @@ export function addFullMagazine(player, type, ammo = null) {
 }
 export function getActiveMagazine(player) {
   if (!player || !Array.isArray(player.magazines)) return null;
+  if ((player.reloadLeft || 0) > 0) return null;
   const fits = m => m && m.ammo > 0 && magazineFitsWeapon(player.equippedWeapon, m.type);
   let mag = player.magazines.find(m => m.id === player.activeMagId && fits(m));
   if (!mag) {
@@ -794,10 +805,22 @@ export function getActiveMagazine(player) {
   }
   return mag;
 }
-export function selectPlayerMagazine(player, id) {
-  const mag = (player?.magazines || []).find(m => m.id === id && m.ammo > 0);
-  if (!mag || !magazineFitsWeapon(player.equippedWeapon, mag.type)) return false;
+function beginReloadForMag(player, mag) {
   player.activeMagId = mag.id;
+  player.reloadLeft = RELOAD_TIME;
+  player.reloadTotal = RELOAD_TIME;
+  player.reloadMagId = mag.id;
+}
+export function selectPlayerMagazine(player, id) {
+  if (!player || player.dead) return false;
+  const mag = (player.magazines || []).find(m => m.id === id && m.ammo > 0);
+  if (!mag || !magazineFitsWeapon(player.equippedWeapon, mag.type)) return false;
+  if ((player.reloadLeft || 0) > 0) {
+    if (player.reloadMagId === mag.id) return false;
+  } else if (player.activeMagId === mag.id) {
+    return false;
+  }
+  beginReloadForMag(player, mag);
   return true;
 }
 export function countPlayerMagazines(player, type = null) {
@@ -813,7 +836,12 @@ export function consumePlayerMagazines(player, type, count = 1) {
     const mag = candidates[0];
     if (!mag) return false;
     player.magazines = player.magazines.filter(m => m.id !== mag.id);
-    if (player.activeMagId === mag.id) player.activeMagId = player.magazines[0]?.id || null;
+    if (player.activeMagId === mag.id) {
+        if (player.reloadMagId === mag.id) { player.reloadLeft = 0; player.reloadTotal = 0; player.reloadMagId = null; }
+        const next = (player.magazines || []).find(m => m.ammo > 0 && magazineFitsWeapon(player.equippedWeapon, m.type));
+        if (next) beginReloadForMag(player, next);
+        else { player.activeMagId = null; player.reloadLeft = 0; player.reloadTotal = 0; player.reloadMagId = null; }
+      }
     need--;
   }
   return true;
@@ -991,6 +1019,9 @@ export function removeEntityById(state, id) {
   }
   if (BUILDINGS[e.type]?.vehicle) {
     for (const p of Object.values(state.players || {})) if (p && p.vehicleId === e.id) p.vehicleId = null;
+  }
+  if (BUILDINGS[e.type]?.tombstone && Array.isArray(state.deathMarkers)) {
+    state.deathMarkers = state.deathMarkers.filter(m => m.tombstoneId !== e.id && m.id !== e.id);
   }
   if (getTileMap(state).get(IDX(e.x, e.y)) === e.id) getTileMap(state).delete(IDX(e.x, e.y));
   delete state.entities[id];
@@ -1214,6 +1245,10 @@ export function shoot(state, player, tx, ty, events) {
     else { events.push({ type: 'sfx', name: 'empty', x: player.x, y: player.y }); player.cooldown = 0.25; return; }
   }
   const wdef = ITEMS[weapon] || {};
+  if ((player.reloadLeft || 0) > 0) {
+    player.cooldown = Math.max(player.cooldown || 0, 0.12);
+    return;
+  }
   const mag = getActiveMagazine(player);
   if (!mag) {
     events.push({ type: 'sfx', name: 'empty', x: player.x, y: player.y });
@@ -1226,7 +1261,8 @@ export function shoot(state, player, tx, ty, events) {
   if (mag.ammo <= 0) {
     player.magazines = player.magazines.filter(m => m.id !== mag.id);
     const next = player.magazines.find(m => m.ammo > 0 && magazineFitsWeapon(weapon, m.type));
-    player.activeMagId = next?.id || null;
+    if (next) beginReloadForMag(player, next);
+    else { player.activeMagId = null; player.reloadLeft = 0; player.reloadTotal = 0; player.reloadMagId = null; }
   }
   const cd = (wdef.cooldown || 0.25) / (1 + (getTechMods(state).gunSpeed[ammoDef.ammoCat || 'bullet'] || 0));
   player.cooldown = cd;
@@ -2522,6 +2558,18 @@ export function applyAction(state, playerId, a, events) {
       const e = entityAt(state, a.x, a.y);
       if (!e) return;
       const ruinDef = BUILDINGS[e.type]?.ruin ? BUILDINGS[e.type] : null;
+      const isTomb = !!BUILDINGS[e.type]?.tombstone;
+      if ((ruinDef || isTomb) && dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) {
+        events.push({ type: 'toast', text: ruinDef ? '距离遗址太远，无法拆除' : '距离墓碑太远，无法拆除', to: playerId });
+        return;
+      }
+      if (isTomb) {
+        const lost = invTotal(e.inv || {});
+        removeEntityById(state, e.id);
+        events.push({ type: 'toast', text: lost > 0 ? `已拆除墓碑，其中 ${lost} 件物品已销毁` : '已拆除墓碑', to: playerId });
+        events.push({ type: 'sfx', name: 'remove', x: a.x, y: a.y });
+        return;
+      }
       const ruinInv = ruinDef ? { ...(e.inv || {}) } : null;
       refundEntityToPlayer(e, p); removeEntityById(state, e.id);
       if (ruinDef) events.push({ type: 'toast', text: `已拆除${ruinDef.name}，回收：${taskRewardText(ruinInv)}`, to: playerId });
@@ -2531,8 +2579,26 @@ export function applyAction(state, playerId, a, events) {
     case 'remove-id': {
       const e = state.entities[a.id];
       if (!e) return;
+      const isTomb = !!BUILDINGS[e.type]?.tombstone;
+      if (isTomb && dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) {
+        events.push({ type: 'toast', text: '距离墓碑太远，无法拆除', to: playerId });
+        return;
+      }
+      if (isTomb) {
+        const lost = invTotal(e.inv || {});
+        removeEntityById(state, e.id);
+        events.push({ type: 'toast', text: lost > 0 ? `已拆除墓碑，其中 ${lost} 件物品已销毁` : '已拆除墓碑', to: playerId });
+        events.push({ type: 'sfx', name: 'remove', x: e.x, y: e.y });
+        return;
+      }
       refundEntityToPlayer(e, p); removeEntityById(state, e.id);
       events.push({ type: 'sfx', name: 'remove', x: e.x, y: e.y });
+      break;
+    }
+    case 'visit-tombstone': {
+      const e = state.entities[a.id];
+      if (!e || !BUILDINGS[e.type]?.tombstone) return;
+      if (Array.isArray(state.deathMarkers)) state.deathMarkers = state.deathMarkers.filter(m => m.tombstoneId !== e.id && m.id !== e.id);
       break;
     }
     case 'refuel-id': {
@@ -2794,6 +2860,7 @@ export function applyAction(state, playerId, a, events) {
     case 'deposit': {
       const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
       if (!e || e.ghost) return;
+      if (BUILDINGS[e.type]?.tombstone) { events.push({ type: 'toast', text: '墓碑不能存入物品', to: playerId }); return; }
       const item = a.item;
       if (isMagazineItem(item)) {
         // 弹匣在玩家身上单独按发数保存，存入时逐匣转移（优先给出剩余子弹少的弹匣）
@@ -2821,9 +2888,16 @@ export function applyAction(state, playerId, a, events) {
       const item = a.item;
       const want = clamp(Math.round(Number(a.count) || 1), 1, 5000);
       let got = 0;
-      if (def.chest || def.machine || def.reactor || def.rocketSilo || def.vehicle) got = takeFromContainer(e, item, want);
+      if (def.chest || def.machine || def.reactor || def.rocketSilo || def.vehicle || def.tombstone) got = takeFromContainer(e, item, want);
       if (got <= 0 && (def.reactor || def.rocketSilo || def.lab || def.turret) && e.inv?.[item] > 0) got = invRemove(e.inv, item, want);
-      if (got > 0) { givePlayerItem(p, item, got); events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y }); }
+      if (got > 0) {
+        givePlayerItem(p, item, got);
+        events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
+        if (def.tombstone && invTotal(e.inv || {}) <= 0) {
+          removeEntityById(state, e.id);
+          events.push({ type: 'toast', text: '墓碑里的物品已全部取回，墓碑消失', to: playerId });
+        }
+      }
       break;
     }
     case 'load-robot': {
@@ -2848,10 +2922,12 @@ export function applyAction(state, playerId, a, events) {
       if (!item || !ITEMS[item]?.gun) return;
       if (invCount(p.inv, item) <= 0) return;
       p.equippedWeapon = item;
+      p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null;
       const fits = m => m.ammo > 0 && magazineFitsWeapon(item, m.type);
       if (!p.magazines.some(m => m.id === p.activeMagId && fits(m))) {
         const mag = p.magazines.find(fits);
-        p.activeMagId = mag?.id || null;
+        if (mag) beginReloadForMag(p, mag);
+        else { p.activeMagId = null; p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null; }
       }
       events.push({ type: 'sfx', name: 'click' });
       break;
@@ -3304,14 +3380,33 @@ export function tickGame(state, dt, events) {
   updateHeatExchangers(state, dt, events);
 
   // 玩家
+  if (!Array.isArray(state.deathMarkers)) state.deathMarkers = [];
   for (const pid in state.players) {
     const p = state.players[pid];
     p.cooldown = Math.max(0, p.cooldown - dt);
     p.firing = Math.max(0, (p.firing || 0) - dt);
     if (p.dead) {
-      p.respawn -= dt;
-      if (p.respawn <= 0) { p.dead = false; p.hp = p.maxHp; p.x = state.spawn.x; p.y = state.spawn.y; events.push({ type: 'respawn', id: pid }); }
+      p.hp = 0;
+      p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null;
+      p.respawn = Math.max(0, (p.respawn || 0) - dt);
+      if (p.respawn <= 0) {
+        p.dead = false; p.hp = p.maxHp; p.x = state.spawn.x; p.y = state.spawn.y;
+        p.spawnGuard = 3; p.lastDamage = state.time;
+        events.push({ type: 'respawn', id: pid });
+      }
     } else {
+      if (p.spawnGuard > 0) p.spawnGuard = Math.max(0, p.spawnGuard - dt);
+      if (p.hp < 0) p.hp = 0;
+      if ((p.reloadLeft || 0) > 0) {
+        p.reloadLeft = Math.max(0, p.reloadLeft - dt);
+        if (p.reloadLeft <= 0) {
+          const fits = m => m && m.ammo > 0 && magazineFitsWeapon(p.equippedWeapon, m.type);
+          const mag = (p.magazines || []).find(m => m.id === p.reloadMagId && fits(m))
+            || (p.magazines || []).find(fits) || null;
+          p.activeMagId = mag?.id || null;
+          p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null;
+        }
+      }
       if (state.time - p.lastDamage > 5 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + 2 * dt);
     }
     updateCraftQueue(state, p, dt, events);
@@ -3793,8 +3888,80 @@ function killEnemy(state, en, byPlayerId, events) {
   events.push({ type: 'explosion', x: en.x, y: en.y, color: '#9fe86b', ttl: 0.35 });
   events.push({ type: 'sfx', name: 'kill' });
 }
+function mergeInvInto(dst, src) {
+  for (const [k, v] of Object.entries(src || {})) if (v > 0) invAdd(dst, k, v);
+}
+function deathMarkerFor(state, tombstoneId) {
+  if (!Array.isArray(state.deathMarkers)) state.deathMarkers = [];
+  return state.deathMarkers.find(m => m.tombstoneId === tombstoneId) || null;
+}
+function addDeathMarker(state, e, p) {
+  if (!Array.isArray(state.deathMarkers)) state.deathMarkers = [];
+  if (state.deathMarkers.some(m => m.tombstoneId === e.id)) return;
+  state.deathMarkers.push({ id: e.id, x: e.x, y: e.y, tombstoneId: e.id, name: p?.name || '', time: state.time });
+}
+function dropPlayerLootToTombstone(state, p) {
+  if (!p) return null;
+  ensurePlayerMagazines(p);
+  const loot = {};
+  for (const [k, v] of Object.entries(p.inv || {})) if (v > 0) loot[k] = (loot[k] || 0) + v;
+  for (const m of (p.magazines || [])) if (m && m.ammo > 0 && m.type) loot[m.type] = (loot[m.type] || 0) + 1;
+  if (p.armor) loot[p.armor] = (loot[p.armor] || 0) + 1;
+  if (Array.isArray(p.equipGrid?.items)) for (const it of p.equipGrid.items) if (it?.item) loot[it.item] = (loot[it.item] || 0) + 1;
+  // 清空玩家背包、弹匣、护甲与装备网格
+  p.inv = {};
+  p.magazines = []; p.activeMagId = null;
+  p.armor = null; p.equipGrid = null;
+  p.equippedWeapon = 'pistol';
+  p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null;
+  // 玩家在载具中死亡时先离开载具
+  if (p.vehicleId) {
+    const veh = state.entities[p.vehicleId];
+    if (veh && veh.driverId === p.id) veh.driverId = null;
+    p.vehicleId = null;
+  }
+  // 同一位置已有墓碑则合并
+  const tx0 = clamp(Math.floor(p.x), 0, W - 1), ty0 = clamp(Math.floor(p.y), 0, H - 1);
+  const same = entityAt(state, tx0, ty0);
+  if (same && same.type === 'tombstone') {
+    same.inv = same.inv || {};
+    mergeInvInto(same.inv, loot);
+    addDeathMarker(state, same, p);
+    return same;
+  }
+  let tx = tx0, ty = ty0, found = false;
+  if (!same && !isBlockedTerrain(terrainAt(state, tx0, ty0))) found = true;
+  if (!found) {
+    for (let r = 1; r <= 6 && !found; r++) {
+      for (let dy = -r; dy <= r && !found; dy++) {
+        for (let dx = -r; dx <= r && !found; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = tx0 + dx, y = ty0 + dy;
+          if (!inMap(x, y) || isBlockedTerrain(terrainAt(state, x, y))) continue;
+          const ent = entityAt(state, x, y);
+          if (!ent) { tx = x; ty = y; found = true; }
+          else if (ent.type === 'tombstone') {
+            ent.inv = ent.inv || {};
+            mergeInvInto(ent.inv, loot);
+            addDeathMarker(state, ent, p);
+            return ent;
+          }
+        }
+      }
+    }
+  }
+  if (!found) return null;
+  const tomb = addEntity(state, 'tombstone', tx, ty, 0);
+  if (!tomb) return null;
+  tomb.inv = loot;
+  tomb.ownerName = p.name || '';
+  tomb.ownerId = p.id || '';
+  addDeathMarker(state, tomb, p);
+  return tomb;
+}
 function damagePlayer(state, p, dmg, events, kind = 'physical') {
-  if (p.dead) return;
+  if (!p || p.dead) return;
+  if ((p.spawnGuard || 0) > 0) return;
   // 能量护盾先吸收伤害，每吸收 1 点伤害消耗 1 点护盾
   if (p.equipGrid && p.equipGrid.shield > 0) {
     const absorbed = Math.min(p.equipGrid.shield, dmg);
@@ -3804,10 +3971,12 @@ function damagePlayer(state, p, dmg, events, kind = 'physical') {
   }
   const armor = p.armor ? ITEMS[p.armor]?.armor?.[kind] : null;
   if (armor) dmg = Math.max(1, (dmg - (armor.decrease || 0)) * (1 - (armor.percent || 0) / 100));
-  dmg = Math.round(dmg);
-  p.hp -= dmg; p.lastDamage = state.time;
+  dmg = Math.max(0, Math.round(dmg));
+  p.hp = Math.max(0, p.hp - dmg); p.lastDamage = state.time;
   if (p.hp <= 0) {
-    p.hp = 0; p.dead = true; p.respawn = 3;
+    p.hp = 0; p.dead = true; p.respawn = 3; p.cooldown = 0.3; p.firing = 0;
+    p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null;
+    dropPlayerLootToTombstone(state, p);
     events.push({ type: 'player-dead', id: p.id, name: p.name });
     events.push({ type: 'sfx', name: 'hurt' });
   }
@@ -3832,12 +4001,12 @@ function updateSpitter(state, en, players, dt, events) {
   const spitCd = Math.max(1.4, 2.7 - evo * 0.8);
   const dmg = Math.round(9 + evo * 7);
   let targetP = null, bd = 1e9;
-  for (const p of players) { const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
+  for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
   let targetE = null, ed = 40;
   if (!targetP || (bd >= 42 && en.agg !== targetP.id)) {
     for (const id in state.entities) {
       const e = state.entities[id];
-      if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin) continue;
+      if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
       const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
       if (d < ed) { ed = d; targetE = e; }
     }
@@ -3890,7 +4059,7 @@ function impactAcid(state, s, events) {
   }
   if (s.targetE) {
     const e = state.entities[s.targetE];
-    if (e && !e.ghost && !e._removed) {
+    if (e && !e.ghost && !e._removed && !BUILDINGS[e.type]?.tombstone) {
       e.hp -= s.dmg;
       events.push({ type: 'acid-hit', x: s.tx, y: s.ty, id: e.id });
       if (e.hp <= 0) destroyStructure(state, e, events);
@@ -4138,12 +4307,12 @@ function updateCombat(state, dt, events) {
     en.cd = Math.max(0, en.cd - dt);
     if (en.kind === 'spitter') { updateSpitter(state, en, players, dt, events); continue; }
     let targetP = null, bd = 1e9;
-    for (const p of players) { const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
+    for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
     // 附近的建筑（墙/炮塔优先）会吸引火力
     let nearE = null, nd = 1.25;
     for (const id in state.entities) {
       const e = state.entities[id];
-      if (!e || e.ghost || e.type === 'train' || BUILDINGS[e.type]?.ruin) continue;
+      if (!e || e.ghost || e.type === 'train' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
       const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
       if (d < nd) { nd = d; nearE = e; }
     }
@@ -4163,7 +4332,7 @@ function updateCombat(state, dt, events) {
       let ed = 40;
       for (const id in state.entities) {
         const e = state.entities[id];
-        if (!e || e.ghost || e.type === 'rail' || BUILDINGS[e.type]?.ruin) continue;
+        if (!e || e.ghost || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
         const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
         if (d < ed) { ed = d; chaseEntity = e; tx = e.x + 0.5; ty = e.y + 0.5; }
       }
@@ -4188,7 +4357,7 @@ function updateCombat(state, dt, events) {
           if (chaseEntity.hp <= 0) destroyStructure(state, chaseEntity, events);
         }
       }
-    } else if (targetP && dd <= 0.95) {
+    } else if (targetP && !targetP.dead && dd <= 0.95) {
       if (en.cd <= 0) {
         en.cd = 1.0;
         damagePlayer(state, targetP, 8 + state.evolution * 6, events);
@@ -4226,6 +4395,7 @@ export function exportLightState(state) {
     entities: state.entities, nextId: state.nextId, players: state.players,
     research: state.research, unlockedRecipes: state.unlockedRecipes,
     nests: state.nests, nextEnemyId: state.nextEnemyId, enemies: state.enemies, acidShots: state.acidShots || [], bots: state.bots, followers: state.followers || [],
+    deathMarkers: state.deathMarkers || [],
     circuits: state.circuits, blueprints: state.blueprints, signals: state.signals,
     tasks,
     victory: state.victory, rocketsLaunched: state.rocketsLaunched,

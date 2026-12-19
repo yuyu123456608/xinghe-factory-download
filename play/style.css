@@ -305,6 +305,8 @@ body.touch-mode #rightDock { bottom: 132px; }
 .queue-row canvas { width: 24px; height: 24px; }
 .queue-row .q-bar { flex: 1; height: 6px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
 .queue-row .q-bar > div { height: 100%; background: var(--accent); }
+.queue-row .q-label { white-space: nowrap; }
+.queue-row .q-pct { min-width: 34px; text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 /* 科技树 */
 .tech-top { display: flex; align-items: center; gap: 14px; padding: 11px 13px; background: rgba(10, 17, 25, .65); border: 1px solid var(--line); border-radius: 11px; margin-bottom: 13px; flex-wrap: wrap; }
@@ -571,3 +573,47 @@ body.mobile-ui .inv-layout, body.mobile-ui .bp-layout { grid-template-columns: 1
 body.mobile-ui .task-list { grid-template-columns: 1fr; }
 body.mobile-ui .modal-card .btn, body.mobile-ui .modal-card button { min-height: 30px; }
 body.mobile-ui .modal-card input, body.mobile-ui .modal-card select { min-height: 30px; font-size: 13px; }
+
+/* 背包—建筑拖拽存取 */
+#rightDock.storage-wide { width: min(640px, calc(100vw - 24px)); }
+#inspector.storage-ui { min-height: 220px; }
+.storage-drag-tip { letter-spacing: 0; font-size: 10px; color: var(--muted); margin-left: 4px; font-weight: 400; }
+.storage-transfer-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start; }
+.storage-pane { border: 1px dashed rgba(120, 165, 205, .32); border-radius: 10px; padding: 8px; background: rgba(8, 14, 20, .45); display: flex; flex-direction: column; gap: 6px; min-height: 96px; min-width: 0; transition: border-color .12s, background .12s, box-shadow .12s; }
+.storage-pane-title { font-size: 11.5px; font-weight: 700; color: #dceaf6; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.storage-pane-title span { font-size: 9.5px; font-weight: 400; color: var(--muted); }
+.storage-slot-title { font-size: 10px; color: var(--muted); margin-top: 2px; }
+.transfer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 5px; max-height: 190px; overflow: auto; padding-right: 2px; align-content: start; }
+.transfer-item { display: flex; align-items: center; gap: 4px; padding: 4px 5px; border-radius: 7px; background: rgba(24, 35, 47, .78); border: 1px solid var(--line); color: #dfeaf4; font-size: 11px; min-width: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.transfer-item:hover { border-color: rgba(240, 182, 74, .55); background: rgba(34, 48, 62, .92); }
+.transfer-item canvas { width: 24px; height: 24px; flex: 0 0 auto; }
+.transfer-item .ti-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.transfer-item .ti-count { flex: 0 0 auto; color: #ffe4aa; font-size: 11px; }
+.transfer-item .btn.xs { padding: 1px 4px; font-size: 9.5px; min-height: 0; flex: 0 0 auto; }
+.transfer-item.transfer-dragging-src { opacity: .4; }
+.storage-pane.transfer-drop-active { border-color: #ffd166; background: rgba(240, 182, 74, .12); box-shadow: 0 0 0 1px rgba(255, 209, 102, .35) inset; }
+.storage-pane.transfer-drop-invalid { border-color: #ff8c7a; background: rgba(120, 30, 20, .14); }
+.transfer-drag-ghost { position: fixed; left: 0; top: 0; z-index: 200; pointer-events: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 8px; background: rgba(16, 26, 37, .97); border: 1px solid rgba(255, 209, 102, .7); color: #fff1d0; font-size: 12px; box-shadow: 0 8px 20px rgba(0, 0, 0, .5); white-space: nowrap; }
+.transfer-drag-ghost canvas { width: 22px; height: 22px; }
+body.transfer-dragging, body.transfer-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+
+body.mobile-ui #rightDock.storage-wide { left: max(6px, env(safe-area-inset-left)); right: max(6px, env(safe-area-inset-right)); top: 46px; bottom: 6px; width: auto; z-index: 28; padding: 4px; border-radius: 10px; background: rgba(7, 12, 18, .82); gap: 4px; }
+body.mobile-ui #rightDock.storage-wide #questTracker { display: none; }
+body.mobile-ui #rightDock.storage-wide #inspector { flex: 1 1 auto; max-height: none; }
+body.mobile-ui.storage-panel-open #touchControls { display: none; }
+body.mobile-ui .storage-drag-tip { display: block; margin: 1px 0 0; }
+body.mobile-ui .storage-transfer-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 5px; }
+body.mobile-ui .storage-pane { padding: 4px 5px; gap: 4px; min-height: 0; border-radius: 7px; }
+body.mobile-ui .storage-pane-title { font-size: 10px; }
+body.mobile-ui .storage-pane-title span { font-size: 8.5px; }
+body.mobile-ui .storage-slot-title { font-size: 9px; }
+body.mobile-ui .transfer-grid { max-height: 132px; grid-template-columns: repeat(auto-fill, minmax(106px, 1fr)); gap: 3px; }
+body.mobile-ui .transfer-item { padding: 2px 3px; font-size: 9.5px; gap: 2px; border-radius: 5px; }
+body.mobile-ui .transfer-item canvas { width: 18px; height: 18px; }
+body.mobile-ui .transfer-item .ti-name { font-size: 9px; }
+body.mobile-ui .transfer-item .ti-count { font-size: 9.5px; }
+body.mobile-ui .transfer-item .btn.xs { font-size: 8.5px; padding: 0 3px; }
+
+/* 弹匣汇总与换弹状态 */
+.mag-chip.reloading { border-color: #ff9f43; color: #ffe4b0; background: rgba(58, 36, 18, .92); box-shadow: 0 0 10px rgba(255, 159, 67, .28); }
+.mag-chip.reloading b { color: #ffd166; }

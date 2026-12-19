@@ -476,6 +476,7 @@ export class Renderer {
       case 'turret': this.drawTurret(ctx, e, o); break;
       case 'wall': this.drawWall(ctx, e, o); break;
       case 'ruin': this.drawRuin(ctx, e, o); break;
+      case 'tombstone': this.drawTombstone(ctx, e, o); break;
       case 'radar': this.drawRadar(ctx, e, o); break;
       case 'combinator': this.drawCombinator(ctx, e, o); break;
       case 'lamp': this.drawLamp(ctx, e, o); break;
@@ -884,6 +885,34 @@ export class Renderer {
     }
     if (e.hp < e.maxHp) { ctx.fillStyle = '#1b2026'; ctx.fillRect(-0.36, -0.48, 0.72, 0.05); ctx.fillStyle = '#ffab5e'; ctx.fillRect(-0.36, -0.48, 0.72 * Math.max(0, e.hp / e.maxHp), 0.05); }
     ctx.restore();
+  }
+  drawTombstone(ctx, e, o) {
+    const cx = e.x + 0.5, cy = e.y + 0.5;
+    const hasMarker = (this.game.state.deathMarkers || []).some(m => m.tombstoneId === e.id || m.id === e.id);
+    ctx.save(); ctx.translate(cx, cy);
+    // 坟土
+    ctx.fillStyle = '#352e27'; ctx.beginPath(); ctx.ellipse(0, 0.25, 0.4, 0.2, 0, 0, 6.283); ctx.fill();
+    ctx.fillStyle = '#4a4035'; ctx.beginPath(); ctx.ellipse(0, 0.2, 0.30, 0.13, 0, 0, 6.283); ctx.fill();
+    // 石碑主体
+    ctx.fillStyle = '#7e8791'; ctx.strokeStyle = '#30363d'; ctx.lineWidth = 0.045;
+    ctx.beginPath(); ctx.moveTo(-0.24, 0.26); ctx.lineTo(-0.24, -0.14); ctx.quadraticCurveTo(-0.24, -0.36, 0, -0.36); ctx.quadraticCurveTo(0.24, -0.36, 0.24, -0.14); ctx.lineTo(0.24, 0.26); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.beginPath(); ctx.moveTo(-0.2, -0.12); ctx.quadraticCurveTo(-0.2, -0.31, 0, -0.31); ctx.quadraticCurveTo(-0.04, -0.2, -0.1, -0.1); ctx.lineTo(-0.2, 0.2); ctx.closePath(); ctx.fill();
+    // 十字刻痕
+    ctx.strokeStyle = '#dfe5eb'; ctx.lineWidth = 0.055; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, -0.24); ctx.lineTo(0, 0.02); ctx.moveTo(-0.11, -0.13); ctx.lineTo(0.11, -0.13); ctx.stroke();
+    ctx.strokeStyle = 'rgba(20,24,28,.5)'; ctx.lineWidth = 0.02;
+    ctx.beginPath(); ctx.moveTo(0.05, -0.22); ctx.lineTo(0.12, -0.08); ctx.lineTo(0.07, 0.07); ctx.stroke();
+    // 破损底部阴影
+    ctx.fillStyle = 'rgba(16,18,22,.35)'; ctx.beginPath(); ctx.ellipse(0.02, 0.27, 0.28, 0.08, 0, 0, 6.283); ctx.fill();
+    ctx.restore();
+    if (hasMarker) {
+      // 未查看墓碑的世界内红叉提示
+      ctx.save(); ctx.translate(cx + 0.30, cy - 0.36);
+      ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = 0.075; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-0.11, -0.11); ctx.lineTo(0.11, 0.11); ctx.moveTo(0.11, -0.11); ctx.lineTo(-0.11, 0.11); ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 0.025; ctx.stroke();
+      ctx.restore();
+    }
   }
   drawRuin(ctx, e, o) {
     const def = BUILDINGS[e.type], kind = def.ruin?.kind || 'camp';
@@ -1507,7 +1536,7 @@ export class Renderer {
     // 资源变化过多时重建小地图
     this._miniTilesLeft = (this._miniTilesLeft ?? 0) - 1;
     // 实体
-    const colors = { belt: '#c9a53d', underground: '#c9a53d', splitter: '#d2b14c', inserter: '#e0bd59', chest: '#d6a15a', pipe: '#7da4c4', boiler: '#ffb05a', 'steam-engine': '#c5d0d8', 'solar-panel': '#4f8fe0', lab: '#7fb7ff', roboport: '#ffd166', 'assembling-machine-1': '#6fbf9a', 'assembling-machine-2': '#5fa8d8', 'assembling-machine-3': '#9a8cff', 'stone-furnace': '#c59a6a', 'steel-furnace': '#9fb3c5', 'electric-furnace': '#7cc2ff', 'ruin-camp': '#c8b678', 'ruin-workshop': '#b79b70', 'ruin-lab': '#8fc7cf' };
+    const colors = { belt: '#c9a53d', underground: '#c9a53d', splitter: '#d2b14c', inserter: '#e0bd59', chest: '#d6a15a', pipe: '#7da4c4', boiler: '#ffb05a', 'steam-engine': '#c5d0d8', 'solar-panel': '#4f8fe0', lab: '#7fb7ff', roboport: '#ffd166', 'assembling-machine-1': '#6fbf9a', 'assembling-machine-2': '#5fa8d8', 'assembling-machine-3': '#9a8cff', 'stone-furnace': '#c59a6a', 'steel-furnace': '#9fb3c5', 'electric-furnace': '#7cc2ff', 'ruin-camp': '#c8b678', 'ruin-workshop': '#b79b70', 'ruin-lab': '#8fc7cf', 'tombstone': '#e2e7ec' };
     for (const id in st.entities) {
       const e = st.entities[id]; if (e.ghost) continue;
       if (e.type === 'rail') { ctx.fillStyle = '#9da8b2'; ctx.fillRect(e.x * sx, e.y * sy, Math.ceil(sx), Math.ceil(sy)); }
@@ -1528,5 +1557,16 @@ export class Renderer {
     const cam = this.game.camera, z = this.game.zoom;
     const vw = window.innerWidth / (TILE * z) * sx, vh = window.innerHeight / (TILE * z) * sy;
     ctx.strokeStyle = 'rgba(170,225,255,.8)'; ctx.lineWidth = 1.2; ctx.strokeRect(cam.x * sx - vw / 2, cam.y * sy - vh / 2, vw, vh);
+    // 死亡地点红叉（点击对应墓碑后消除）
+    for (const m of st.deathMarkers || []) {
+      const mx = (m.x + 0.5) * sx, my = (m.y + 0.5) * sy;
+      const r = Math.max(4.5, Math.min(w, h) * 0.04);
+      ctx.save(); ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = Math.max(3.6, r * 0.62);
+      ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
+      ctx.strokeStyle = '#ff2d2d'; ctx.lineWidth = Math.max(2.2, r * 0.36);
+      ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
+      ctx.restore();
+    }
   }
 }

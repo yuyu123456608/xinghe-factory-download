@@ -229,6 +229,41 @@ function onSnapshot(s) {
   }
   G.lastSnapshotTime = performance.now();
   liveUpdateTasksUI();
+  liveUpdateCraftUI();
+}
+// 手搓队列实时刷新：进度条随快照更新；某件完成（数量变化）时软重绘背包并保留滚动与搜索焦点
+function liveUpdateCraftUI() {
+  if (G.modal !== 'inventory') return;
+  const body = $('modalBody'); if (!body) return;
+  const p = localPlayer();
+  const q = p?.craftQueue || [];
+  const box = body.querySelector('.queue-box');
+  const sig = q.map(j => j.recipe + ':' + j.count).join('|');
+  if ((q.length && !box) || sig !== G._craftQueueSig) {
+    const st = body.scrollTop;
+    const active = document.activeElement;
+    const activeId = active?.id === 'invSearchInput' ? active.id : '';
+    const selStart = activeId ? active.selectionStart : 0;
+    const selEnd = activeId ? active.selectionEnd : 0;
+    renderModal('inventory'); hydrateIcons(body);
+    body.scrollTop = st;
+    if (activeId) {
+      const el = $(activeId);
+      if (el) { el.focus(); try { el.setSelectionRange(selStart, selEnd); } catch (e) { /* ignore */ } }
+    }
+    return;
+  }
+  if (!q.length) return;
+  const rows = box.querySelectorAll('.queue-row');
+  if (rows.length !== q.length) return;
+  for (let i = 0; i < q.length; i++) {
+    const j = q[i], r = RECIPES[j.recipe]; if (!r) continue;
+    const row = rows[i]; if (!row) continue;
+    const pct = clamp(j.progress / r.time * 100, 0, 100);
+    const bar = row.querySelector('.q-bar > div'); if (bar) bar.style.width = pct.toFixed(1) + '%';
+    const pctEl = row.querySelector('.q-pct'); if (pctEl) pctEl.textContent = Math.floor(pct) + '%';
+    const lab = row.querySelector('.q-label'); if (lab) { const t = `${r.name} ×${j.count}`; if (lab.textContent !== t) lab.textContent = t; }
+  }
 }
 function onRoomClosed(reason) {
   toast(reason || '房间已关闭', 'warn');
@@ -238,7 +273,8 @@ function returnToLobby() {
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null;
   $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden');
-  $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden');
+  $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden'); $('inspector').classList.remove('storage-ui');
+  document.body.classList.remove('storage-panel-open', 'transfer-dragging'); $('rightDock')?.classList.remove('storage-wide');
   $('questTracker')?.classList.add('hidden'); G._trackerSig = '';
   $('chatInputRow').classList.add('hidden');
   wsSend({ t: 'list-saves' });
@@ -324,7 +360,7 @@ function handleEvent(ev) {
       $('victoryStats').textContent = `你的工厂成功发射了第 ${(G.state?.rocketsLaunched || 1)} 枚火箭！\n建筑 ${st.buildingsBuilt || 0} 座 · 生产物品 ${fmtNum(st.itemsProduced || 0)} 个 · 完成科技 ${st.researchDone || 0} 项 · 击杀虫族 ${st.enemiesKilled || 0} 只`;
       $('victoryOverlay').classList.remove('hidden'); playSound('victory'); break;
     }
-    case 'player-dead': if (ev.id === G.playerId) { $('deathOverlay').classList.remove('hidden'); } toast(`${ev.name} 被虫族击倒了`, 'bad'); break;
+    case 'player-dead': if (ev.id === G.playerId) { closeInspector(); $('deathOverlay').classList.remove('hidden'); } toast(`${ev.name} 被虫族击倒了`, 'bad'); break;
     case 'respawn': if (ev.id === G.playerId) { $('deathOverlay').classList.add('hidden'); G.localPos = { x: G.state.spawn.x, y: G.state.spawn.y }; G.cameraLocked = false; playSound('respawn'); toast('已在出生点重生', 'good'); } break;
   }
 }
@@ -514,23 +550,28 @@ function updateHud(force = false) {
   const mags = Array.isArray(p.magazines) ? p.magazines.filter(m => m.ammo > 0) : [];
   const activeMag = mags.find(m => m.id === p.activeMagId) || mags[0] || null;
   const hasPistol = (p.inv?.pistol || 0) > 0;
+  const reloadLeft = Math.max(0, Number(p.reloadLeft) || 0);
+  const reloading = reloadLeft > 0;
   $('ammoText').textContent = !hasPistol ? '未携带手枪'
-    : activeMag ? `${activeMag.ammo}/${ITEMS[activeMag.type]?.mag || 0} 发 · ${mags.length} 个弹匣` : '无弹匣';
+    : reloading ? `换弹中 ${reloadLeft.toFixed(1)} 秒 · 共 ${mags.length} 个弹匣`
+    : activeMag ? `${activeMag.ammo}/${ITEMS[activeMag.type]?.mag || 0} 发 · 共 ${mags.length} 个弹匣` : '无弹匣';
   const strip = $('magStrip');
   if (strip) {
-    const sig = (hasPistol ? 'p' : 'n') + '|' + (activeMag?.id || '') + '|' + mags.map(m => `${m.id}:${m.type}:${m.ammo}`).join(',');
+    const reloadSig = reloading ? Math.ceil(reloadLeft * 10) : 0;
+    const sig = (hasPistol ? 'p' : 'n') + '|' + mags.length + '|' + reloadSig;
     if (G._magStripSig !== sig) {
       G._magStripSig = sig;
       if (!hasPistol) strip.innerHTML = '<span class="mag-empty">需要手枪才能射击</span>';
       else if (!mags.length) strip.innerHTML = '<span class="mag-empty">没有弹匣，按 E 打开背包手搓普通弹匣</span>';
-      else strip.innerHTML = mags.map(m => { const it = ITEMS[m.type]; const cap = it?.mag || 0; const pct = clamp(m.ammo / cap * 100, 0, 100); return `<span class="mag-chip ${m.id === activeMag?.id ? 'active' : ''} ${m.type === 'piercing-rounds-magazine' ? 'piercing' : ''}" title="${escapeHTML(it?.name || m.type)} ${m.ammo}/${cap} 发${m.id === activeMag?.id ? '（当前）' : ''}"><b>${m.ammo}</b>/${cap}<i style="width:${pct}%"></i></span>`; }).join('');
+      else if (reloading) strip.innerHTML = `<span class="mag-chip active reloading" title="正在更换弹匣"><b>弹匣 ×${mags.length}</b> · 换弹 ${reloadLeft.toFixed(1)}s</span>`;
+      else strip.innerHTML = `<span class="mag-chip active" title="当前共有 ${mags.length} 个弹匣"><b>弹匣 ×${mags.length}</b></span>`;
     }
   }
   $('killText').textContent = p.kills || 0;
   $('onlineCount').textContent = Object.values(st.players).filter(q => q.online !== false).length;
   $('btnSave').style.display = G.host ? '' : 'none';
   liveUpdateTasksUI();
-  if (p.dead) { $('deathOverlay').classList.remove('hidden'); $('respawnText').textContent = `${Math.max(0, p.respawn || 0).toFixed(1)} 秒后在出生点重生`; }
+  if (p.dead) { $('deathOverlay').classList.remove('hidden'); $('respawnText').textContent = `${Math.ceil(Math.max(0, p.respawn || 0))} 秒后在出生点重生`; }
   if (G.modal === null) { /* 建造栏数量在快照时低频更新 */ }
 }
 let buildRefreshTimer = 0;
@@ -592,7 +633,18 @@ function updateTooltip() {
 }
 
 // ── 输入事件 ────────────────────────────────────────────────
-function isTyping() { const ae = document.activeElement; return ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT'); }
+function isTyping() {
+  const ae = document.activeElement; if (!ae) return false;
+  if (ae.isContentEditable) return true;
+  if (ae.tagName === 'TEXTAREA') return true;
+  if (ae.tagName === 'INPUT') {
+    const t = (ae.type || 'text').toLowerCase();
+    // 复选框、滑块、单选等不是文字输入，不应阻止 WASD 移动
+    return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file'].includes(t);
+  }
+  // 下拉框选择完成后也不应卡住移动；方向键在 keydown 里会先把焦点移开
+  return false;
+}
 function inModal() { return G.modal !== null; }
 function updateMouseFromEvent(e) {
   G.mouse.sx = e.clientX; G.mouse.sy = e.clientY;
@@ -710,6 +762,11 @@ function initInput() {
     }
     if (G.modal) return;
     if (isTyping()) return;
+    // 下拉框/复选框保留了焦点时，直接开始移动并释放焦点
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'SELECT' || ae.tagName === 'BUTTON' || (ae.tagName === 'INPUT' && ['checkbox', 'radio', 'range'].includes((ae.type || '').toLowerCase())))) {
+      try { ae.blur(); } catch (_) { /* ignore */ }
+    }
     const k = e.code;
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
       G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
@@ -961,8 +1018,14 @@ function update(dt, now) {
   // 每 0.25 秒刷新建造栏数量与 HUD
   buildRefreshTimer -= dt;
   if (buildRefreshTimer <= 0) { buildRefreshTimer = 0.35; updateHud(); if (G.modal === null) refreshBuildCounts(); }
+  // 检视面板：目标被移除或离目标过远时自动关闭
+  if (G.inspectorId) {
+    const ent = G.state.entities[G.inspectorId];
+    if (!ent) closeInspector();
+    else if (entityInteractDistance(ent) > UI_CLOSE_RANGE) { closeInspector(); toast('离目标太远，界面已自动关闭'); }
+  }
   // 检视面板低频刷新（不在输入时）
-  if (G.inspectorId && now - G.lastInspector > 0.55) {
+  if (G.inspectorId && !G._draggingTransfer && now - G.lastInspector > 0.55) {
     G.lastInspector = now;
     if (!G.state.entities[G.inspectorId]) closeInspector();
     else if (!inspectorHasFocus()) renderInspector();
@@ -992,11 +1055,34 @@ function frame(nowMs) {
 }
 
 // ── 检视面板 ────────────────────────────────────────────────
+const UI_CLOSE_RANGE = 8;
 function closeInspector() {
+  cancelTransferDrag(false);
+  const ae = document.activeElement;
+  if (ae && $('inspector').contains(ae) && typeof ae.blur === 'function') ae.blur();
   G.inspectorId = null; $('inspector').classList.add('hidden');
+  $('inspector').classList.remove('storage-ui');
+  $('rightDock')?.classList.remove('storage-wide');
+  document.body.classList.remove('storage-panel-open', 'transfer-dragging');
+}
+function entityInteractDistance(e) {
+  const lp = G.localPos || localPlayer();
+  if (!lp || !e) return 0;
+  return Math.hypot(lp.x - (e.x + 0.5), lp.y - (e.y + 0.5));
 }
 function selectInspector(id) {
+  const e = G.state?.entities?.[id];
+  if (!e) return;
+  if (entityInteractDistance(e) > UI_CLOSE_RANGE) {
+    toast('距离太远，无法打开界面', 'bad');
+    return;
+  }
   G.inspectorId = id; $('inspector').classList.remove('hidden'); G.lastInspector = 0; renderInspector(); playSound('click');
+  if (e.type === 'tombstone') {
+    action({ type: 'visit-tombstone', id: e.id });
+    if (Array.isArray(G.state.deathMarkers)) G.state.deathMarkers = G.state.deathMarkers.filter(m => m.tombstoneId !== e.id && m.id !== e.id);
+    if (G.renderer && G.minimapOn) G.renderer.drawMinimap($('minimap'));
+  }
 }
 function inspectorHasFocus() {
   const ae = document.activeElement;
@@ -1040,26 +1126,124 @@ function recipeSelectHTML(e, def) {
   const cur = e.recipe || '';
   return `<div class="insp-field"><span>生产配方</span><select data-field="recipe"><option value="">— 不生产 —</option>${list.map(r => `<option value="${r.id}" ${cur === r.id ? 'selected' : ''}>${escapeHTML(r.name)}（${r.time}秒）</option>`).join('')}</select></div>`;
 }
-function storageContentsHTML(e) {
+function invEntriesOf(inv) {
+  return Object.entries(inv || {}).filter(([, v]) => v > 0)
+    .sort((a, b) => (ITEMS[a[0]]?.name || a[0]).localeCompare(ITEMS[b[0]]?.name || b[0], 'zh'));
+}
+function transferBackpackEntries() {
+  const p = localPlayer();
+  const counts = {};
+  for (const [k, v] of Object.entries(p?.inv || {})) if (v > 0) counts[k] = (counts[k] || 0) + v;
+  for (const m of (p?.magazines || [])) if (m.ammo > 0) counts[m.type] = (counts[m.type] || 0) + 1;
+  return Object.entries(counts).sort((a, b) => (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || '', 'zh'));
+}
+function buildingHasStoragePanel(e) {
+  const def = BUILDINGS[e?.type];
+  if (!def || e.ghost || def.ruin) return false;
+  return !!(def.chest || def.vehicle || def.machine || def.lab || def.turret || def.reactor || def.rocketSilo
+    || def.roboport || def.burner || def.inserter?.fuel || def.tombstone || e.type === 'train');
+}
+function buildingCanAcceptTransfer(e, item) {
   const def = BUILDINGS[e.type];
-  const total = {};
-  const add = inv => { for (const [k, v] of Object.entries(inv || {})) if (v > 0) total[k] = (total[k] || 0) + v; };
-  if (def.machine || def.reactor || def.rocketSilo) add(e.out);
-  if (def.chest || def.vehicle || def.machine || def.lab || def.turret || def.reactor || def.rocketSilo) add(e.inv);
-  const entries = Object.entries(total);
-  if (!entries.length) return '<span class="muted small">里面没有物品。</span>';
-  return `<div class="inv-chips">${entries.map(([k, v]) => `<span class="inv-chip">${itemIconHTML(k, 20)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b><button class="btn xs" data-act="withdraw-item" data-item="${k}">取出</button></span>`).join('')}</div>`;
+  if (!def || e.ghost) return { ok: false, msg: '这个建筑不能存放物品' };
+  if (def.tombstone) return { ok: false, msg: '墓碑不能存入物品，只能取出里面的装备' };
+  if (def.roboport) {
+    return (item === 'logistic-robot' || item === 'construction-robot')
+      ? { ok: true, kind: 'robot' }
+      : { ok: false, msg: '机器人指令中心只接收物流机器人和建设机器人' };
+  }
+  if ((ITEMS[item]?.fuel || 0) > 0 && (def.burner || def.inserter?.fuel || e.type === 'train')) {
+    return { ok: true, kind: 'fuel' };
+  }
+  if (def.chest || def.vehicle) return { ok: true, kind: 'item' };
+  if (def.turret) {
+    const allowed = [def.turret.ammo, def.turret.ammo2, def.turret.ammo3].filter(Boolean);
+    return allowed.includes(item)
+      ? { ok: true, kind: 'item' }
+      : { ok: false, msg: `${def.name}只接收适配弹药：${allowed.map(k => ITEMS[k]?.name || k).join('、')}` };
+  }
+  if (e.type === 'lab') {
+    return ITEMS[item]?.cat === 'science'
+      ? { ok: true, kind: 'item' }
+      : { ok: false, msg: '研究中心只接收科技包' };
+  }
+  if (def.reactor) {
+    return item === 'uranium-fuel-cell'
+      ? { ok: true, kind: 'item' }
+      : { ok: false, msg: '核反应堆只接收铀燃料棒' };
+  }
+  if (def.rocketSilo && item === 'satellite') return { ok: true, kind: 'item' };
+  if (def.machine) {
+    if (!e.recipe) return { ok: false, msg: '请先在检视面板选择生产配方，再存入原料' };
+    const r = RECIPES[e.recipe];
+    const ing = r?.ingredients?.find(g => g.item === item && !ITEMS[g.item]?.fluid);
+    if (!ing) return { ok: false, msg: '该物品不是当前配方的原料' };
+    if ((e.inv?.[item] || 0) >= ing.count * 10) return { ok: false, msg: '这种原料已经存满（上限为本次配方需求的 10 倍）' };
+    return { ok: true, kind: 'item' };
+  }
+  if (e.type === 'train') return { ok: false, msg: '列车只能拖入燃料' };
+  return { ok: false, msg: '这个建筑不能存放物品' };
 }
 function storageTransferHTML(e, hint = '') {
-  const p = localPlayer();
-  const counts = { ...(p?.inv || {}) };
-  for (const m of (p?.magazines || [])) if (m.ammo > 0) counts[m.type] = (counts[m.type] || 0) + 1;
-  const options = Object.entries(counts).filter(([, v]) => v > 0)
-    .sort((a, b) => (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || '', 'zh'))
-    .map(([k, v]) => `<option value="${k}">${escapeHTML(ITEMS[k]?.name || k)}（背包 ${v}）</option>`).join('');
-  return `<div class="insp-section"><div class="insp-section-title">存取物品</div>
-    <div class="cond-row" style="grid-template-columns:1fr 64px auto"><select id="depositItemSelect">${options || '<option value="">背包是空的</option>'}</select><input id="depositCountInput" type="number" min="1" value="10"><button class="btn sm accent" data-act="deposit-item">存入</button></div>
-    ${storageContentsHTML(e)}${hint ? `<div class="muted small">${hint}</div>` : ''}</div>`;
+  const def = BUILDINGS[e.type] || {};
+  const isTomb = !!def.tombstone;
+  const backpackEntries = transferBackpackEntries();
+  const backpackHTML = backpackEntries.length
+    ? `<div class="transfer-grid">${backpackEntries.map(([k, v]) => `<div class="transfer-item" data-drag-from="inv" data-item="${escapeHTML(k)}" title="${escapeHTML(ITEMS[k]?.name || k)} ×${v} · 拖到左侧存入">${itemIconHTML(k, 24)}<span class="ti-name">${escapeHTML(ITEMS[k]?.name || k)}</span><b class="ti-count">×${v}</b></div>`).join('')}</div>`
+    : '<div class="muted small">背包是空的。</div>';
+  const chipsOut = entries => entries.length
+    ? `<div class="transfer-grid">${entries.map(([k, v]) => `<div class="transfer-item" data-drag-from="ent" data-item="${escapeHTML(k)}" title="${escapeHTML(ITEMS[k]?.name || k)} ×${v} · 拖到右侧背包取出">${itemIconHTML(k, 24)}<span class="ti-name">${escapeHTML(ITEMS[k]?.name || k)}</span><b class="ti-count">×${v}</b><button class="btn xs" data-act="withdraw-item" data-item="${escapeHTML(k)}">取出</button></div>`).join('')}</div>`
+    : '';
+  const chipsPlain = entries => entries.length
+    ? `<div class="inv-chips">${entries.map(([k, v]) => `<span class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b></span>`).join('')}</div>`
+    : '';
+  let slotHTML = '';
+  if (def.roboport) {
+    const rc = e.robotCounts || { logistic: 0, construction: 0 };
+    slotHTML = `<div class="storage-slot-title">已装入机器人</div><div class="inv-chips"><span class="inv-chip">${itemIconHTML('logistic-robot', 22)}<span>物流机器人</span><b>×${rc.logistic || 0}</b></span><span class="inv-chip">${itemIconHTML('construction-robot', 22)}<span>建设机器人</span><b>×${rc.construction || 0}</b></span></div><div class="muted small">把物流机器人或建设机器人从右侧背包拖到这里装入。</div>`;
+  } else if (def.machine && !def.rocketSilo) {
+    const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
+    if (inE.length) slotHTML += `<div class="storage-slot-title">输入原料（随配方消耗）</div>${chipsPlain(inE)}`;
+    if (outE.length) slotHTML += `<div class="storage-slot-title">输出成品（可拖回背包取出）</div>${chipsOut(outE)}`;
+    if (!inE.length && !outE.length) slotHTML += `<div class="muted small">${def.burner ? '把燃料或当前配方原料从右侧背包拖到这里。' : '把当前配方原料从右侧背包拖到这里。'}</div>`;
+    if (def.burner) slotHTML += `<div class="insp-row"><span>燃料槽</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}`;
+  } else if (def.reactor) {
+    const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
+    if (inE.length) slotHTML += `<div class="storage-slot-title">燃料槽（可拖回背包）</div>${chipsOut(inE)}`;
+    if (outE.length) slotHTML += `<div class="storage-slot-title">乏燃料（可拖回背包）</div>${chipsOut(outE)}`;
+    if (!inE.length && !outE.length) slotHTML += '<div class="muted small">把铀燃料棒从右侧背包拖到这里。</div>';
+  } else if (def.tombstone) {
+    const invE = invEntriesOf(e.inv);
+    slotHTML = invE.length
+      ? `<div class="storage-slot-title">死亡掉落装备（可拖回背包取出）</div>${chipsOut(invE)}`
+      : '<div class="muted small">墓碑已经空了。</div>';
+  } else if (def.chest || def.vehicle || e.type === 'lab' || def.turret || def.rocketSilo) {
+    const invE = invEntriesOf(e.inv);
+    const emptyText = def.chest ? '箱子是空的，把右侧背包物品拖到这里。'
+      : def.vehicle ? '载具物品栏是空的，把弹匣、弹药、燃料或设备从右侧背包拖到这里。'
+      : e.type === 'lab' ? '研究中心里还没有科技包，把科技包从右侧背包拖到这里。'
+      : def.turret ? '没有备用弹匣，把适配弹药从右侧背包拖到这里。'
+      : '发射井里还没有卫星，把卫星从右侧背包拖到这里。';
+    slotHTML = invE.length ? `<div class="storage-slot-title">内部物品（可拖回背包取出）</div>${chipsOut(invE)}` : `<div class="muted small">${emptyText}</div>`;
+  } else if (def.burner || def.inserter?.fuel || e.type === 'train') {
+    const pct = Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100);
+    slotHTML = `<div class="insp-row"><span>燃料槽</span><b>${pct}%</b></div>${progressHTML(pct)}<div class="muted small">把煤炭、木材等可燃物从右侧背包拖到这里。</div>`;
+  } else {
+    slotHTML = '<div class="muted small">这个建筑没有可存取的物品。</div>';
+  }
+  return `<div class="insp-section storage-transfer"><div class="insp-section-title">${isTomb ? '墓碑内物品' : '存取物品'} <span class="storage-drag-tip">${isTomb ? '拖拽左侧装备到右侧背包即可取回，墓碑不能存入物品' : '拖拽右侧背包物品到建筑即可存入，拖回右侧背包即可取出'}</span></div>
+    <div class="storage-transfer-grid">
+      <div class="storage-pane building-pane" data-drop-zone="building">
+        <div class="storage-pane-title">${escapeHTML(def.name || '建筑')}存储</div>
+        ${slotHTML}
+      </div>
+      <div class="storage-pane backpack-pane" data-drop-zone="backpack">
+        <div class="storage-pane-title">背包 <span>${isTomb ? '拖回这里取回装备' : '拖到左侧存入'}</span></div>
+        ${backpackHTML}
+      </div>
+    </div>
+    ${hint ? `<div class="muted small">${hint}</div>` : ''}
+  </div>`;
 }
 function equipmentGridHTML(holder, cat, holderId = '') {
   const p = localPlayer();
@@ -1106,15 +1290,28 @@ function renderInspector() {
   const def = BUILDINGS[e.type]; if (!def) { closeInspector(); return; }
   const p = localPlayer();
   const isGhost = !!e.ghost;
+  const storagePanel = buildingHasStoragePanel(e);
+  $('inspector').classList.toggle('storage-ui', storagePanel);
+  $('rightDock')?.classList.toggle('storage-wide', storagePanel);
+  document.body.classList.toggle('storage-panel-open', storagePanel);
   $('inspectorTitle').textContent = isGhost ? `蓝图：${ITEMS[def.item]?.name || def.name}` : def.name;
   let html = '';
   // 顶部概览
-  const icon = def.item ? itemIconHTML(def.item, 44) : '<div style="width:44px;height:44px;border-radius:9px;background:linear-gradient(145deg,#625d50,#2e2a24);display:grid;place-items:center;font-size:22px;border:1px solid rgba(160,145,110,.35)">⌂</div>';
+  const icon = def.tombstone ? '<div style="width:44px;height:44px;border-radius:9px;background:linear-gradient(145deg,#646d77,#2c3238);display:grid;place-items:center;font-size:24px;border:1px solid rgba(190,205,220,.35)">🪦</div>' : def.item ? itemIconHTML(def.item, 44) : '<div style="width:44px;height:44px;border-radius:9px;background:linear-gradient(145deg,#625d50,#2e2a24);display:grid;place-items:center;font-size:22px;border:1px solid rgba(160,145,110,.35)">⌂</div>';
   const stateLine = isGhost ? '等待建设机器人' : (e.working ? '<span class="status-dot on"></span>运行中' : '<span class="status-dot"></span>待机');
   const powerLine = def.electric && !isGhost ? `${(e.sat ?? 1) > 0.05 ? '<span class="status-dot on"></span>' : '<span class="status-dot warn"></span>'}电力 ${Math.round((e.sat ?? 0) * 100)}%` : '';
   html += `<div style="display:flex;gap:10px;align-items:center">${icon}<div style="flex:1;min-width:0"><div style="font-size:12.5px;color:#dce9f4">${stateLine}</div><div style="font-size:11.5px;color:var(--muted);margin-top:3px">${powerLine}${powerLine ? ' · ' : ''}坐标 (${e.x}, ${e.y}) · 耐久 ${Math.ceil(e.hp)}/${e.maxHp}</div></div></div>`;
   if (isGhost) {
     html += `<div class="insp-section"><div class="muted small">这一格是蓝图幽灵。附近有通电的机器人指令中心，且物流供货箱/储存箱里有「${escapeHTML(ITEMS[def.item]?.name || def.name)}」时，建设机器人会自动飞来建造。</div><div class="insp-btns"><button class="btn sm primary" data-act="build-ghost">直接建造（消耗背包 1 个）</button><button class="btn sm danger-ghost" data-act="remove-here">移除蓝图</button></div></div>`;
+    $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
+  }
+  // 墓碑：展示死亡掉落装备，可拖回背包或手动拆除销毁
+  if (def.tombstone) {
+    const entries = Object.entries(e.inv || {}).filter(([, v]) => v > 0);
+    html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>玩家墓碑</b></div><div class="muted small">这里是 ${escapeHTML(e.ownerName || '玩家')} 的死亡地点。打开墓碑后地图上的红叉已消除；同一位置多次死亡会合并到这座墓碑。</div>`;
+    html += `<div class="muted small">墓碑内共有 ${entries.reduce((s, [, v]) => s + v, 0)} 件物品。全部取完墓碑自动消失；手动拆除会直接销毁剩余物品。</div></div>`;
+    html += storageTransferHTML(e, '从左侧拖到右侧背包或点击「取出」即可拿回装备；拿空后墓碑消失。');
+    html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-here">拆除墓碑（销毁剩余物品）</button></div>`;
     $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
   }
   // 遗址：展示里面存放的物资，可拆除回收
@@ -1137,7 +1334,7 @@ function renderInspector() {
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
     if (def.fluid) html += fluidHTML(e);
     if (e.rocketSilo) html += `<div class="insp-row"><span>火箭部件</span><b>${e.parts || 0} / 100</b></div>${progressHTML((e.parts || 0) / 100 * 100)}<div class="insp-row"><span>发射井内卫星</span><b>${(e.inv?.satellite || 0) > 0 ? '已装入（发射后送 1000 个太空科技包）' : '未装入'}</b></div><div class="muted small">制造满 100 个火箭部件后自动发射，完成通关；发射前把卫星放进发射井（可从下方存入或让机械臂送入）。</div>`;
-    html += `</div>${modulesHTML(e, def)}<div class="insp-section"><div class="insp-section-title">输入原料</div>${invChips(e.inv)}<div class="insp-section-title" style="margin-top:4px">输出成品</div>${invChips(e.out)}</div>${storageTransferHTML(e, '可以用机械臂自动送入原料/取出成品，也可以在这里直接存取。')}`;
+    html += `</div>${modulesHTML(e, def)}${storageTransferHTML(e, '可以用机械臂自动送入原料/取出成品，也可以把背包物品直接拖进机器，或把成品拖回背包。')}`;
   }
   // 机械臂
   else if (def.inserter) {
@@ -1148,11 +1345,12 @@ function renderInspector() {
       <div class="cond-row">${signalSelect('condSignal', e.condSignal || '', '无条件')}${opSelect('condOp', e.condOp || '>', [['>', '>'], ['<', '<'], ['==', '='], ['>=', '≥']])}<input type="number" data-field="condValue" value="${e.condValue ?? 0}" style="width:58px"></div>
       <div class="muted small">例如：信号「铁板」> 10 时才允许搬运。接入任意颜色的信号线后有效。</div>
       ${stateSignalsHTML(e)}</div>`;
+    if (ins.fuel) html += storageTransferHTML(e, '把煤炭、木材等燃料从背包拖入燃烧机械臂即可补充燃料。');
   }
   // 箱子和物流需求
   else if (def.chest) {
     const used = chestSlotsUsed(e.inv), slots = def.chest.slots ?? 48;
-    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${used} / ${slots} 栏</b></div>${progressHTML(used / slots * 100, 'blue')}${invChips(e.inv, '箱子是空的，可以用机械臂把物品送进来，或在下方直接存入。')}</div>${storageTransferHTML(e, def.logistic === 'buffer' ? '缓冲箱：机器人会按需求送满，也会把多余物品提供给其他需求箱。' : '')}`;
+    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${used} / ${slots} 栏</b></div>${progressHTML(used / slots * 100, 'blue')}</div>${storageTransferHTML(e, def.logistic === 'buffer' ? '缓冲箱：机器人会按需求送满，也会把多余物品提供给其他需求箱。把背包物品拖入左侧箱子即可存入。' : '把右侧背包物品拖入箱子即可存入，把箱子物品拖回背包即可取出。')}`;
     if (['requester', 'buffer'].includes(def.logistic)) {
       const reqs = Object.entries(e.requests || {}).filter(([, v]) => v > 0);
       html += `<div class="insp-section"><div class="insp-section-title">机器人送货需求</div>${reqs.length ? reqs.map(([k, v]) => `<div class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b><button class="icon-btn" style="width:20px;height:20px;font-size:12px" data-act="del-request" data-item="${k}">×</button></div>`).join('') : '<span class="muted small">还没有设置需求物品。</span>'}
@@ -1172,6 +1370,7 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
     html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>`;
+    if (def.burner) html += storageTransferHTML(e, '把煤炭、木材等燃料从背包拖入采矿机即可补充燃料。');
   } else if (def.pumpjack) {
     const ore = oreAtTile(e.x, e.y);
     html += `<div class="insp-section"><div class="insp-row"><span>${e.type === 'offshore-pump' ? '湖水' : '油田'}</span><b>${e.type === 'offshore-pump' ? '紧邻湖水' : (ore.ore === 6 ? '原油油田' : '不在油田上')}</b></div>${def.electric ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : ''}<div class="insp-row"><span>产速</span><b>${e.type === 'offshore-pump' ? '1200 水/秒' : '1 原油/秒'}</b></div><div class="insp-section-title">管线存储</div>${fluidHTML(e)}<div class="muted small">把管道接到相邻的抽水机/抽油机、锅炉、炼油厂或化工厂，组成连通的流体网络。</div></div>`;
@@ -1193,11 +1392,11 @@ function renderInspector() {
       : '四联火箭发射器：每次发射最多 4 枚火箭，间隔 1 秒，射程 36 格；可跨水面与悬崖；物品栏 80 格';
     html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>${escapeHTML(def.name)}</b></div><div class="insp-row"><span>速度 / 耐久</span><b>${def.vehicle.speed} 格/秒 · ${Math.ceil(e.hp)} / ${e.maxHp}</b></div><div class="muted small">${def.vehicle.kind === 'spidertron' ? '蜘蛛机甲可跨越水面与悬崖，使用车载火箭武器。' : '进入载具后可用 WASD/方向键驾驶，移动时人物随车移动；炮塔会优先攻击虫族。'}右键可拆除并回收。<br>${profText}</div><div class="insp-btns">${inThis ? '<button class="btn sm accent" data-act="exit-vehicle">离开载具</button>' : '<button class="btn sm primary" data-act="enter-vehicle">进入载具</button>'}</div></div>`;
     html += `<div class="insp-section">${equipmentGridHTML(e, vkind, e.id)}</div>`;
-    html += `<div class="insp-section"><div class="insp-section-title">载具物品栏</div>${invChips(e.inv, '载具物品栏是空的。')}${storageTransferHTML(e, '可以把弹匣、炮弹、火箭弹、燃料与设备存入载具；驾驶时武器会自动取用。')}</div>`;
+    html += storageTransferHTML(e, '可以把弹匣、炮弹、火箭弹、燃料与设备从背包拖入载具；驾驶时武器会自动取用。');
   }
   // 流体与发电
   else if (def.boiler) {
-    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>${storageTransferHTML(e, '把煤炭、木材等可燃物从背包拖入锅炉即可补充燃料；也可以直接点击上方的加燃料按钮。')}`;
   } else if (def.steamEngine) {
     const se = def.steamEngine || { power: 900000, steam: 30 };
     html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>${(se.power / 1e6).toFixed(2)} 兆瓦（耗蒸汽 ${se.steam}/秒）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">消耗蒸汽发电，必须通过电线杆并入电网。蒸汽来自锅炉（燃煤）或核反应堆经换热器产生的蒸汽。</div></div>`;
@@ -1220,7 +1419,7 @@ function renderInspector() {
       const need = Object.entries(tech.unitCost || tech.cost || {}).map(([k, v]) => `${escapeHTML(ITEMS[k]?.name || k)} ×${v}`).join('、');
       html += `<div class="insp-row"><span>实验室进度</span><b>${Math.min(cyc, e.progress || 0).toFixed(1)} / ${cyc} 秒</b></div>${progressHTML((e.progress || 0) / cyc * 100, 'blue')}<div class="insp-row"><span>每轮需要</span><b>${need}</b></div>`;
     }
-    html += `${invChips(e.inv, '研究中心里还没有科技包，可用机械臂送入，或在下方直接存入。')}${storageTransferHTML(e, '每轮消耗一次科技包，为当前研究增加对应周期时间。实验室需要通电并在电线杆覆盖范围内。')}</div>`;
+    html += `</div>${storageTransferHTML(e, '把科技包从背包拖入研究中心；每轮消耗一次科技包，为当前研究增加对应周期时间。实验室需要通电并在电线杆覆盖范围内。')}`;
   }
   // 机器人指令中心
   else if (def.roboport) {
@@ -1231,6 +1430,7 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>覆盖范围</span><b>物流 25 格 · 建设 55 格 · 耗电 50 千瓦</b></div><div class="insp-row"><span>飞行机器人</span><b>${bots} 台（物流 ${pots.filter(b => b.kind === 'logistic').length} / ${rc.logistic} · 建设 ${pots.filter(b => b.kind === 'construction').length} / ${rc.construction}）</b></div>
       <div class="inv-row" style="gap:6px;flex-wrap:wrap"><span class="inv-chip">${itemIconHTML('logistic-robot', 20)}<span>物流机器人</span><b>×${rc.logistic}</b>${(inv['logistic-robot'] || 0) > 0 ? `<button class="btn xs" data-act="load-robot" data-item="logistic-robot">装入 1 台（背包 ${inv['logistic-robot']}）</button>` : ''}</span><span class="inv-chip">${itemIconHTML('construction-robot', 20)}<span>建设机器人</span><b>×${rc.construction}</b>${(inv['construction-robot'] || 0) > 0 ? `<button class="btn xs" data-act="load-robot" data-item="construction-robot">装入 1 台</button>` : ''}</span></div>
       <div class="muted small">装入更多物流/建设机器人可提高同时飞行数量上限；官方 2.0 的机器人指令中心出厂不自带机器人，需要把机器人装入。建设：把蓝图放置为幽灵后，机器人会从物流供货箱/储存箱取材料并自动建造。<br>物流：在「物流需求箱」设置需求，机器人会从供货箱/储存箱送货。<br>指令中心必须通电，机器人数量、速度与载货量受对应科技加成。</div></div>`;
+    html += storageTransferHTML(e, '把物流机器人或建设机器人从背包拖入机器人指令中心即可装入。');
   }
   // 炮塔
   else if (def.turret) {
@@ -1274,6 +1474,7 @@ function renderInspector() {
     e.cars.forEach((car, i) => {
       html += `<div class="insp-section"><div class="insp-section-title">${car.km === 'loco' ? '车头' : `货厢 ${i}`}</div>${invChips(car.inv, '空')}</div>`;
     });
+    html += storageTransferHTML(e, '把煤炭、木材等可燃物从背包拖到左侧即可给列车补充燃料。');
     html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-train">拆除列车并回收</button></div>`;
   }
   else if (e.type === 'rail') {
@@ -1309,8 +1510,11 @@ function renderInspector() {
   else {
     html += `<div class="insp-section"><div class="muted small">耐久 ${Math.ceil(e.hp)} / ${e.maxHp} · 右键点击可拆除并回收。</div></div>`;
   }
-  $('inspectorBody').innerHTML = html;
-  hydrateIcons($('inspectorBody'));
+  const ib = $('inspectorBody');
+  const keepScroll = ib.scrollTop;
+  ib.innerHTML = html;
+  hydrateIcons(ib);
+  ib.scrollTop = keepScroll;
 }
 function stateSignalsHTML(e) {
   const sig = G.state?.signals?.[e.id];
@@ -1329,6 +1533,7 @@ function initInspectorEvents() {
     const field = el.dataset.field;
     if (field === 'recipe') { action({ type: 'set-recipe', x: ent.x, y: ent.y, recipe: el.value || null }); }
     else { action({ type: 'patch', x: ent.x, y: ent.y, field, value: el.value }); }
+    if (typeof el.blur === 'function') el.blur();
     G.lastInspector = 0;
     setTimeout(() => { if (G.inspectorId) renderInspector(); }, 180);
   });
@@ -1371,6 +1576,102 @@ function initInspectorEvents() {
     else if (act === 'load-robot') { action({ type: 'load-robot', id: ent.id, item: btn.dataset.item }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'enter-vehicle') { action({ type: 'enter-vehicle', id: ent.id }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'exit-vehicle') { action({ type: 'exit-vehicle' }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+  });
+}
+// ── 背包与建筑存储之间的拖拽存取（鼠标与触屏通用）────────────
+let transferDrag = null;
+function cancelTransferDrag(scheduleRender = true) {
+  if (!transferDrag) return;
+  const d = transferDrag; transferDrag = null;
+  window.removeEventListener('pointermove', d.onMove);
+  window.removeEventListener('pointerup', d.onUp);
+  window.removeEventListener('pointercancel', d.onCancel);
+  try { d.ghost?.remove(); } catch (e) { /* ignore */ }
+  document.body.classList.remove('transfer-dragging');
+  document.querySelectorAll('.transfer-drop-active,.transfer-drop-invalid,.transfer-dragging-src').forEach(el => {
+    el.classList.remove('transfer-drop-active', 'transfer-drop-invalid', 'transfer-dragging-src');
+  });
+  G._draggingTransfer = false;
+  if (d.moved && scheduleRender) setTimeout(() => { G.lastInspector = 0; if (G.inspectorId) renderInspector(); }, 0);
+}
+function attemptStorageTransfer(from, to, item) {
+  if (!G.inspectorId || !G.joined) return;
+  const ent = G.state?.entities?.[G.inspectorId]; if (!ent) return;
+  if (from === to) return;
+  if (from === 'inv' && to === 'building') {
+    const info = buildingCanAcceptTransfer(ent, item);
+    if (!info.ok) { toast(info.msg || '不能存入这个建筑', 'warn'); return; }
+    const have = transferBackpackEntries().find(([k]) => k === item)?.[1] || 0;
+    if (have <= 0) return;
+    if (info.kind === 'robot') action({ type: 'load-robot', id: ent.id, item });
+    else if (info.kind === 'fuel') {
+      if (ent.type === 'train') action({ type: 'refuel-id', id: ent.id, item });
+      else action({ type: 'refuel', x: ent.x, y: ent.y, item, all: true });
+    } else action({ type: 'deposit', id: ent.id, item, count: have });
+    playSound('click');
+  } else if (from === 'ent' && to === 'backpack') {
+    action({ type: 'withdraw', id: ent.id, item, count: 9999 });
+    playSound('click');
+  }
+  G.lastInspector = 0;
+  setTimeout(() => { if (G.inspectorId === ent.id) renderInspector(); }, 150);
+}
+function initTransferDrag() {
+  const body = $('inspectorBody');
+  if (!body || body.dataset.transferDragInit) return;
+  body.dataset.transferDragInit = '1';
+  body.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const src = ev.target.closest?.('.transfer-item[data-drag-from]');
+    if (!src || ev.target.closest('button,select,input,a')) return;
+    if (!G.inspectorId) return;
+    const ent = G.state?.entities?.[G.inspectorId]; if (!ent) return;
+    if (transferDrag) cancelTransferDrag(false);
+    const d = {
+      src, from: src.dataset.dragFrom, item: src.dataset.item, ent,
+      startX: ev.clientX, startY: ev.clientY, pointerId: ev.pointerId,
+      moved: false, ghost: null, zone: null,
+    };
+    d.onMove = ev2 => {
+      if (!transferDrag || ev2.pointerId !== d.pointerId) return;
+      if (!d.moved) {
+        if (Math.hypot(ev2.clientX - d.startX, ev2.clientY - d.startY) < 7) return;
+        d.moved = true;
+        G._draggingTransfer = true;
+        document.body.classList.add('transfer-dragging');
+        src.classList.add('transfer-dragging-src');
+        d.ghost = document.createElement('div');
+        d.ghost.className = 'transfer-drag-ghost';
+        d.ghost.innerHTML = `${itemIconHTML(d.item, 22)}<span>${escapeHTML(ITEMS[d.item]?.name || d.item)}</span>`;
+        document.body.appendChild(d.ghost);
+        hydrateIcons(d.ghost);
+      }
+      ev2.preventDefault();
+      d.ghost.style.transform = `translate(${ev2.clientX + 12}px, ${ev2.clientY + 12}px)`;
+      const el = document.elementFromPoint(ev2.clientX, ev2.clientY);
+      const zone = el?.closest?.('[data-drop-zone]') || null;
+      const valid = !!zone && zone.dataset.dropZone !== d.from
+        && (zone.dataset.dropZone !== 'building' || buildingCanAcceptTransfer(ent, d.item).ok);
+      if (d.zone !== zone) {
+        document.querySelectorAll('.transfer-drop-active,.transfer-drop-invalid').forEach(x => x.classList.remove('transfer-drop-active', 'transfer-drop-invalid'));
+        if (zone) zone.classList.add(valid ? 'transfer-drop-active' : 'transfer-drop-invalid');
+        d.zone = zone;
+      }
+    };
+    d.onUp = ev2 => {
+      if (!transferDrag || ev2.pointerId !== d.pointerId) return;
+      const moved = d.moved, zone = d.zone, from = d.from, item = d.item;
+      cancelTransferDrag(false);
+      if (moved && zone) {
+        ev2.preventDefault();
+        attemptStorageTransfer(from, zone.dataset.dropZone, item);
+      }
+    };
+    d.onCancel = ev2 => { if (transferDrag && ev2.pointerId === d.pointerId) cancelTransferDrag(false); };
+    transferDrag = d;
+    window.addEventListener('pointermove', d.onMove, { passive: false });
+    window.addEventListener('pointerup', d.onUp);
+    window.addEventListener('pointercancel', d.onCancel);
   });
 }
 
@@ -1551,6 +1852,8 @@ function openModal(type) {
   renderModal(type); playSound('click');
 }
 function closeModal() {
+  const ae = document.activeElement;
+  if (ae && $('modal').contains(ae) && typeof ae.blur === 'function') ae.blur();
   G.modal = null; $('modal').classList.add('hidden');
   if (G.joined) { G.lastInspector = 0; }
 }
@@ -1596,7 +1899,8 @@ function renderInventoryModal(body) {
   const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
   handRecipes.sort((a, b) => (canCraft(a) ? 0 : 1) - (canCraft(b) ? 0 : 1) || a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
   function canCraft(r) { return r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count); }
-  const queueHTML = (p.craftQueue || []).length ? `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${p.craftQueue.map(j => { const r = RECIPES[j.recipe]; return `<div class="queue-row">${itemIconHTML(r.results[0].item, 24)}<span>${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${clamp(j.progress / r.time * 100, 0, 100)}%"></div></div></div>`; }).join('')}</div>` : '';
+  const queueHTML = (p.craftQueue || []).length ? `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${p.craftQueue.map((j, qi) => { const r = RECIPES[j.recipe]; const pct = clamp(j.progress / r.time * 100, 0, 100); return `<div class="queue-row" data-q-index="${qi}" data-q-recipe="${j.recipe}">${itemIconHTML(r.results[0].item, 24)}<span class="q-label">${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${pct.toFixed(1)}%"></div></div><span class="q-pct">${Math.floor(pct)}%</span></div>`; }).join('')}</div>` : '';
+  G._craftQueueSig = (p.craftQueue || []).map(j => j.recipe + ':' + j.count).join('|');
   body.innerHTML = `<div class="inv-layout">
     <div class="inv-panel">
       <h4>背包 · 共 ${totalItems} 件 <span class="muted small">（${mags.length} 个弹匣 · 当前武器：${escapeHTML(ITEMS[weapon]?.name || weapon)} · 护甲：${escapeHTML(armorName)}）</span></h4>
@@ -1822,6 +2126,9 @@ function initModalEvents() {
   });
   body.addEventListener('change', e => {
     if (e.target.id === 'soundToggle') { G.soundOn = e.target.checked; localStorage.setItem('sf_sound', G.soundOn ? 'on' : 'off'); if (G.soundOn) playSound('click'); }
+      if (e.target.matches && e.target.matches('select, input[type=checkbox], input[type=radio], input[type=range]')) {
+        try { e.target.blur(); } catch (_) { /* ignore */ }
+      }
   });
 }
 
@@ -1914,6 +2221,7 @@ async function initMain() {
   initTouchControls();
   if (G.mobileUi || window.matchMedia?.('(pointer: coarse)').matches) enableTouchMode();
   initInspectorEvents();
+  initTransferDrag();
   initModalEvents();
   requestAnimationFrame(frame);
 }
@@ -1921,7 +2229,8 @@ if (new URLSearchParams(location.search).has('test')) {
   window.__sfTest = {
     get state() { return G.state; }, get localPos() { return G.localPos; },
     get code() { return G.code; }, get playerId() { return G.playerId; },
-    get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; }
+    get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
+    get transport() { return G.transport; }, act: a => action(a), inspect: id => selectInspector(id)
   };
 }
 initMobileUI();

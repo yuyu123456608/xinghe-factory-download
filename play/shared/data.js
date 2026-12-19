@@ -298,6 +298,7 @@ D('landfill', { item: 'landfill', draw: 'tile', landfill: true, tab: '特殊' })
 D('ruin-camp', { name: '废弃营地', draw: 'ruin', ruin: { kind: 'camp', desc: '旧时代的临时营地，帐篷与木箱里还留着一些基础物资。' }, hp: 160, noPlace: true });
 D('ruin-workshop', { name: '废弃工坊', draw: 'ruin', ruin: { kind: 'workshop', desc: '半塌的老工坊，机器残骸和货架里散落着零件与电路。' }, hp: 200, noPlace: true });
 D('ruin-lab', { name: '废弃实验室', draw: 'ruin', ruin: { kind: 'lab', desc: '荒废的研究站，密封箱里保存着少量珍贵材料。' }, hp: 240, noPlace: true });
+D('tombstone', { name: '墓碑', draw: 'tombstone', tombstone: true, hp: 500, noPlace: true });
 
 export const BUILD_TABS = [
   { id: '传送带', icon: 'belt' }, { id: '机械臂与物流', icon: 'inserter' }, { id: '生产', icon: 'assembler' },
