@@ -1978,6 +1978,7 @@ function openModal(type) {
   if (!G.joined) return;
   if (G.bigMapOpen) closeBigMap();
   G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  $('modalBody').scrollTop = 0; $('modalBody').scrollLeft = 0;
   if (type === 'tech') { G._techScroll = null; G._techCenterTo = G.techSelected || G.state?.research?.current || null; }
   $('modal').classList.remove('hidden');
   renderModal(type); playSound('click');
@@ -2236,6 +2237,9 @@ function renderTechModal(body) {
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   G._techPanCleanup = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+  // 科技弹窗主体不滚动（滚动由树区/详情区各自承担），防止浏览器自动滚动把顶部“当前研究”裁掉
+  body.scrollTop = 0; body.scrollLeft = 0;
+  requestAnimationFrame(() => { if (body.isConnected && G.modal === 'tech') { body.scrollTop = 0; body.scrollLeft = 0; } });
 }
 function triggerMetClient(t) {
   const st = G.state; const tr = t?.trigger; if (!tr) return false;
