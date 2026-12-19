@@ -74,13 +74,23 @@ function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB 不可用')); return; }
-    const req = indexedDB.open(DB_NAME, 1);
+    let settled = false;
+    const finish = (ok, val) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      ok ? resolve(val) : reject(val);
+    };
+    // 部分手机 WebView / 隐私模式下 indexedDB.open 可能一直不回调；超时后走内存存档兜底，避免大厅卡在“正在读取存档…”
+    const timer = setTimeout(() => finish(false, new Error('IndexedDB 打开超时')), 2500);
+    let req;
+    try { req = indexedDB.open(DB_NAME, 1); } catch (e) { finish(false, e); return; }
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IndexedDB 打开失败'));
+    req.onsuccess = () => finish(true, req.result);
+    req.onerror = () => finish(false, req.error || new Error('IndexedDB 打开失败'));
+    req.onblocked = () => finish(false, new Error('IndexedDB 被其他页面占用'));
   }).catch(err => { dbPromise = null; throw err; });
   return dbPromise;
 }

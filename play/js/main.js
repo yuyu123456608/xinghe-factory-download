@@ -332,10 +332,12 @@ function handleEvent(ev) {
 // ── 大厅 ────────────────────────────────────────────────────
 async function loadSaves() {
   if (G.p2p) { wsSend({ t: 'list-saves' }); return; }
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
-    const r = await fetch('api/saves'); const j = await r.json();
+    const r = await fetch('api/saves', { signal: ctrl.signal }); const j = await r.json();
     renderSaveList(j.saves || []);
-  } catch (e) { $('saveList').innerHTML = '<div class="empty-note">读取存档失败，请确认本地服务正在运行</div>'; }
+  } catch (e) { $('saveList').innerHTML = '<div class="empty-note">读取存档失败，请确认本地服务正在运行，然后刷新页面</div>'; }
+  finally { clearTimeout(timer); }
 }
 function renderSaveList(saves) {
   if (!G.state && saves) G._saves = saves;
@@ -368,11 +370,13 @@ async function loadServerInfo() {
     const tip = document.querySelector('.lobby-tip'); if (tip) tip.textContent = '开房后把 4 位房间号告诉朋友；朋友不用和你同一局域网，输入房间号就能通过 WebRTC 直连或中继加入。房主离开时自动把存档保存到本机浏览器并关闭房间。';
     return;
   }
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
-    const r = await fetch('api/info'); const j = await r.json();
+    const r = await fetch('api/info', { signal: ctrl.signal }); const j = await r.json();
     const list = j.lan && j.lan.length ? j.lan : [];
     $('lanList').innerHTML = `<span>http://localhost:${j.port}</span>` + list.map(ip => `<span>http://${ip}:${j.port}</span>`).join('');
   } catch (e) { $('lanList').textContent = '无法读取局域网地址'; }
+  finally { clearTimeout(timer); }
 }
 function initLobby() {
   $('lobbyName').value = G.playerName;
@@ -1840,26 +1844,77 @@ async function detectP2PMode() {
   if (forced === 'p2p') return true;
   if (forced === 'server') return false;
   if (location.protocol === 'file:') return true;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2200);
   try {
-    const r = await fetch('api/info', { cache: 'no-store' });
+    const r = await fetch('api/info', { cache: 'no-store', signal: ctrl.signal });
     const ct = r.headers.get('content-type') || '';
     if (r.ok && ct.includes('application/json')) {
       const j = await r.json();
       if (j && typeof j.port === 'number') return false;
     }
-  } catch (e) { /* 静态托管没有 api/info，走 P2P */ }
+  } catch (e) { /* 静态托管没有 api/info，或移动网络请求超时，走 P2P */ }
+  finally { clearTimeout(timer); }
   return true;
+}
+
+// ── 移动端独立界面：横屏判定、旋转提示与全屏横屏锁定 ─────────
+function initMobileUI() {
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+  const ua = navigator.userAgent || '';
+  const mobileUA = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua);
+  const smallTouch = (navigator.maxTouchPoints || 0) > 1 && Math.min(screen.width || 9999, screen.height || 9999) <= 900;
+  if (!(coarse || mobileUA || smallTouch)) return;
+  G.mobileUi = true;
+  document.body.classList.add('mobile-ui');
+  const update = () => {
+    const w = window.innerWidth, h = window.innerHeight;
+    const portrait = h > w;
+    document.body.classList.toggle('portrait', portrait);
+    document.body.classList.toggle('landscape', !portrait);
+  };
+  update();
+  window.addEventListener('resize', update);
+  window.addEventListener('orientationchange', () => setTimeout(update, 160));
+  window.visualViewport?.addEventListener('resize', update);
+  document.addEventListener('fullscreenchange', update);
+  const lockLandscape = async (fromButton) => {
+    let lockTried = false;
+    try {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (!document.fullscreenElement && req) await req.call(el);
+    } catch (e) { /* 浏览器可能拒绝全屏，仍保留下方手动横屏提示 */ }
+    try {
+      if (screen.orientation?.lock) { lockTried = true; await screen.orientation.lock('landscape'); }
+    } catch (e) { lockTried = true; }
+    update();
+    if (fromButton && document.body.classList.contains('portrait')) {
+      const hint = $('rotateHint');
+      if (hint) hint.textContent = lockTried
+        ? '当前浏览器没有允许自动锁定横屏，请把手机横过来并开启系统“自动旋转”。'
+        : '请把手机横过来并开启系统“自动旋转”，横屏后即可进入游戏。';
+    }
+  };
+  G.lockLandscape = lockLandscape;
+  $('rotateBtn')?.addEventListener('click', () => lockLandscape(true));
+  // 玩家在大厅点开房/加入房间时，顺带请求全屏横屏（必须在用户手势内触发）
+  document.addEventListener('click', e => {
+    if (!G.mobileUi || !e.target?.closest || e.target.closest('#rotateBtn')) return;
+    if (e.target.closest('#btnNewSave, #btnJoin, [data-open-save], #victoryContinue')) lockLandscape(false);
+  }, true);
 }
 // 替换 update() 里重建 DOM 的刷新方式（局部更新数量）
 async function initMain() {
   G.p2p = await detectP2PMode();
+  // 必须先建立连接，再初始化大厅：否则 P2P 模式下 list-saves 会因 G.ws 为空被丢弃，界面卡在“正在读取存档…”
+  connectWS();
   initLobby();
   initInput();
   initTouchControls();
-  if (window.matchMedia?.('(pointer: coarse)').matches) enableTouchMode();
+  if (G.mobileUi || window.matchMedia?.('(pointer: coarse)').matches) enableTouchMode();
   initInspectorEvents();
   initModalEvents();
-  connectWS();
   requestAnimationFrame(frame);
 }
 if (new URLSearchParams(location.search).has('test')) {
@@ -1869,4 +1924,5 @@ if (new URLSearchParams(location.search).has('test')) {
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; }
   };
 }
+initMobileUI();
 initMain().catch(err => { console.error(err); const f = $('fatal'); if (f) { f.textContent = '启动失败：' + err.message; f.classList.remove('hidden'); } });

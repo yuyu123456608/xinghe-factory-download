@@ -2,10 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261219-mobile1">
 </head>
 <body>
 <div id="app">
@@ -245,7 +245,13 @@
 
   <div id="fatal" class="hidden"></div>
 </div>
+<div id="rotateOverlay">
+  <div class="rotate-phone"><i></i></div>
+  <h2>请横屏游玩</h2>
+  <p id="rotateHint">《星核工厂》的移动端界面为横屏独立设计。请把手机横过来，或点击下方按钮全屏并锁定横屏。</p>
+  <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
+</div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=20261219-mobile1"></script>
 </body>
 </html>
