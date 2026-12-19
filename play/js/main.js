@@ -1,0 +1,1611 @@
+// 星核工厂 —— 浏览器客户端入口：网络、输入、界面、检视面板与渲染循环
+import {
+  TILE, WORLD_W as W, WORLD_H as H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS, START_RECIPES, MAP_PRESETS, TASKS,
+  opposite, rightOf, FLUID_COLORS
+} from '../shared/data.js';
+import { P2PTransport } from './p2p.js';
+import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
+import { Renderer } from './render.js';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ITEM_TO_BUILDING = {};
+for (const [type, def] of Object.entries(BUILDINGS)) if (def.item) ITEM_TO_BUILDING[def.item] = type;
+const TECH_FOR_RECIPE = {};
+for (const [tid, tech] of Object.entries(TECHS)) for (const rid of tech.unlock) TECH_FOR_RECIPE[rid] = tech.name;
+
+const BUILD_TABS = [
+  { id: 'logistics', name: '物流', items: ['transport-belt', 'underground-belt', 'splitter', 'inserter', 'fast-inserter', 'stack-inserter', 'long-handed-inserter', 'burner-inserter', 'wooden-chest', 'iron-chest', 'steel-chest', 'pipe', 'storage-tank', 'pump'] },
+  { id: 'mining', name: '采集冶炼', items: ['burner-mining-drill', 'electric-mining-drill', 'pumpjack', 'offshore-pump', 'stone-furnace', 'steel-furnace', 'electric-furnace'] },
+  { id: 'production', name: '制造', items: ['assembling-machine-1', 'assembling-machine-2', 'assembling-machine-3', 'lab', 'oil-refinery', 'chemical-plant'] },
+  { id: 'power', name: '电力', items: ['wooden-pole', 'iron-pole', 'big-pole', 'boiler', 'steam-engine', 'solar-panel', 'accumulator'] },
+  { id: 'robots', name: '机器人', items: ['roboport', 'storage-chest', 'provider-chest', 'requester-chest'] },
+  { id: 'rail', name: '铁路', items: ['rail', 'train-stop', 'train'] },
+  { id: 'combat', name: '战斗', items: ['gun-turret', 'laser-turret', 'wall', 'radar'] },
+  { id: 'circuit', name: '电路', items: ['constant-combinator', 'arithmetic-combinator', 'decider-combinator', 'lamp'] },
+  { id: 'rocket', name: '火箭', items: ['rocket-silo'] }
+];
+const TAB_ITEM_SET = new Set(BUILD_TABS.flatMap(t => t.items));
+const SIGNAL_ITEMS = Object.values(ITEMS).filter(i => i.cat !== 'building' && (i.stack > 0 || i.fluid));
+const FUEL_ITEMS = Object.values(ITEMS).filter(i => i.fuel > 0);
+
+const G = {
+  ws: null, transport: null, p2p: false, connected: false, joined: false, code: null, host: false, playerId: null,
+  roomName: '', saveId: null,
+  playerName: localStorage.getItem('sf_name') || ('工程师' + (1000 + Math.floor(Math.random() * 9000))),
+  state: null, tileMap: new Map(), renderer: null,
+  camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
+  localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0,
+  keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null,
+  selected: null, buildDir: 0, buildTab: 'logistics',
+  mode: 'normal', wireFrom: null, wireColor: 'red',
+  inspectorId: null, modal: null, invFilter: 'all', techSelected: null,
+  buildCapture: false, captureStart: null,
+  effects: [], chatLog: [], minimapOn: true,
+  fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
+  mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0,
+  touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
+  soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
+  audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '',
+  blueprintInstant: false, hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · E 背包 · T 科技 · B 蓝图'
+};
+
+// ── 小工具 ──────────────────────────────────────────────────
+function localPlayer() { return G.state?.players?.[G.playerId] || null; }
+function invCount(item) { const p = localPlayer(); return p?.inv?.[item] || 0; }
+function toast(text, kind = '') {
+  const now = Date.now();
+  if (G.toastTimes[text] && now - G.toastTimes[text] < 800) return;
+  G.toastTimes[text] = now;
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind; el.textContent = text;
+  $('toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(-6px)'; el.style.transition = 'all .3s'; }, 2600);
+  setTimeout(() => el.remove(), 3000);
+}
+function wsSend(obj) {
+  if (G.ws && G.ws.readyState === 1) { try { G.ws.send(JSON.stringify(obj)); } catch (e) { /* ignore */ } return true; }
+  // 连接尚未建立时先排队，握手成功后自动补发，避免玩家点按钮没反应
+  if (G.ws && G.ws.readyState === 0) { G.pendingMsgs.push(obj); return true; }
+  return false;
+}
+// 开房/加入请求做短时间防抖，避免双击或连点一次创建多个存档与残留房间
+function sendRoomRequest(obj) {
+  const now = Date.now();
+  if (now - G.roomReqAt < 1500) return false;
+  G.roomReqAt = now;
+  if (!wsSend(obj)) { G.roomReqAt = 0; toast('正在连接服务器，请稍候再试', 'warn'); return false; }
+  return true;
+}
+function action(a) { wsSend({ t: 'action', action: a }); }
+function fmtTime(sec) {
+  const d = Math.floor(sec / 480) + 1, h = Math.floor((sec % 480) / 20), m = Math.floor(sec % 20) * 3;
+  return `第 ${d} 天 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+function fmtNum(n) { n = Number(n) || 0; if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'; if (n >= 1e4) return (n / 1e3).toFixed(1) + 'k'; return String(Math.round(n)); }
+function dayText(dayTime) {
+  const f = Math.max(0.2, Math.min(1, 0.2 + 0.8 * Math.sin(dayTime * Math.PI * 2)));
+  return f > 0.78 ? '白天' : f > 0.48 ? '晨昏' : '夜晚';
+}
+function truncate(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+
+// ── 音频：纯 WebAudio 合成，无外部音频文件 ───────────────────
+function ensureAudio() {
+  if (!G.soundOn) return null;
+  try {
+    if (!G.audio) G.audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (G.audio.state === 'suspended') G.audio.resume();
+    return G.audio;
+  } catch (e) { return null; }
+}
+function tone(freq, dur, type = 'sine', gain = 0.08, when = 0, slideTo = null) {
+  const ac = ensureAudio(); if (!ac) return;
+  const t0 = ac.currentTime + when;
+  const osc = ac.createOscillator(), g = ac.createGain();
+  osc.type = type; osc.frequency.setValueAtTime(freq, t0);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * G.soundVolume), t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(ac.destination); osc.start(t0); osc.stop(t0 + dur + 0.03);
+}
+function noise(dur, gain = 0.08, when = 0, highpass = 800) {
+  const ac = ensureAudio(); if (!ac) return;
+  const len = Math.max(1, Math.floor(ac.sampleRate * dur));
+  const buf = ac.createBuffer(1, len, ac.sampleRate); const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ac.createBufferSource(); src.buffer = buf;
+  const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = highpass;
+  const g = ac.createGain(); g.gain.value = gain * G.soundVolume;
+  src.connect(f); f.connect(g); g.connect(ac.destination); src.start(ac.currentTime + when);
+}
+function playSound(name) {
+  if (!G.soundOn) return;
+  switch (name) {
+    case 'place': tone(260, 0.07, 'triangle', 0.1, 0, 170); noise(0.05, 0.04, 0.01, 1200); break;
+    case 'remove': tone(190, 0.09, 'sawtooth', 0.07, 0, 90); noise(0.06, 0.04, 0, 500); break;
+    case 'insert': tone(520, 0.035, 'sine', 0.035); break;
+    case 'shoot': noise(0.09, 0.12, 0, 500); tone(160, 0.08, 'square', 0.08, 0, 60); break;
+    case 'laser': tone(1100, 0.1, 'sawtooth', 0.05, 0, 380); break;
+    case 'kill': tone(140, 0.18, 'sawtooth', 0.08, 0, 55); noise(0.14, 0.06, 0, 300); break;
+    case 'hurt': tone(120, 0.2, 'sawtooth', 0.1, 0, 60); noise(0.12, 0.08, 0, 260); break;
+    case 'alert': tone(440, 0.18, 'square', 0.06); tone(330, 0.24, 'square', 0.06, 0.2); break;
+    case 'research': tone(660, 0.09, 'sine', 0.035); tone(880, 0.09, 'sine', 0.03, 0.09); break;
+    case 'tech': tone(523, 0.12, 'triangle', 0.08); tone(659, 0.12, 'triangle', 0.08, 0.11); tone(784, 0.2, 'triangle', 0.09, 0.22); break;
+    case 'victory': [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.32, 'triangle', 0.11, i * 0.16)); break;
+    case 'fuel': tone(300, 0.09, 'triangle', 0.06, 0, 420); break;
+    case 'click': tone(620, 0.035, 'sine', 0.04); break;
+    case 'wire': tone(760, 0.06, 'square', 0.035, 0, 980); break;
+    case 'empty': tone(180, 0.06, 'square', 0.035); break;
+    case 'chat': tone(720, 0.05, 'sine', 0.03); break;
+    case 'respawn': tone(392, 0.15, 'sine', 0.06); tone(523, 0.2, 'sine', 0.06, 0.14); break;
+    case 'spit': tone(560, 0.12, 'sawtooth', 0.055, 0, 190); noise(0.08, 0.035, 0, 1400); break;
+    case 'splat': noise(0.2, 0.075, 0, 220); tone(190, 0.2, 'sine', 0.07, 0, 75); break;
+  }
+}
+
+// ── 网络连接 ────────────────────────────────────────────────
+function attachSocket(sock) {
+  G.ws = sock;
+  sock.onopen = () => {
+    G.connected = true;
+    sock.send(JSON.stringify({ t: 'list-saves' }));
+    const queued = G.pendingMsgs.splice(0);
+    for (const m of queued) { try { sock.send(JSON.stringify(m)); } catch (e) { /* ignore */ } }
+  };
+  sock.onclose = () => {
+    G.connected = false;
+    G.pendingMsgs.length = 0;
+    if (G.joined) showFatal('与房间的连接已断开。请确认本地服务仍在运行，然后刷新页面重新加入。');
+    else if (!G.p2p) setTimeout(connectWS, 1800);
+  };
+  sock.onerror = () => {};
+  sock.onmessage = ev => {
+    let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    handleMessage(msg);
+  };
+}
+function connectWS() {
+  if (G.p2p) {
+    // 静态网站 / P2P 模式：房主浏览器运行模拟核心，玩家用 PeerJS(WebRTC) 直连房主
+    const t = new P2PTransport();
+    G.transport = t;
+    attachSocket(t);
+    t.start();
+    return;
+  }
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  attachSocket(new WebSocket(`${proto}://${location.host}/ws`));
+}
+function handleMessage(msg) {
+  switch (msg.t) {
+    case 'saves': renderSaveList(msg.saves || []); break;
+    case 'joined': onJoined(msg); break;
+    case 'state': onSnapshot(msg.state); break;
+    case 'events': for (const e of msg.events || []) handleEvent(e); break;
+    case 'room-closed': onRoomClosed(msg.reason || '房间已关闭'); break;
+    case 'left': returnToLobby(); break;
+    case 'toast': toast(msg.text || ''); break;
+    case 'error': G.roomReqAt = 0; toast(msg.message || '发生错误', 'bad'); if (msg.code === 'NO_ROOM') { /* 留在大厅 */ } break;
+    case 'pong': break;
+  }
+}
+function onJoined(msg) {
+  G.joined = true; G.roomReqAt = 0; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
+  G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
+  G.state = msg.state;
+  rebuildTileMap();
+  const p = localPlayer();
+  if (p) { G.localPos = { x: p.x, y: p.y }; G.camera.x = p.x; G.camera.y = p.y; }
+  G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null;
+  G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.cameraLocked = false; G.zoom = 1.05;
+  G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
+  G.effects = [];
+  $('lobby').classList.add('hidden'); $('hud').classList.remove('hidden'); $('modal').classList.add('hidden');
+  $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden');
+  if (!G.renderer) { G.renderer = new Renderer($('game'), G); } else { G.renderer.mapBuilt = false; }
+  G.renderer._miniSeed = null;
+  G.renderer.buildMap();
+  G.renderer.buildFog();
+  if (!Array.isArray(G.state.fog) || G.state.fog.length !== W * H) G.state.fog = new Array(W * H).fill(0);
+  G._trackerSig = '';
+  $('questTracker')?.classList.add('hidden');
+  renderBuildTabs(); renderBuildItems(); updateHint(); renderChatLog(); updateHud(true); renderQuestTracker();
+  toast(`房间 ${G.code} 已开启${msg.isNew ? '（新存档）' : ''}`, 'good');
+  if (!G.host) toast(`已加入房间 ${G.code}，和房主一起建设同一座工厂`, 'good');
+  playSound('click');
+}
+function onSnapshot(s) {
+  if (!G.state) return;
+  const map = G.state.map;
+  const fog = G.state.fog;
+  G.state = Object.assign({}, G.state, s);
+  G.state.map = map;
+  G.state.fog = fog; // 迷雾只在 joined 时全量下发，之后靠 fog 增量事件更新
+  if (!fog && Array.isArray(s.fog)) G.state.fog = s.fog;
+  rebuildTileMap();
+  const p = localPlayer();
+  if (p) {
+    if (p.dead) { /* 死亡时服务端位置为准 */ }
+    else {
+      const d = Math.hypot(p.x - G.localPos.x, p.y - G.localPos.y);
+      if (d > 3.2) G.localPos = { x: p.x, y: p.y };
+    }
+  }
+  G.lastSnapshotTime = performance.now();
+  liveUpdateTasksUI();
+}
+function onRoomClosed(reason) {
+  toast(reason || '房间已关闭', 'warn');
+  returnToLobby();
+}
+function returnToLobby() {
+  G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
+  G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null;
+  $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden');
+  $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden');
+  $('questTracker')?.classList.add('hidden'); G._trackerSig = '';
+  $('chatInputRow').classList.add('hidden');
+  wsSend({ t: 'list-saves' });
+  loadSaves();
+}
+function showFatal(text) { const f = $('fatal'); f.textContent = text; f.classList.remove('hidden'); }
+
+// ── 图块索引 ────────────────────────────────────────────────
+function rebuildTileMap() {
+  const m = new Map();
+  if (G.state) for (const id in G.state.entities) {
+    const e = G.state.entities[id];
+    if (!e || e.type === 'train') continue;
+    m.set(e.y * W + e.x, e.id);
+  }
+  G.tileMap = m;
+}
+function entityAtTile(x, y) {
+  if (!G.state || x < 0 || y < 0 || x >= W || y >= H) return null;
+  const id = G.tileMap.get(y * W + x);
+  return id ? (G.state.entities[id] || null) : null;
+}
+function terrainAtTile(x, y) { if (x < 0 || y < 0 || x >= W || y >= H) return 1; return G.state.map.terrain[y * W + x]; }
+function walkableTile(x, y) { const t = terrainAtTile(x, y); return t !== 1 && t !== 4; }
+function oreAtTile(x, y) { if (x < 0 || y < 0 || x >= W || y >= H) return { ore: 0, amt: 0 }; const i = y * W + x; return { ore: G.state.map.ore[i], amt: G.state.map.oreAmt[i] }; }
+function trainCarAt(wx, wy) {
+  if (!G.state) return null;
+  for (const id in G.state.entities) {
+    const e = G.state.entities[id];
+    if (e.type !== 'train' || !e.carPos) continue;
+    for (let ci = 0; ci < e.carPos.length; ci++) {
+      const cp = e.carPos[ci];
+      if (cp && Math.hypot(cp.x - wx, cp.y - wy) <= 0.62) return { train: e, car: e.cars[ci], index: ci, x: cp.x, y: cp.y };
+    }
+  }
+  return null;
+}
+
+// ── 事件处理 ────────────────────────────────────────────────
+function addEffect(ef, ttl = 0.25) { G.effects.push({ ...ef, ttl, maxTtl: ttl }); if (G.effects.length > 120) G.effects.shift(); }
+function handleEvent(ev) {
+  switch (ev.type) {
+    case 'sfx': playSound(ev.name); break;
+    case 'toast': if (!ev.to || ev.to === G.playerId) toast(ev.text, 'warn'); break;
+    case 'toast-all': toast(ev.text, 'warn'); break;
+    case 'shot': addEffect(ev, 0.16); break;
+    case 'explosion': addEffect(ev, ev.ttl || 0.42); break;
+    case 'bite': addEffect(ev, 0.18); break;
+    case 'spit': addEffect(ev, 0.18); break;
+    case 'acid-splash': addEffect(ev, 0.48); break;
+    case 'acid-hit': addEffect(ev, 0.3); break;
+    case 'harvest': addEffect({ type: 'harvest', x: ev.x, y: ev.y, item: ev.item }, 0.42); break;
+    case 'ore': {
+      if (!G.state?.map) break;
+      G.state.map.ore[ev.i] = ev.ore; G.state.map.oreAmt[ev.i] = ev.amt;
+      const x = ev.i % W, y = Math.floor(ev.i / W);
+      if (G.renderer) { G.renderer.updateMapTile(x, y); G.renderer._miniSeed = null; }
+      break;
+    }
+    case 'research':
+      toast(`研究完成：${ev.name}`, 'good');
+      if (G.joined) { renderBuildTabs(); renderBuildItems(); }
+      if (G.modal === 'tech') { renderModal('tech'); hydrateIcons($('modalBody')); }
+      break;
+    case 'blueprint-saved': toast('蓝图已保存到蓝图库', 'good'); if (G.modal === 'blueprints') renderModal('blueprints'); break;
+    case 'task-ready': toast(`任务目标达成：「${ev.name}」，可以在任务面板或右侧悬浮窗领取奖励`, 'good'); liveUpdateTasksUI(); break;
+    case 'task-claimed': toast(ev.text || `任务「${ev.name}」奖励已领取`, 'good'); liveUpdateTasksUI(); break;
+    case 'fog': {
+      if (G.state) {
+        if (!Array.isArray(G.state.fog) || G.state.fog.length !== W * H) G.state.fog = new Array(W * H).fill(0);
+        if (G.renderer) G.renderer.revealFogTiles(ev.tiles || []);
+        else for (const i of ev.tiles || []) if (i >= 0 && i < W * H) G.state.fog[i] = 1;
+      }
+      break;
+    }
+    case 'chat': {
+      G.chatLog.push({ name: ev.name, color: ev.color, text: ev.text });
+      if (G.chatLog.length > 12) G.chatLog.shift();
+      renderChatLog(); playSound('chat'); break;
+    }
+    case 'victory': {
+      const st = G.state?.stats || {};
+      $('victoryStats').textContent = `你的工厂成功发射了第 ${(G.state?.rocketsLaunched || 1)} 枚火箭！\n建筑 ${st.buildingsBuilt || 0} 座 · 生产物品 ${fmtNum(st.itemsProduced || 0)} 个 · 完成科技 ${st.researchDone || 0} 项 · 击杀虫族 ${st.enemiesKilled || 0} 只`;
+      $('victoryOverlay').classList.remove('hidden'); playSound('victory'); break;
+    }
+    case 'player-dead': if (ev.id === G.playerId) { $('deathOverlay').classList.remove('hidden'); } toast(`${ev.name} 被虫族击倒了`, 'bad'); break;
+    case 'respawn': if (ev.id === G.playerId) { $('deathOverlay').classList.add('hidden'); G.localPos = { x: G.state.spawn.x, y: G.state.spawn.y }; G.cameraLocked = false; playSound('respawn'); toast('已在出生点重生', 'good'); } break;
+  }
+}
+
+// ── 大厅 ────────────────────────────────────────────────────
+async function loadSaves() {
+  if (G.p2p) { wsSend({ t: 'list-saves' }); return; }
+  try {
+    const r = await fetch('api/saves'); const j = await r.json();
+    renderSaveList(j.saves || []);
+  } catch (e) { $('saveList').innerHTML = '<div class="empty-note">读取存档失败，请确认本地服务正在运行</div>'; }
+}
+function renderSaveList(saves) {
+  if (!G.state && saves) G._saves = saves;
+  const list = $('saveList'); if (!list) return;
+  if (!saves.length) { list.innerHTML = '<div class="empty-note">还没有存档。在下方输入名字新建一个，或者直接点“新建并开房”。</div>'; return; }
+  list.innerHTML = saves.map(s => {
+    const date = s.updatedAt ? new Date(s.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const day = Math.floor((s.time || 0) / 480) + 1;
+    const legacy = s.w !== W || s.h !== H;
+    const presetName = MAP_PRESETS[s.preset]?.name || '标准';
+    return `<div class="save-item">
+      <div class="save-icon">${s.victory ? '🚀' : '🏭'}</div>
+      <div class="save-info">
+        <strong>${escapeHTML(s.name)}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}</strong>
+        <div class="save-meta">${legacy ? '旧版 96×96 存档，无法读取 · ' : ''}${s.w || '?'}×${s.h || '?'} · ${presetName} · 第 ${day} 天 · 建筑 ${s.buildings} 座 · 科技 ${s.researches} 项 ${s.players?.length ? '· 角色：' + s.players.map(escapeHTML).join('、') : ''} · ${date}</div>
+      </div>
+      <div class="save-actions">
+        <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>开房</button>
+        <button class="btn sm danger-ghost" data-delete-save="${s.id}">${G.pendingDeleteSave === s.id ? '确认删除' : '删除'}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+async function loadServerInfo() {
+  if (G.p2p) {
+    $('lanList').innerHTML = '<span>P2P 直连模式</span><span>输入 4 位房间号即可加入</span>';
+    const lanTitle = document.querySelector('.lan-title'); if (lanTitle) lanTitle.textContent = 'P2P 联机';
+    const lanTip = document.querySelector('.lan-box .small'); if (lanTip) lanTip.textContent = '支持跨网络加入；双方网络限制严格时会自动尝试公共 TURN 中继。';
+    const badge = document.querySelector('.online-badge'); if (badge) badge.innerHTML = '<span class="dot live"></span> P2P 联机已就绪';
+    const tip = document.querySelector('.lobby-tip'); if (tip) tip.textContent = '开房后把 4 位房间号告诉朋友；朋友不用和你同一局域网，输入房间号就能通过 WebRTC 直连或中继加入。房主离开时自动把存档保存到本机浏览器并关闭房间。';
+    return;
+  }
+  try {
+    const r = await fetch('api/info'); const j = await r.json();
+    const list = j.lan && j.lan.length ? j.lan : [];
+    $('lanList').innerHTML = `<span>http://localhost:${j.port}</span>` + list.map(ip => `<span>http://${ip}:${j.port}</span>`).join('');
+  } catch (e) { $('lanList').textContent = '无法读取局域网地址'; }
+}
+function initLobby() {
+  $('lobbyName').value = G.playerName;
+  localStorage.setItem('sf_name', G.playerName);
+  loadServerInfo(); loadSaves();
+  $('lobbyName').addEventListener('change', e => {
+    const v = e.target.value.trim().slice(0, 16) || ('工程师' + Math.floor(1000 + Math.random() * 9000));
+    G.playerName = v; e.target.value = v; localStorage.setItem('sf_name', v);
+  });
+  $('saveList').addEventListener('click', async e => {
+    const open = e.target.closest('[data-open-save]'), del = e.target.closest('[data-delete-save]');
+    if (open) { ensureAudio(); hostOpenSave(open.dataset.openSave); }
+    if (del) {
+      const id = del.dataset.deleteSave;
+      if (G.pendingDeleteSave === id) { G.pendingDeleteSave = null; wsSend({ t: 'delete-save', id }); setTimeout(loadSaves, 250); }
+      else { G.pendingDeleteSave = id; renderSaveList(G._saves || []); setTimeout(() => { if (G.pendingDeleteSave === id) { G.pendingDeleteSave = null; renderSaveList(G._saves || []); } }, 3500); }
+    }
+  });
+  $('btnNewSave').addEventListener('click', () => {
+    ensureAudio();
+    const name = $('newSaveName').value.trim() || '新的星核';
+    const seedVal = $('newSaveSeed').value.trim();
+    const preset = $('newSavePreset')?.value || 'standard';
+    sendRoomRequest({ t: 'create-room', newSaveName: name, seed: seedVal ? Number(seedVal) : undefined, preset, name: currentName() });
+  });
+  const presetSelect = $('newSavePreset'), presetDesc = $('presetDesc');
+  const syncPresetDesc = () => {
+    const p = MAP_PRESETS[presetSelect?.value] || MAP_PRESETS.standard;
+    if (presetDesc) presetDesc.textContent = p.desc;
+  };
+  if (presetSelect) { presetSelect.addEventListener('change', syncPresetDesc); syncPresetDesc(); }
+  $('btnJoin').addEventListener('click', () => {
+    ensureAudio();
+    const code = $('joinCode').value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4}$/.test(code)) { toast('请输入 4 位房间号', 'warn'); return; }
+    sendRoomRequest({ t: 'join-room', code, name: currentName() });
+  });
+  $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoin').click(); });
+  $('joinCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); });
+  $('newSaveName').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewSave').click(); });
+}
+function currentName() {
+  const v = $('lobbyName').value.trim().slice(0, 16) || G.playerName;
+  G.playerName = v; localStorage.setItem('sf_name', v); return v;
+}
+function hostOpenSave(saveId) { sendRoomRequest({ t: 'create-room', saveId, name: currentName() }); }
+function escapeHTML(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// ── 建造栏 ──────────────────────────────────────────────────
+function isRecipeUnlocked(rid) { return G.state?.unlockedRecipes?.includes(rid) || START_RECIPES.includes(rid); }
+function renderBuildTabs() {
+  $('buildTabs').innerHTML = BUILD_TABS.map(t => `<button class="tab-btn ${G.buildTab === t.id ? 'active' : ''}" data-tab="${t.id}">${t.name}</button>`).join('');
+}
+function renderBuildItems() {
+  const tab = BUILD_TABS.find(t => t.id === G.buildTab) || BUILD_TABS[0];
+  const order = [...tab.items].sort((a, b) => (isRecipeUnlocked(b) ? 1 : 0) - (isRecipeUnlocked(a) ? 1 : 0));
+  $('buildItems').innerHTML = order.map(itemId => {
+    const unlocked = isRecipeUnlocked(itemId);
+    const item = ITEMS[itemId]; const count = invCount(itemId);
+    const sel = G.selected?.kind === 'item' && G.selected.item === itemId;
+    const lockedTech = TECH_FOR_RECIPE[itemId];
+    const title = unlocked ? `${item?.name}：${item?.desc || ''}\n左键选择，R 旋转，右键取消` : `尚未解锁：需要研究「${lockedTech || '相关科技'}」`;
+    return `<button class="build-item ${sel ? 'selected' : ''} ${unlocked ? '' : 'locked'}" data-build-item="${itemId}" title="${escapeHTML(title)}">
+      ${itemIconHTML(itemId, 34)}
+      <span class="bi-name">${unlocked ? escapeHTML(item?.name || itemId) : '🔒 未解锁'}</span>
+      <span class="bi-count ${count <= 0 ? 'zero' : ''}">${unlocked ? count : ''}</span>
+    </button>`;
+  }).join('');
+  hydrateIcons($('buildItems'));
+  updateHint();
+}
+function selectBuildItem(itemId) {
+  const unlocked = isRecipeUnlocked(itemId);
+  if (!unlocked) { toast(`尚未解锁：需要研究「${TECH_FOR_RECIPE[itemId] || '相关科技'}」`, 'warn'); return; }
+  if (G.selected?.kind === 'item' && G.selected.item === itemId) { clearSelection(); return; }
+  G.mode = 'normal'; G.wireFrom = null; G.buildCapture = false; G.blueprintInstant = false;
+  G.selected = { kind: 'item', item: itemId, building: ITEM_TO_BUILDING[itemId] };
+  renderBuildItems(); updateHint(); playSound('click');
+}
+function clearSelection() {
+  G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.buildCapture = false; G.captureStart = null;
+  $('toolWireRed').classList.remove('active'); $('toolWireGreen').classList.remove('active');
+  renderBuildItems(); updateHint();
+}
+function updateHint() {
+  let text = G.touchMode ? '左下摇杆移动 · 点场景交互/建造 · 右下按钮拆除、旋转、交互、开火、取消' : G.hintDefault;
+  if (G.buildCapture) text = '蓝图框选：按住左键拖出一个矩形，松开后保存为共享蓝图 · 右键或 Esc 取消';
+  else if (G.mode === 'wire') text = `电路接线（${G.wireColor === 'red' ? '红线' : '绿线'}）：依次点击两个建筑连接或断开 · 右键或 Esc 取消`;
+  else if (G.selected?.kind === 'item') {
+    const def = BUILDINGS[G.selected.building];
+    text = `放置「${ITEMS[G.selected.item]?.name}」 · ${G.touchMode ? '点击场景放置' : '左键放置'} · ${G.touchMode ? '右下“旋转”按钮' : 'R 旋转'}（当前 ${DIRS[G.buildDir].name}） · ${G.touchMode ? '“取消”按钮' : '右键或 Esc 取消'}`;
+    if (def?.train) text += ' · 只能放在铁轨上';
+    else if (def?.miner) text += ' · 只能放在矿脉上';
+    else if (def?.pumpjack) text += ' · 只能放在油田上';
+  } else if (G.selected?.kind === 'blueprint') {
+    const bp = G.state.blueprints[G.selected.id];
+    text = `放置蓝图「${bp?.name || ''}」 · 左键生成蓝图幽灵（先建机器人指令中心） · 按住 Shift 左键直接消耗材料建造 · 右键或 Esc 取消`;
+  }
+  $('hintText').textContent = text;
+}
+
+// ── 玩家 HUD、聊天 ──────────────────────────────────────────
+function renderChatLog() {
+  const el = $('chatLog'); if (!el) return;
+  const lines = G.chatLog.slice(-6);
+  el.innerHTML = lines.map(c => `<div class="chat-line"><b style="color:${escapeHTML(c.color || '#ffd98c')}">${escapeHTML(c.name)}：</b>${escapeHTML(c.text)}</div>`).join('');
+}
+function updateHud(force = false) {
+  if (!G.state || !G.joined) return;
+  const st = G.state, p = localPlayer();
+  $('roomInfo').textContent = `房间 ${G.code || '----'} · ${st.name} · ${G.host ? '你是房主' : '已加入'}`;
+  // 研究
+  const techId = st.research?.current;
+  if (techId && TECHS[techId]) {
+    const tech = TECHS[techId];
+    $('researchName').textContent = tech.name;
+    $('researchBar').style.width = clamp((st.research.progress || 0) / tech.time * 100, 0, 100) + '%';
+  } else {
+    $('researchName').textContent = '未选择（按 T）'; $('researchBar').style.width = '0%';
+  }
+  $('pollutionVal').textContent = Math.round(st.pollution || 0);
+  $('dayVal').textContent = dayText(st.dayTime || 0);
+  let siloParts = 0; for (const id in st.entities) if (st.entities[id]?.type === 'rocket-silo') siloParts = Math.max(siloParts, st.entities[id].parts || 0);
+  $('rocketVal').textContent = st.victory ? `已发射 ×${st.rocketsLaunched || 1}` : `${siloParts} / 100`;
+  if (!p) return;
+  $('playerName').textContent = p.name + (G.host ? ' · 房主' : '');
+  $('playerColorDot').style.background = p.color || '#4fa3ff';
+  $('playerCoord').textContent = `X ${G.localPos.x.toFixed(1)} Y ${G.localPos.y.toFixed(1)}`;
+  const hpPct = clamp(p.hp / p.maxHp * 100, 0, 100);
+  const fill = $('hpFill'); fill.style.width = hpPct + '%'; fill.classList.toggle('low', hpPct < 35);
+  $('hpText').textContent = Math.ceil(p.hp);
+  $('ammoText').textContent = `${(p.inv['piercing-rounds-magazine'] || 0) + (p.inv['firearm-magazine'] || 0)} 发`;
+  $('killText').textContent = p.kills || 0;
+  $('onlineCount').textContent = Object.values(st.players).filter(q => q.online !== false).length;
+  $('btnSave').style.display = G.host ? '' : 'none';
+  liveUpdateTasksUI();
+  if (p.dead) { $('deathOverlay').classList.remove('hidden'); $('respawnText').textContent = `${Math.max(0, p.respawn || 0).toFixed(1)} 秒后在出生点重生`; }
+  if (G.modal === null) { /* 建造栏数量在快照时低频更新 */ }
+}
+let buildRefreshTimer = 0;
+
+// ── 工具提示 ────────────────────────────────────────────────
+function describeEntity(e) {
+  if (!e) return '';
+  const def = BUILDINGS[e.type]; if (!def) return '';
+  const parts = [];
+  if (e.ghost) return '蓝图幽灵：等待建筑机器人建造，或按住 Shift 左键直接建造';
+  if (def.ruin) {
+    const items = Object.entries(e.inv || {}).filter(([, v]) => v > 0);
+    return `可右键拆除 · 内含 ${items.length ? items.map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join('、') : '空'}`;
+  }
+  if (def.machine && e.recipe) { const r = RECIPES[e.recipe]; parts.push(`${r.name} ${Math.floor((e.progress || 0) / r.time * 100)}%`); }
+  if (def.inserter) parts.push(e.working ? '正在搬运' : '待机');
+  if (def.belt || def.underground || def.splitter) parts.push(e.items?.length ? `${e.items.length} 件物品` : '空');
+  if (def.chest) parts.push(`${Object.values(e.inv || {}).reduce((a, b) => a + b, 0)} / ${def.chest.cap}`);
+  if (def.fluid) { const fs = Object.entries(e.fluids || {}).filter(([, v]) => v > 0.5).map(([k, v]) => `${ITEMS[k]?.name || k} ${Math.round(v)}`); if (fs.length) parts.push(fs.join('，')); }
+  if (e.fuelMax) parts.push(e.fuel > 0 ? `燃料 ${Math.round(e.fuel / e.fuelMax * 100)}%` : '缺燃料');
+  if (def.electric && def.id !== 'brass' && (e.sat ?? 1) <= 0.02) parts.push('未通电');
+  if (def.railStop) parts.push(e.stationName);
+  if (e.type === 'train') parts.push(e.state === 'moving' ? '行驶中' : e.state === 'loading' ? '装卸中' : '等待发车');
+  if (e.type === 'rocket-silo') parts.push(`火箭部件 ${e.parts || 0}/100`);
+  return parts.join(' · ');
+}
+function isTileExplored(x, y) {
+  const st = G.state;
+  if (!st || !Array.isArray(st.fog) || st.fog.length !== W * H) return true;
+  if (x < 0 || y < 0 || x >= W || y >= H) return false;
+  return !!st.fog[y * W + x];
+}
+function updateTooltip() {
+  const tip = $('tooltip');
+  if (!G.joined || G.modal || !G.state) { tip.classList.add('hidden'); return; }
+  if (G.hover && !G.selected && !isTileExplored(G.hover.x, G.hover.y)) { tip.classList.add('hidden'); return; }
+  if (G.hover && G.selected?.kind === 'item') {
+    const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap);
+    const item = ITEMS[G.selected.item];
+    tip.innerHTML = `<b>${escapeHTML(item?.name)}</b>${chk.ok ? '' : ` · <span style="color:#ff9a8c">${escapeHTML(chk.why)}</span>`}<div class="tt-sub">${escapeHTML(item?.desc || '')}</div>`;
+    tip.classList.remove('hidden');
+  } else if (G.hoverEntityId && G.state.entities[G.hoverEntityId]) {
+    const e = G.state.entities[G.hoverEntityId];
+    const def = BUILDINGS[e.type];
+    const desc = describeEntity(e);
+    tip.innerHTML = `<b>${escapeHTML(e.ghost ? '蓝图：' + (ITEMS[def.item]?.name || def.name) : (def.name || '建筑'))}</b>${desc ? `<div class="tt-sub">${escapeHTML(desc)}</div>` : ''}`;
+    tip.classList.remove('hidden');
+  } else if (G.hover && terrainAtTile(G.hover.x, G.hover.y) === 4) {
+    tip.innerHTML = `<b>悬崖</b><div class="tt-sub">无法通行，也无法在悬崖上建造</div>`;
+    tip.classList.remove('hidden');
+  } else if (G.hover && G.state.map.ore[G.hover.y * W + G.hover.x] > 0) {
+    const ore = G.state.map.ore[G.hover.y * W + G.hover.x], amt = G.state.map.oreAmt[G.hover.y * W + G.hover.x];
+    const names = { 1: '铁矿脉', 2: '铜矿脉', 3: '煤田', 4: '石矿', 5: '铀矿', 6: '原油油田', 7: '树木' };
+    tip.innerHTML = `<b>${names[ore]}</b><div class="tt-sub">${ore === 7 ? '左键砍伐获得木材' : ore === 6 ? '在油田上建造抽油机' : `储量约 ${amt} · 左键手动采集或放置采矿机`}</div>`;
+    tip.classList.remove('hidden');
+  } else { tip.classList.add('hidden'); return; }
+  const x = Math.min(G.mouse.sx + 18, window.innerWidth - 290), y = Math.min(G.mouse.sy + 20, window.innerHeight - 90);
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+
+// ── 输入事件 ────────────────────────────────────────────────
+function isTyping() { const ae = document.activeElement; return ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT'); }
+function inModal() { return G.modal !== null; }
+function updateMouseFromEvent(e) {
+  G.mouse.sx = e.clientX; G.mouse.sy = e.clientY;
+  if (G.renderer && G.state) {
+    const w = G.renderer.screenToWorld(e.clientX, e.clientY); G.mouse.wx = w.x; G.mouse.wy = w.y;
+    const tx = Math.floor(w.x), ty = Math.floor(w.y);
+    if (tx >= 0 && ty >= 0 && tx < W && ty < H) G.hover = { x: tx, y: ty }; else G.hover = null;
+    const explored = G.hover ? isTileExplored(tx, ty) : false;
+    const ent = explored ? entityAtTile(tx, ty) : null;
+    const car = explored ? trainCarAt(w.x, w.y) : null;
+    G.hoverEntityId = car ? car.train.id : (ent?.id || null);
+    if (car) G._hoverCar = { trainId: car.train.id, carIndex: car.index };
+  }
+}
+function enableTouchMode() {
+  if (G.touchMode) return;
+  G.touchMode = true;
+  document.body.classList.add('touch-mode');
+  updateHint();
+}
+function touchShootPoint() {
+  const p = G.localPos, st = G.state;
+  let best = null, bd = 13;
+  for (const en of st?.enemies || []) {
+    const d = Math.hypot(en.x - p.x, en.y - p.y);
+    if (d < bd) { bd = d; best = en; }
+  }
+  if (best) return { x: best.x, y: best.y };
+  if (G.touch.aim) return G.touch.aim;
+  const d = DIRS[localPlayer()?.dir || 0] || DIRS[0];
+  return { x: p.x + d.dx * 5, y: p.y + d.dy * 5 };
+}
+function resetTouchStick() {
+  G.touch.moveX = 0; G.touch.moveY = 0; G.touch.stickId = null;
+  const knob = $('touchKnob'); if (knob) knob.style.transform = 'translate(-50%, -50%)';
+}
+function initTouchControls() {
+  const stick = $('touchStick'), knob = $('touchKnob');
+  const moveStick = e => {
+    const r = stick.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const max = r.width * 0.36, len = Math.hypot(dx, dy);
+    if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+    G.touch.moveX = dx / max; G.touch.moveY = dy / max;
+    knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  };
+  stick.addEventListener('pointerdown', e => {
+    if (!G.joined) return;
+    e.preventDefault(); enableTouchMode(); ensureAudio();
+    G.touch.stickId = e.pointerId;
+    try { stick.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    moveStick(e);
+  });
+  stick.addEventListener('pointermove', e => {
+    if (G.touch.stickId !== e.pointerId) return;
+    e.preventDefault(); moveStick(e);
+  });
+  const endStick = e => { if (G.touch.stickId === null || (e && e.pointerId !== undefined && e.pointerId !== G.touch.stickId)) return; resetTouchStick(); };
+  stick.addEventListener('pointerup', endStick);
+  stick.addEventListener('pointercancel', endStick);
+  stick.addEventListener('lostpointercapture', endStick);
+
+  const shootBtn = $('btnTouchShoot');
+  const stopShoot = () => { G.touch.shooting = false; shootBtn.classList.remove('active'); };
+  shootBtn.addEventListener('pointerdown', e => {
+    if (!G.joined) return;
+    e.preventDefault(); enableTouchMode(); ensureAudio();
+    G.touch.shooting = true; shootBtn.classList.add('active');
+    try { shootBtn.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) shootBtn.addEventListener(ev, stopShoot);
+  $('btnTouchRemove').addEventListener('pointerdown', e => {
+    if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
+    if (!G.hover) { toast('先在场景里点一下要拆除的建筑或遗址', 'warn'); return; }
+    updateMouseFromEventFromHover();
+    onRightDown({ shiftKey: false });
+  });
+  $('btnTouchRotate').addEventListener('pointerdown', e => {
+    if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
+    G.buildDir = (G.buildDir + 1) % 4; playSound('click'); updateHint();
+  });
+  $('btnTouchUse').addEventListener('pointerdown', e => {
+    if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
+    if (!G.hover) { toast('先在场景里点一下目标格', 'warn'); return; }
+    updateMouseFromEventFromHover();
+    onLeftDown({ shiftKey: false });
+  });
+  $('btnTouchCancel').addEventListener('pointerdown', e => {
+    e.preventDefault(); enableTouchMode();
+    if (G.modal) closeModal();
+    else if (G.inspectorId) closeInspector();
+    else { clearSelection(); G.mouseDown = false; G.touch.shooting = false; stopShoot(); }
+  });
+  window.addEventListener('pointerup', e => {
+    if (e.pointerType !== 'touch') return;
+    G.mouseDown = false; stopShoot();
+    if (G.buildCapture && G.captureStart) finishBlueprintCapture();
+  });
+  window.addEventListener('pointercancel', e => { if (e.pointerType === 'touch') { resetTouchStick(); G.mouseDown = false; stopShoot(); } });
+}
+function updateMouseFromEventFromHover() {
+  if (!G.hover) return;
+  G.mouse.wx = G.hover.x + 0.5; G.mouse.wy = G.hover.y + 0.5;
+}
+function initInput() {
+  window.addEventListener('keydown', e => {
+    if (!G.joined) return;
+    if (e.target?.id === 'chatInput') return;
+    if (e.code === 'Escape') {
+      if (G.modal) { closeModal(); e.preventDefault(); return; }
+      if (G.inspectorId) { G.inspectorId = null; $('inspector').classList.add('hidden'); e.preventDefault(); return; }
+      if (G.selected || G.mode !== 'normal' || G.buildCapture) { clearSelection(); e.preventDefault(); return; }
+      return;
+    }
+    if (G.modal) return;
+    if (isTyping()) return;
+    const k = e.code;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
+      G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
+    }
+    if (k === 'KeyR') { G.buildDir = (G.buildDir + 1) % 4; playSound('click'); e.preventDefault(); return; }
+    if (k === 'KeyQ') { pickAtHover(); return; }
+    if (k === 'KeyE') { toggleModal('inventory'); e.preventDefault(); return; }
+    if (k === 'KeyT') { toggleModal('tech'); e.preventDefault(); return; }
+    if (k === 'KeyB') { toggleModal('blueprints'); e.preventDefault(); return; }
+    if (k === 'KeyH') { toggleModal('help'); e.preventDefault(); return; }
+    if (k === 'KeyJ') { toggleModal('tasks'); e.preventDefault(); return; }
+    if (k === 'KeyM') { G.minimapOn = !G.minimapOn; $('minimapWrap').classList.toggle('hidden', !G.minimapOn); e.preventDefault(); return; }
+    if (k === 'Space' || k === 'KeyF') { G.shooting = true; e.preventDefault(); return; }
+    if (k === 'Enter') { openChatInput(); e.preventDefault(); return; }
+  });
+  window.addEventListener('keyup', e => {
+    G.keys.delete(e.code);
+    if (e.code === 'Space' || e.code === 'KeyF') G.shooting = false;
+  });
+  window.addEventListener('blur', () => { G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick(); });
+
+  const canvas = $('game');
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  // 触屏：点击/拖动场景直接瞄准与交互；不依赖鼠标悬停
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    if (!G.joined || inModal()) return;
+    e.preventDefault(); enableTouchMode(); ensureAudio();
+    updateMouseFromEvent(e);
+    G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
+    onLeftDown({ shiftKey: false });
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'touch' || !G.joined) return;
+    updateMouseFromEvent(e);
+    G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
+  });
+  canvas.addEventListener('mousedown', e => {
+    if (!G.joined || inModal()) return;
+    ensureAudio();
+    updateMouseFromEvent(e);
+    if (e.button === 0) onLeftDown(e);
+    else if (e.button === 2) onRightDown(e);
+    else if (e.button === 1) { e.preventDefault(); pickAtHover(); }
+  });
+  window.addEventListener('mousemove', e => {
+    if (!G.joined) return;
+    updateMouseFromEvent(e);
+  });
+  window.addEventListener('mouseup', e => {
+    if (!G.joined) return;
+    if (e.button === 0) {
+      if (G.buildCapture && G.captureStart) finishBlueprintCapture();
+      G.mouseDown = false;
+    }
+  });
+  canvas.addEventListener('wheel', e => {
+    if (!G.joined || inModal()) return;
+    e.preventDefault();
+    const before = G.renderer.screenToWorld(e.clientX, e.clientY);
+    G.zoom = clamp(G.zoom * (e.deltaY > 0 ? 0.9 : 1.1), 0.5, 2.2);
+    const after = G.renderer.screenToWorld(e.clientX, e.clientY);
+    if (!G.cameraLocked) { G.camera.x += before.x - after.x; G.camera.y += before.y - after.y; }
+    G.mouse.wx = before.x; G.mouse.wy = before.y;
+  }, { passive: false });
+
+  // 建造栏事件
+  $('buildTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; G.buildTab = b.dataset.tab; renderBuildTabs(); renderBuildItems(); });
+  $('buildItems').addEventListener('click', e => { const b = e.target.closest('[data-build-item]'); if (!b) return; selectBuildItem(b.dataset.buildItem); });
+  $('toolWireRed').addEventListener('click', () => startWire('red'));
+  $('toolWireGreen').addEventListener('click', () => startWire('green'));
+  $('toolCancel').addEventListener('click', clearSelection);
+
+  // 顶栏事件
+  document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => toggleModal(b.dataset.open)));
+  $('researchPill').addEventListener('click', () => toggleModal('tech'));
+  $('btnSave').addEventListener('click', () => { wsSend({ t: 'save-now' }); playSound('click'); });
+  let leaveArmedAt = 0;
+  $('btnLeave').addEventListener('click', () => {
+    const now = Date.now();
+    if (now - leaveArmedAt < 3500) { leaveArmedAt = 0; wsSend({ t: 'leave-room' }); return; }
+    leaveArmedAt = now;
+    toast(G.host ? '房主离开会保存存档并关闭房间，其他人会被请出。3 秒内再点一次“离开”确认。' : '3 秒内再点一次“离开”确认。', 'warn');
+  });
+  $('inspectorClose').addEventListener('click', closeInspector);
+  $('questOpenPanel').addEventListener('click', () => openModal('tasks'));
+  $('questTracker').addEventListener('click', e => {
+    const b = e.target.closest('[data-task-act]'); if (!b) return;
+    handleTaskAction(b.dataset.taskAct, b.dataset.taskId);
+  });
+  $('modalClose').addEventListener('click', closeModal);
+  document.querySelector('[data-close-modal]').addEventListener('click', closeModal);
+  $('victoryContinue').addEventListener('click', () => $('victoryOverlay').classList.add('hidden'));
+
+  // 小地图
+  $('minimap').addEventListener('click', e => {
+    if (!G.state) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+    G.camera.x = clamp(x, 0, W); G.camera.y = clamp(y, 0, H); G.cameraLocked = true;
+    toast('镜头已移到地图位置，按 WASD 移动会回到角色', '');
+  });
+
+  // 聊天
+  $('chatInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      const text = e.target.value.trim(); if (text) action({ type: 'chat', text });
+      e.target.value = ''; closeChatInput(); e.preventDefault();
+    } else if (e.key === 'Escape') { e.target.value = ''; closeChatInput(); e.preventDefault(); }
+    e.stopPropagation();
+  });
+}
+function startWire(color) {
+  if (G.mode === 'wire' && G.wireColor === color) { clearWire(); return; }
+  G.selected = null; G.buildCapture = false; G.mode = 'wire'; G.wireColor = color; G.wireFrom = null;
+  $('toolWireRed').classList.toggle('active', color === 'red'); $('toolWireGreen').classList.toggle('active', color === 'green');
+  renderBuildItems(); updateHint(); playSound('click');
+}
+function clearWire() { G.mode = 'normal'; G.wireFrom = null; $('toolWireRed').classList.remove('active'); $('toolWireGreen').classList.remove('active'); updateHint(); }
+function pickAtHover() {
+  if (!G.joined || !G.hover) return;
+  const e = entityAtTile(G.hover.x, G.hover.y); if (!e) return;
+  const item = BUILDINGS[e.type]?.item; if (!item) return;
+  if (!isRecipeUnlocked(item)) { toast('这个建筑尚未解锁', 'warn'); return; }
+  G.buildTab = BUILD_TABS.find(t => t.items.includes(item))?.id || G.buildTab;
+  renderBuildTabs(); selectBuildItem(item); toast(`已选择：${ITEMS[item]?.name}`, '');
+}
+function onLeftDown(e) {
+  if (!G.hover) return;
+  const { x, y } = G.hover;
+  if (G.buildCapture) { G.captureStart = { x, y }; return; }
+  if (G.mode === 'wire') {
+    const ent = entityAtTile(x, y);
+    if (!ent) { toast('请点击一个建筑来接线', 'warn'); return; }
+    if (!G.wireFrom) { G.wireFrom = ent.id; toast(`已选中「${BUILDINGS[ent.type]?.name}」，再点第二个建筑`, ''); playSound('click'); }
+    else if (G.wireFrom === ent.id) { G.wireFrom = null; toast('已取消第一个接线点', ''); }
+    else { action({ type: 'wire', a: G.wireFrom, b: ent.id, color: G.wireColor }); G.wireFrom = null; }
+    return;
+  }
+  if (G.selected?.kind === 'item') {
+    const itemId = G.selected.item;
+    const count = invCount(itemId);
+    const ghostHere = entityAtTile(x, y);
+    if (ghostHere?.ghost) { if (count <= 0) { toast(`背包里没有「${ITEMS[itemId]?.name}」`, 'warn'); return; } action({ type: 'build-ghost', x, y }); return; }
+    if (count <= 0) { toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); return; }
+    const chk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
+    if (!chk.ok) { toast(chk.why, 'warn'); return; }
+    action({ type: 'place', building: G.selected.building, x, y, dir: G.buildDir, ghost: false });
+    return;
+  }
+  if (G.selected?.kind === 'blueprint') {
+    action({ type: 'place-blueprint', id: G.selected.id, x, y, instant: e.shiftKey || G.blueprintInstant });
+    return;
+  }
+  // 无选择：点建筑查看；点资源采集；点空地朝鼠标方向开火
+  const ent = entityAtTile(x, y);
+  const car = trainCarAt(G.mouse.wx, G.mouse.wy);
+  if (car) { selectInspector(car.train.id); return; }
+  if (ent) { selectInspector(ent.id); return; }
+  const ore = oreAtTile(x, y);
+  if (ore.ore > 0 && ore.amt > 0) {
+    G.mouseDown = true; G.harvestTimer = 0;
+    action({ type: 'harvest', x, y });
+  } else {
+    action({ type: 'shoot', tx: G.mouse.wx, ty: G.mouse.wy });
+  }
+}
+function onRightDown(e) {
+  if (!G.hover) return;
+  if (G.buildCapture || G.mode === 'wire') { clearSelection(); return; }
+  const ent = entityAtTile(G.hover.x, G.hover.y);
+  const car = trainCarAt(G.mouse.wx, G.mouse.wy);
+  if (car && !ent) { action({ type: 'remove-id', id: car.train.id }); return; }
+  if (ent) { action({ type: 'remove', x: ent.x, y: ent.y }); if (G.inspectorId === ent.id) closeInspector(); return; }
+  if (G.selected) clearSelection();
+}
+function openChatInput() { const row = $('chatInputRow'); row.classList.remove('hidden'); $('chatInput').focus(); }
+function closeChatInput() { $('chatInputRow').classList.add('hidden'); $('chatInput').blur(); }
+function finishBlueprintCapture() {
+  const a = G.captureStart, b = G.hover || a;
+  if (!a || !b) { G.buildCapture = false; G.captureStart = null; return; }
+  action({ type: 'save-blueprint', x1: a.x, y1: a.y, x2: b.x, y2: b.y, name: `蓝图 ${Object.keys(G.state.blueprints || {}).length + 1}` });
+  G.buildCapture = false; G.captureStart = null; updateHint();
+}
+
+// ── 主循环 ──────────────────────────────────────────────────
+function update(dt, now) {
+  if (!G.joined || !G.state) return;
+  const p = localPlayer();
+  const typing = isTyping();
+  if (p && !p.dead && !G.modal && !typing) {
+    const k = G.keys;
+    let vx = 0, vy = 0;
+    if (k.has('KeyA') || k.has('ArrowLeft')) vx -= 1;
+    if (k.has('KeyD') || k.has('ArrowRight')) vx += 1;
+    if (k.has('KeyW') || k.has('ArrowUp')) vy -= 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) vy += 1;
+    vx += G.touch.moveX || 0; vy += G.touch.moveY || 0;
+    let mag = Math.hypot(vx, vy);
+    if (mag > 0.18) {
+      if (mag > 1) { vx /= mag; vy /= mag; mag = 1; }
+      const speed = 5.6 * mag, nx = G.localPos.x + vx * speed * dt, ny = G.localPos.y + vy * speed * dt;
+      const tx = Math.floor(nx), ty = Math.floor(ny);
+      if (walkableTile(tx, Math.floor(G.localPos.y))) G.localPos.x = clamp(nx, 0.3, W - 0.3);
+      if (walkableTile(Math.floor(G.localPos.x), ty)) G.localPos.y = clamp(ny, 0.3, H - 0.3);
+      if (Math.abs(vx) > Math.abs(vy)) p.dir = vx > 0 ? 0 : 2; else p.dir = vy > 0 ? 1 : 3;
+      if (now - G.lastMoveSend > 0.045) {
+        wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir });
+        G.lastMoveSend = now;
+      }
+      G.cameraLocked = false;
+    }
+  }
+  if (!G.cameraLocked) {
+    const touchMoving = Math.hypot(G.touch.moveX || 0, G.touch.moveY || 0) > 0.18;
+    const lead = p && p.dir !== undefined && (G.keys.size > 0 || touchMoving) ? { x: G.localPos.x, y: G.localPos.y } : G.localPos;
+    const f = 1 - Math.exp(-9 * dt);
+    G.camera.x += (lead.x - G.camera.x) * f;
+    G.camera.y += (lead.y - G.camera.y) * f;
+  }
+  // 长按采集
+  if (G.mouseDown && !G.selected && G.mode === 'normal' && G.hover && !G.modal) {
+    G.harvestTimer -= dt;
+    const ore = oreAtTile(G.hover.x, G.hover.y);
+    if (G.harvestTimer <= 0 && ore.ore > 0 && ore.amt > 0) {
+      G.harvestTimer = 0.18;
+      action({ type: 'harvest', x: G.hover.x, y: G.hover.y });
+    }
+  }
+  // 连续射击
+  if ((G.shooting || G.touch.shooting) && !G.modal && !typing && p && !p.dead) {
+    G.fireTimer -= dt;
+    if (G.fireTimer <= 0) {
+      G.fireTimer = 0.22;
+      const aim = G.touch.shooting ? touchShootPoint() : { x: G.mouse.wx, y: G.mouse.wy };
+      action({ type: 'shoot', tx: aim.x, ty: aim.y });
+    }
+  }
+  // 特效计时
+  for (let i = G.effects.length - 1; i >= 0; i--) { G.effects[i].ttl -= dt; if (G.effects[i].ttl <= 0) G.effects.splice(i, 1); }
+  // 每 0.25 秒刷新建造栏数量与 HUD
+  buildRefreshTimer -= dt;
+  if (buildRefreshTimer <= 0) { buildRefreshTimer = 0.35; updateHud(); if (G.modal === null) refreshBuildCounts(); }
+  // 检视面板低频刷新（不在输入时）
+  if (G.inspectorId && now - G.lastInspector > 0.55) {
+    G.lastInspector = now;
+    if (!G.state.entities[G.inspectorId]) closeInspector();
+    else if (!inspectorHasFocus()) renderInspector();
+  }
+  // 小地图 4Hz
+  if (G.minimapOn && now - G.lastMinimap > 0.25 && G.renderer) { G.lastMinimap = now; G.renderer.drawMinimap($('minimap')); }
+  updateTooltip();
+  // FPS
+  G.frames++;
+  G.fpsAcc += dt;
+  if (G.fpsAcc >= 0.6) { G.fps = Math.round(G.frames / G.fpsAcc); G.frames = 0; G.fpsAcc = 0; $('fpsText').textContent = `${G.fps} FPS · 房间 ${G.code || ''} · ${G.connected ? '已连接' : '重连中'}`; }
+}
+function frame(nowMs) {
+  const now = nowMs / 1000;
+  const dt = Math.min(0.05, Math.max(0.001, now - (G.lastFrame || now)));
+  G.lastFrame = now;
+  try {
+    if (G.joined && G.state) {
+      update(dt, now);
+      if (G.renderer) G.renderer.draw(now, dt);
+    }
+  } catch (err) {
+    console.error(err);
+    if (!G._errShown) { G._errShown = true; toast('客户端渲染出错：' + err.message, 'bad'); }
+  }
+  requestAnimationFrame(frame);
+}
+
+// ── 检视面板 ────────────────────────────────────────────────
+function closeInspector() {
+  G.inspectorId = null; $('inspector').classList.add('hidden');
+}
+function selectInspector(id) {
+  G.inspectorId = id; $('inspector').classList.remove('hidden'); G.lastInspector = 0; renderInspector(); playSound('click');
+}
+function inspectorHasFocus() {
+  const ae = document.activeElement;
+  return ae && $('inspector').contains(ae) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(ae.tagName);
+}
+function invChips(inv, emptyText = '空') {
+  const entries = Object.entries(inv || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) return `<span class="muted small">${emptyText}</span>`;
+  return `<div class="inv-chips">${entries.slice(0, 24).map(([k, v]) => `<span class="inv-chip" title="${escapeHTML(ITEMS[k]?.name || k)}">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b></span>`).join('')}</div>`;
+}
+function fuelButtonsHTML(e, byId = false) {
+  const p = localPlayer(); if (!p) return '';
+  const fuels = Object.entries(p.inv).filter(([k, v]) => v > 0 && ITEMS[k]?.fuel > 0);
+  if (!fuels.length) return `<div class="muted small">背包里没有可燃燃料（煤炭、木材、固体燃料、火箭燃料）。</div>`;
+  return `<div class="insp-btns">${fuels.map(([k, v]) => `<button class="btn sm" data-act="${byId ? 'refuel-id' : 'refuel'}" data-item="${k}">加${escapeHTML(ITEMS[k].name)} (${v})</button>`).join('')}</div>`;
+}
+function fluidHTML(e) {
+  if (!BUILDINGS[e.type]?.fluid) return '';
+  const fs = Object.entries(e.fluids || {}).filter(([, v]) => v > 0.05);
+  if (!fs.length) return `<span class="muted small">无流体</span>`;
+  return fs.map(([k, v]) => {
+    const col = FLUID_COLORS[k] || '#6aa7d8';
+    return `<div class="insp-row"><span><span class="dot" style="background:${col};margin-right:5px"></span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>${v >= 100 ? fmtNum(v) : v.toFixed(1)}</b></div>`;
+  }).join('');
+}
+function progressHTML(val, color = '') {
+  return `<div class="progress-line ${color}"><div style="width:${clamp(val, 0, 100)}%"></div></div>`;
+}
+function signalSelect(field, value, emptyLabel = null) {
+  const opts = [];
+  if (emptyLabel !== null) opts.push(`<option value="" ${!value ? 'selected' : ''}>${emptyLabel}</option>`);
+  for (const it of SIGNAL_ITEMS) opts.push(`<option value="${it.id}" ${value === it.id ? 'selected' : ''}>${escapeHTML(it.name)}</option>`);
+  return `<select data-field="${field}">${opts.join('')}</select>`;
+}
+function opSelect(field, value, list) {
+  return `<select data-field="${field}">${list.map(([v, n]) => `<option value="${v}" ${value === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+}
+function recipeSelectHTML(e, def) {
+  const cats = def.machine.cats;
+  const list = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).some(c => cats.includes(c) && c !== 'hand') && isRecipeUnlocked(r.id));
+  const cur = e.recipe || '';
+  return `<div class="insp-field"><span>生产配方</span><select data-field="recipe"><option value="">— 不生产 —</option>${list.map(r => `<option value="${r.id}" ${cur === r.id ? 'selected' : ''}>${escapeHTML(r.name)}（${r.time}秒）</option>`).join('')}</select></div>`;
+}
+function renderInspector() {
+  const st = G.state, e = st?.entities?.[G.inspectorId];
+  if (!e) { closeInspector(); return; }
+  const def = BUILDINGS[e.type]; if (!def) { closeInspector(); return; }
+  const p = localPlayer();
+  const isGhost = !!e.ghost;
+  $('inspectorTitle').textContent = isGhost ? `蓝图：${ITEMS[def.item]?.name || def.name}` : def.name;
+  let html = '';
+  // 顶部概览
+  const icon = def.item ? itemIconHTML(def.item, 44) : '<div style="width:44px;height:44px;border-radius:9px;background:linear-gradient(145deg,#625d50,#2e2a24);display:grid;place-items:center;font-size:22px;border:1px solid rgba(160,145,110,.35)">⌂</div>';
+  const stateLine = isGhost ? '等待建设机器人' : (e.working ? '<span class="status-dot on"></span>运行中' : '<span class="status-dot"></span>待机');
+  const powerLine = def.electric && !isGhost ? `${(e.sat ?? 1) > 0.05 ? '<span class="status-dot on"></span>' : '<span class="status-dot warn"></span>'}电力 ${Math.round((e.sat ?? 0) * 100)}%` : '';
+  html += `<div style="display:flex;gap:10px;align-items:center">${icon}<div style="flex:1;min-width:0"><div style="font-size:12.5px;color:#dce9f4">${stateLine}</div><div style="font-size:11.5px;color:var(--muted);margin-top:3px">${powerLine}${powerLine ? ' · ' : ''}坐标 (${e.x}, ${e.y}) · 耐久 ${Math.ceil(e.hp)}/${e.maxHp}</div></div></div>`;
+  if (isGhost) {
+    html += `<div class="insp-section"><div class="muted small">这一格是蓝图幽灵。附近有通电的机器人指令中心，且物流供货箱/储存箱里有「${escapeHTML(ITEMS[def.item]?.name || def.name)}」时，建设机器人会自动飞来建造。</div><div class="insp-btns"><button class="btn sm primary" data-act="build-ghost">直接建造（消耗背包 1 个）</button><button class="btn sm danger-ghost" data-act="remove-here">移除蓝图</button></div></div>`;
+    $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
+  }
+  // 遗址：展示里面存放的物资，可拆除回收
+  if (def.ruin) {
+    const entries = Object.entries(e.inv || {}).filter(([, v]) => v > 0);
+    html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>可拆除遗址</b></div><div class="muted small">${escapeHTML(def.ruin.desc)}</div>`;
+    html += `<div class="insp-section-title">遗址内残存物资</div>${entries.length ? `<div class="inv-chips">${entries.map(([k, v]) => `<span class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b></span>`).join('')}</div>` : '<span class="muted small">里面已经空了。</span>'}</div>`;
+    html += `<div class="insp-btns"><button class="btn sm primary" data-act="remove-here">拆除并回收全部物资</button></div>`;
+    $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
+  }
+  // 机器类
+  if (def.machine) {
+    html += `<div class="insp-section">${recipeSelectHTML(e, def)}`;
+    if (e.recipe) {
+      const r = RECIPES[e.recipe];
+      const pct = Math.min(100, (e.progress || 0) / r.time * 100);
+      html += `<div class="insp-row"><span>进度</span><b>${pct.toFixed(0)}% · 速度 ×${(def.machine.speed * (def.electric ? (e.sat ?? 1) : 1)).toFixed(2)}</b></div>${progressHTML(pct, def.electric ? 'blue' : '')}`;
+      html += `<div class="insp-row"><span>每周期 ${r.time} 秒</span><b>${r.results.map(g => `${escapeHTML(ITEMS[g.item]?.name || g.item)} ×${g.count}`).join('、')}</b></div>`;
+    } else html += `<div class="muted small">选择一个配方后，机械臂才能往机器里送入对应原料。</div>`;
+    if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
+    if (def.fluid) html += fluidHTML(e);
+    if (e.rocketSilo) html += `<div class="insp-row"><span>火箭部件</span><b>${e.parts || 0} / 100</b></div>${progressHTML((e.parts || 0) / 100 * 100)}<div class="muted small">制造满 100 个火箭部件后自动发射，完成通关。</div>`;
+    html += `</div><div class="insp-section"><div class="insp-section-title">输入原料</div>${invChips(e.inv)}<div class="insp-section-title" style="margin-top:4px">输出成品</div>${invChips(e.out)}</div>`;
+  }
+  // 机械臂
+  else if (def.inserter) {
+    const ins = def.inserter;
+    html += `<div class="insp-section"><div class="insp-row"><span>搬运周期</span><b>${ins.cycle} 秒 · 每趟 ${ins.stack} 个</b></div><div class="insp-row"><span>抓取距离</span><b>身后 ${ins.reach} 格 → 身前 ${ins.reach} 格</b></div><div class="insp-row"><span>手上物品</span><b>${e.held ? `${escapeHTML(ITEMS[e.held.it]?.name || e.held.it)} ×${e.held.n}` : '空'}</b></div>`;
+    if (ins.fuel) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
+    html += `</div><div class="insp-section"><div class="insp-section-title">电路条件（接入红/绿线后生效）</div>
+      <div class="cond-row">${signalSelect('condSignal', e.condSignal || '', '无条件')}${opSelect('condOp', e.condOp || '>', [['>', '>'], ['<', '<'], ['==', '='], ['>=', '≥']])}<input type="number" data-field="condValue" value="${e.condValue ?? 0}" style="width:58px"></div>
+      <div class="muted small">例如：信号「铁板」> 10 时才允许搬运。接入任意颜色的信号线后有效。</div>
+      ${stateSignalsHTML(e)}</div>`;
+  }
+  // 箱子和物流需求
+  else if (def.chest) {
+    const total = Object.values(e.inv || {}).reduce((a, b) => a + b, 0);
+    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${total} / ${def.chest.cap}</b></div>${progressHTML(total / def.chest.cap * 100, 'blue')}${invChips(e.inv, '箱子是空的，用机械臂把物品送进来。')}</div>`;
+    if (def.logistic === 'requester') {
+      const reqs = Object.entries(e.requests || {}).filter(([, v]) => v > 0);
+      html += `<div class="insp-section"><div class="insp-section-title">机器人送货需求</div>${reqs.length ? reqs.map(([k, v]) => `<div class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b><button class="icon-btn" style="width:20px;height:20px;font-size:12px" data-act="del-request" data-item="${k}">×</button></div>`).join('') : '<span class="muted small">还没有设置需求物品。</span>'}
+        <div class="cond-row" style="grid-template-columns:1fr 64px auto"><select id="reqItemSelect">${Object.values(ITEMS).filter(i => i.stack > 0).map(i => `<option value="${i.id}">${escapeHTML(i.name)}</option>`).join('')}</select><input id="reqCountInput" type="number" min="1" max="500" value="50"><button class="btn sm accent" data-act="add-request">设置</button></div>
+        <div class="muted small">同物流网络（20 格内通电机器人指令中心）的供货箱/储存箱有货时，物流机器人会送来。</div></div>`;
+    } else if (def.logistic) html += `<div class="insp-section"><div class="muted small">${def.logistic === 'provider' ? '物流机器人会从这里取出物品，送往需求箱或用于建造蓝图幽灵。' : '物流仓储箱：机器人可从中取货，也可用机械臂把物品存进来；也用于提供建造材料。'}</div></div>`;
+  }
+  // 传送带/地下带/分流器
+  else if (def.belt || def.underground || def.splitter) {
+    const cap = def.splitter ? 4 : 4;
+    html += `<div class="insp-section"><div class="insp-row"><span>速度</span><b>1.875 格/秒</b></div><div class="insp-row"><span>物品</span><b>${e.items?.length || 0} 件</b></div>${def.underground ? `<div class="insp-row"><span>地下连接</span><b>${e.pairId ? (e.role === 'entry' ? '入口 → 已配对出口' : '出口 ← 已配对入口') : '尚未配对（同方向再放一个，距离 1–4 格）'}</b></div>` : ''}${def.splitter ? '<div class="muted small">身后进料，身前与右侧交替出料。</div>' : ''}<div class="inv-chips">${(e.items || []).map(it => `<span class="inv-chip">${itemIconHTML(it.it, 22)}<b>×${it.n}</b></span>`).join('') || '<span class="muted small">传送带上没有物品</span>'}</div></div>`;
+  }
+  // 采矿机与抽油机
+  else if (def.miner) {
+    const ore = oreAtTile(e.x, e.y);
+    const names = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿' };
+    html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
+    if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
+    html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>`;
+  } else if (def.pumpjack) {
+    const ore = oreAtTile(e.x, e.y);
+    html += `<div class="insp-section"><div class="insp-row"><span>${e.type === 'offshore-pump' ? '湖水' : '油田'}</span><b>${e.type === 'offshore-pump' ? '紧邻湖水' : (ore.ore === 6 ? '原油油田' : '不在油田上')}</b></div>${def.electric ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : ''}<div class="insp-row"><span>产速</span><b>${e.type === 'offshore-pump' ? '120 水/秒' : '1 原油/秒'}</b></div><div class="insp-section-title">管线存储</div>${fluidHTML(e)}<div class="muted small">把管道接到相邻的抽水机/抽油机、锅炉、炼油厂或化工厂，组成连通的流体网络。</div></div>`;
+  }
+  // 流体与发电
+  else if (def.boiler) {
+    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 6/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>`;
+  } else if (def.steamEngine) {
+    html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>900 千瓦</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">消耗蒸汽发电，必须通过电线杆并入电网。</div></div>`;
+  } else if (def.solar) {
+    html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>60 千瓦（白天）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div><div class="muted small">夜晚出力降低；配合蓄电池组可以储存白天多余的电。</div></div>`;
+  } else if (def.accumulator) {
+    const pct = clamp((e.energy || 0) / (e.energyMax || 5e6) * 100, 0, 100);
+    html += `<div class="insp-section"><div class="insp-row"><span>储电</span><b>${(e.energy / 1e6).toFixed(2)} / 5.00 兆焦</b></div>${progressHTML(pct, 'blue')}<div class="insp-row"><span>状态</span><b>${e.charge > 1 ? '充电 +' + Math.round(e.charge / 1000) + ' kW' : e.charge < -1 ? '放电 ' + Math.round(e.charge / 1000) + ' kW' : '待机'}</b></div></div>`;
+  } else if (def.fluid) {
+    html += `<div class="insp-section">${fluidHTML(e)}<div class="muted small">相邻的流体设备自动连通。管道容量 200，储液罐容量 25000。</div></div>`;
+  }
+  // 研究中心
+  else if (def.lab) {
+    const techId = st.research.current; const tech = techId ? TECHS[techId] : null;
+    html += `<div class="insp-section"><div class="insp-row"><span>当前研究</span><b>${tech ? escapeHTML(tech.name) : '未选择（按 T）'}</b></div>`;
+    if (tech) {
+      html += `<div class="insp-row"><span>实验室进度</span><b>${Math.min(5, e.progress || 0).toFixed(1)} / 5 秒</b></div>${progressHTML((e.progress || 0) / 5 * 100, 'blue')}<div class="insp-row"><span>每轮需要</span><b>${Object.entries(tech.cost).map(([k, v]) => `${escapeHTML(ITEMS[k]?.name || k)} ×1`).join('、')}</b></div>`;
+    }
+    html += `${invChips(e.inv, '研究中心里还没有科技包，用机械臂把科技包送进来。')}<div class="muted small">每 5 秒消耗每种所需科技包各 1 个，为当前研究增加 5 秒进度。实验室需要通电并在电线杆覆盖范围内。</div></div>`;
+  }
+  // 机器人指令中心
+  else if (def.roboport) {
+    const bots = (st.bots || []).filter(b => b.homeId === e.id).length;
+    html += `<div class="insp-section"><div class="insp-row"><span>覆盖范围</span><b>20 格半径</b></div><div class="insp-row"><span>在飞机器人</span><b>${bots} / 22</b></div><div class="muted small">建设：把蓝图放置为幽灵后，机器人会从物流供货箱/储存箱取材料并自动建造。<br>物流：在「物流需求箱」设置需求，机器人会从供货箱/储存箱送货。<br>指令中心必须通电。</div></div>`;
+  }
+  // 炮塔
+  else if (def.turret) {
+    const t = def.turret;
+    html += `<div class="insp-section"><div class="insp-row"><span>射程 / 伤害</span><b>${t.range} 格 · ${t.damage}${t.laser ? '（耗电 800 kW）' : ''}</b></div><div class="insp-row"><span>开火间隔</span><b>${t.cooldown} 秒</b></div>${t.laser ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : `<div class="insp-section-title">弹匣</div>${invChips(e.inv, '没有弹药，用机械臂把弹匣送进来。')}`}<div class="muted small">自动攻击射程内最近的虫族；右键可拆除回收。</div></div>`;
+  }
+  // 电路组合器
+  else if (def.circuitOut) {
+    html += `<div class="insp-section"><div class="insp-section-title">输出设置</div>`;
+    if (e.type === 'constant-combinator') {
+      html += `<div class="insp-field"><span>信号</span>${signalSelect('signal', e.signal)}</div><div class="insp-field"><span>数值</span><input type="number" data-field="value" value="${e.value ?? 1}"></div>`;
+    } else if (e.type === 'arithmetic-combinator') {
+      html += `<div class="insp-field"><span>输入 A</span>${signalSelect('aSignal', e.aSignal)}</div><div class="insp-field"><span>运算</span>${opSelect('op', e.op, [['+', 'A + B'], ['-', 'A - B'], ['*', 'A × B'], ['/', 'A ÷ B（取整）']])}</div><div class="insp-field"><span>常数 B</span><input type="number" data-field="bConst" value="${e.bConst ?? 1}"></div><div class="insp-field"><span>输出信号</span>${signalSelect('outSignal', e.outSignal)}</div>`;
+    } else {
+      html += `<div class="insp-field"><span>输入 A</span>${signalSelect('aSignal', e.aSignal)}</div><div class="insp-field"><span>比较</span>${opSelect('cmp', e.cmp, [['>', 'A > B'], ['<', 'A < B'], ['>=', 'A ≥ B'], ['<=', 'A ≤ B'], ['==', 'A = B']])}</div><div class="insp-field"><span>常数 B</span><input type="number" data-field="bConst" value="${e.bConst ?? 1}"></div><div class="insp-field"><span>输出信号</span>${signalSelect('outSignal', e.outSignal)}</div><div class="insp-field"><span>输出值</span><input type="number" data-field="outValue" value="${e.outValue ?? 1}"></div>`;
+    }
+    const out = e.lastOut || {}; const outEntries = Object.entries(out).filter(([, v]) => v);
+    html += `<div class="insp-section-title">本帧输出</div>${outEntries.length ? `<div class="inv-chips">${outEntries.map(([k, v]) => `<span class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>${v}</b></span>`).join('')}</div>` : '<span class="muted small">没有输出。用工具栏的「红线」「绿线」连接建筑。</span>'}
+      <div class="muted small">组合器会先把自己所在信号网络里其他组合器上一帧的输出相加，再计算并输出新信号。</div></div>`;
+    html += stateSignalsHTML(e);
+  }
+  else if (def.lamp) {
+    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${e.lit ? '<span class="status-dot on"></span>点亮' : '<span class="status-dot"></span>熄灭'}</b></div><div class="insp-field"><span>备注文字</span><input data-field="label" value="${escapeHTML(e.label || '')}" placeholder="只显示在检视面板"></div>${stateSignalsHTML(e)}<div class="muted small">接入有正数信号的电路网络时自动发光，夜晚提供照明。</div></div>`;
+  }
+  else if (def.railStop) {
+    html += `<div class="insp-section"><div class="insp-field"><span>车站名</span><input data-field="stationName" value="${escapeHTML(e.stationName || '')}" maxlength="20"></div><div class="muted small">列车会在所有火车站之间按建造顺序循环停靠；到达后停靠 6 秒，让机械臂装卸货厢。车站需要紧邻铁轨。</div></div>`;
+  }
+  else if (e.type === 'train') {
+    const stateName = e.state === 'moving' ? '行驶中' : e.state === 'loading' ? '正在车站装卸（6 秒）' : ((e.fuel || 0) > 0 ? '等待发车' : '缺少燃料，已停车');
+    const curSt = e.stationId && st.entities[e.stationId] ? st.entities[e.stationId].stationName : '—';
+    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${stateName}</b></div><div class="insp-row"><span>当前/上一站</span><b>${escapeHTML(curSt)}</b></div><div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e, true)}<div class="muted small">列车消耗燃料行驶，速度 3 格/秒。把铁轨铺成连续线路，旁边放火车站，再用机械臂对准车头/货厢所在的格子装卸。</div></div>`;
+    e.cars.forEach((car, i) => {
+      html += `<div class="insp-section"><div class="insp-section-title">${car.km === 'loco' ? '车头' : `货厢 ${i}`}</div>${invChips(car.inv, '空')}</div>`;
+    });
+    html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-train">拆除列车并回收</button></div>`;
+  }
+  else if (e.type === 'rail') {
+    html += `<div class="insp-section"><div class="muted small">铁轨：相邻（含对角）铁轨自动连接。列车只能在铁轨上行驶，火车站必须紧邻铁轨。</div></div>`;
+  }
+  else if (def.pole) {
+    html += `<div class="insp-section"><div class="insp-row"><span>供电范围</span><b>${def.pole.wire} 格</b></div><div class="muted small">范围内所有用电建筑自动接入这台电线杆所在的电网；相邻电线杆之间距离不超过两者较小供电范围时自动连线。</div></div>`;
+  }
+  else if (e.type === 'radar') {
+    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${(e.sat ?? 0) > 0.05 ? '扫描中' : '未通电'}</b></div><div class="muted small">雷达持续旋转警戒 20 格范围，耗电 90 千瓦。</div></div>`;
+  }
+  else {
+    html += `<div class="insp-section"><div class="muted small">耐久 ${Math.ceil(e.hp)} / ${e.maxHp} · 右键点击可拆除并回收。</div></div>`;
+  }
+  $('inspectorBody').innerHTML = html;
+  hydrateIcons($('inspectorBody'));
+}
+function stateSignalsHTML(e) {
+  const sig = G.state?.signals?.[e.id];
+  if (!sig || !Object.keys(sig).length) return '<div class="muted small">当前没有收到电路信号。</div>';
+  const items = Object.entries(sig).filter(([, v]) => v);
+  if (!items.length) return '<div class="muted small">当前没有收到正数信号。</div>';
+  return `<div class="insp-section-title">当前网络信号</div><div class="inv-chips">${items.map(([k, v]) => `<span class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>${v}</b></span>`).join('')}</div>`;
+}
+
+// 检视面板事件（事件委托）
+function initInspectorEvents() {
+  const body = $('inspectorBody');
+  body.addEventListener('change', e => {
+    const el = e.target.closest('[data-field]'); if (!el) return;
+    const ent = G.state?.entities?.[G.inspectorId]; if (!ent) return;
+    const field = el.dataset.field;
+    if (field === 'recipe') { action({ type: 'set-recipe', x: ent.x, y: ent.y, recipe: el.value || null }); }
+    else { action({ type: 'patch', x: ent.x, y: ent.y, field, value: el.value }); }
+    G.lastInspector = 0;
+    setTimeout(() => { if (G.inspectorId) renderInspector(); }, 180);
+  });
+  body.addEventListener('click', e => {
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const ent = G.state?.entities?.[G.inspectorId]; if (!ent) return;
+    const act = btn.dataset.act;
+    if (act === 'refuel') { action({ type: 'refuel', x: ent.x, y: ent.y, item: btn.dataset.item, all: true }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'refuel-id') { action({ type: 'refuel-id', id: ent.id, item: btn.dataset.item }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'build-ghost') { action({ type: 'build-ghost', x: ent.x, y: ent.y }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'remove-here') { action({ type: 'remove', x: ent.x, y: ent.y }); closeInspector(); }
+    else if (act === 'remove-train') { action({ type: 'remove-id', id: ent.id }); closeInspector(); }
+    else if (act === 'add-request') {
+      const item = $('reqItemSelect')?.value, count = Number($('reqCountInput')?.value) || 0;
+      if (item && count > 0) { action({ type: 'set-request', x: ent.x, y: ent.y, item, count }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    }
+    else if (act === 'del-request') { action({ type: 'set-request', x: ent.x, y: ent.y, item: btn.dataset.item, count: 0 }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+  });
+}
+
+// ── 任务面板与右侧任务悬浮窗 ────────────────────────────────
+const TASK_STATUS_LABEL = { locked: '未解锁', available: '可接取', active: '进行中', claimable: '可领取', completed: '已完成' };
+function taskTarget(task) {
+  const g = task.goal;
+  if (g.type === 'building-list') return g.requirements.reduce((s, r) => s + r.count, 0);
+  if (g.type === 'research-started' || g.type === 'research-completed') return 1;
+  return g.count || 1;
+}
+function taskPrereqInfo(task, entries) {
+  const prereq = task.prereq || [];
+  const unmet = prereq.filter(id => entries?.[id]?.status !== 'completed');
+  return { prereq, unmet, locked: unmet.length > 0 };
+}
+function taskDisplayStatus(task, entry, entries) {
+  if (entry?.status) return entry.status;
+  return taskPrereqInfo(task, entries).locked ? 'locked' : 'available';
+}
+function taskBadgeHTML(status) {
+  return `<span class="quest-badge ${status}">${TASK_STATUS_LABEL[status] || status}</span>`;
+}
+function taskRewardHTML(reward) {
+  return Object.entries(reward || {}).map(([k, n]) => {
+    const name = ITEMS[k]?.name || k;
+    return `<span class="inv-chip" title="${escapeHTML(name)}">${itemIconHTML(k, 20)}<span>${escapeHTML(name)}</span><b>×${n}</b></span>`;
+  }).join('');
+}
+function taskPartsHTML(task, entry) {
+  if (entry?.parts?.length) {
+    return entry.parts.map(p => `<span class="quest-part ${p.have >= p.need ? 'done' : ''}">${escapeHTML(p.label)} ${p.have}/${p.need}</span>`).join('');
+  }
+  const g = task.goal;
+  if (g.type === 'manual-harvest') return `<span class="quest-part">${escapeHTML(ITEMS[g.item]?.name || g.item)} 0/${g.count}</span>`;
+  if (g.type === 'building-count') return `<span class="quest-part">${escapeHTML(BUILDINGS[g.building]?.name || g.building)} 0/${g.count}</span>`;
+  if (g.type === 'building-list') return g.requirements.map(r => `<span class="quest-part">${escapeHTML(BUILDINGS[r.building]?.name || r.building)} 0/${r.count}</span>`).join('');
+  if (g.type === 'research-started') return `<span class="quest-part">研究「${escapeHTML(TECHS[g.tech]?.name || g.tech)}」 0/1</span>`;
+  if (g.type === 'research-completed') return `<span class="quest-part">完成研究「${escapeHTML(TECHS[g.tech]?.name || g.tech)}」 0/1</span>`;
+  return '';
+}
+function taskModalCardHTML(task, entry, trackedId, entries) {
+  const status = taskDisplayStatus(task, entry, entries);
+  const pre = taskPrereqInfo(task, entries);
+  const progress = entry?.progress ?? 0;
+  const target = entry?.target ?? taskTarget(task);
+  const pct = target > 0 ? clamp(progress / target * 100, 0, 100) : 0;
+  const prereqRow = pre.prereq.length
+    ? `<div class="task-prereq ${pre.locked ? 'locked' : 'done'}"><b>前置任务：</b>${pre.prereq.map(id => `<span class="${entries?.[id]?.status === 'completed' ? 'ok' : 'need'}">${escapeHTML(TASKS[id]?.name || id)}${entries?.[id]?.status === 'completed' ? ' ✓' : '（未完成）'}</span>`).join('、')}</div>`
+    : '';
+  const bodyProgress = status === 'locked'
+    ? `<div class="task-locked-note">先完成上面的前置任务，即可接取并获得右侧悬浮窗追踪。</div>`
+    : `<div><div class="task-field-label">任务目标</div><div class="task-goal-text">${escapeHTML(task.goalText)}</div></div>
+    <div class="quest-parts task-parts">${taskPartsHTML(task, entry)}</div>
+    <div class="quest-prog-row"><span class="task-prog-num">${progress} / ${target}</span><span class="task-prog-pct">${Math.round(pct)}%</span></div>
+    <div class="progress-line"><div class="task-prog-fill" style="width:${pct}%"></div></div>`;
+  let actions = '';
+  if (status === 'locked') {
+    actions = `<button class="btn sm" disabled>尚未解锁</button>`;
+  } else if (status === 'available') {
+    actions = `<button class="btn sm primary" data-task-act="accept" data-task-id="${task.id}">接取任务</button>`;
+  } else if (status === 'active' || status === 'claimable') {
+    if (status === 'claimable') actions += `<button class="btn sm primary" data-task-act="claim" data-task-id="${task.id}">领取奖励</button>`;
+    actions += `<button class="btn sm ${trackedId === task.id ? '' : 'primary'}" data-task-act="track" data-task-id="${task.id}" ${trackedId === task.id ? 'disabled' : ''}>${trackedId === task.id ? '已追踪' : '追踪'}</button>`;
+    actions += `<button class="btn sm danger-ghost" data-task-act="abandon" data-task-id="${task.id}">放弃任务</button>`;
+  } else {
+    actions = `<span class="task-done-note">奖励已领取${entry?.claimedBy ? '：' + escapeHTML(entry.claimedBy) : ''}</span>`;
+  }
+  return `<div class="task-card ${status}${status !== 'completed' && trackedId === task.id ? ' tracked' : ''}" data-task-card="${task.id}" data-task-status="${status}">
+    <div class="task-card-head"><h4>${task.order}. ${escapeHTML(task.name)}</h4>${taskBadgeHTML(status)}</div>
+    <p class="task-card-desc">${escapeHTML(task.desc)}</p>
+    ${prereqRow}
+    ${status === 'locked' ? `<div><div class="task-field-label">任务目标</div><div class="task-goal-text">${escapeHTML(task.goalText)}</div></div>` : ''}
+    ${bodyProgress}
+    <div class="task-reward"><span class="task-reward-label">任务奖励：</span>${taskRewardHTML(task.reward)}</div>
+    <div class="task-btn-row">${actions}</div>
+  </div>`;
+}
+function renderTasksModal(body) {
+  const tk = G.state?.tasks || { entries: {}, tracked: null };
+  const entries = tk.entries || {};
+  const counts = { locked: 0, available: 0, active: 0, claimable: 0, completed: 0 };
+  const ordered = Object.values(TASKS).sort((a, b) => a.order - b.order);
+  for (const t of ordered) counts[taskDisplayStatus(t, entries[t.id], entries)]++;
+  body.innerHTML = `<div class="task-legend">
+    ${taskBadgeHTML('locked')}<span>${counts.locked} 个</span>
+    ${taskBadgeHTML('available')}<span>${counts.available} 个</span>
+    ${taskBadgeHTML('active')}<span>${counts.active} 个</span>
+    ${taskBadgeHTML('claimable')}<span>${counts.claimable} 个</span>
+    ${taskBadgeHTML('completed')}<span>${counts.completed} 个</span>
+    <span class="muted small">有前置任务的目标会显示为“未解锁”，完成后自动开放接取；每张任务卡都写明目标、当前进度和奖励。接取任务后右侧会出现任务悬浮窗，联机成员共享任务进度。</span>
+  </div>
+  <div class="task-list">${ordered.map(t => taskModalCardHTML(t, entries[t.id], tk.tracked, entries)).join('')}</div>`;
+}
+function trackerCardHTML(task, entry, trackedId) {
+  const status = entry.status;
+  const progress = entry.progress ?? 0, target = entry.target ?? taskTarget(task);
+  const pct = target > 0 ? clamp(progress / target * 100, 0, 100) : 0;
+  let actions = '';
+  if (status === 'claimable') actions += `<button class="btn sm primary" data-task-act="claim" data-task-id="${task.id}">领取奖励</button>`;
+  actions += `<button class="btn sm ${trackedId === task.id ? '' : 'primary'}" data-task-act="track" data-task-id="${task.id}" ${trackedId === task.id ? 'disabled' : ''}>${trackedId === task.id ? '已追踪' : '追踪'}</button>`;
+  actions += `<button class="btn sm danger-ghost" data-task-act="abandon" data-task-id="${task.id}">放弃任务</button>`;
+  return `<div class="quest-card ${status}${trackedId === task.id ? ' tracked' : ''}" data-task-card="${task.id}" data-task-status="${status}">
+    <div class="quest-card-head"><strong>${escapeHTML(task.name)}</strong>${taskBadgeHTML(status)}</div>
+    <div class="quest-goal"><b>目标：</b>${escapeHTML(task.goalText)}</div>
+    <div class="quest-parts task-parts">${taskPartsHTML(task, entry)}</div>
+    <div class="quest-prog-row"><span class="task-prog-num">${progress} / ${target}</span><span class="task-prog-pct">${Math.round(pct)}%</span></div>
+    <div class="progress-line"><div class="task-prog-fill" style="width:${pct}%"></div></div>
+    <div class="task-reward"><span class="task-reward-label">奖励：</span>${taskRewardHTML(task.reward)}</div>
+    <div class="quest-actions">${actions}</div>
+  </div>`;
+}
+function renderQuestTracker() {
+  const el = $('questTracker'), bodyEl = $('questTrackerBody');
+  if (!el || !bodyEl) return;
+  if (!G.joined || !G.state) { el.classList.add('hidden'); G._trackerSig = ''; return; }
+  const tk = G.state.tasks || { entries: {}, tracked: null };
+  const entries = tk.entries || {};
+  const list = Object.values(TASKS).filter(t => entries[t.id] && (entries[t.id].status === 'active' || entries[t.id].status === 'claimable'));
+  if (!list.length) { el.classList.add('hidden'); G._trackerSig = ''; return; }
+  el.classList.remove('hidden');
+  const tracked = tk.tracked;
+  const ordered = [...list].sort((a, b) => (b.id === tracked ? 1 : 0) - (a.id === tracked ? 1 : 0) || a.order - b.order);
+  const sig = JSON.stringify([tracked, ordered.map(t => [t.id, entries[t.id].status])]);
+  if (sig !== G._trackerSig) {
+    G._trackerSig = sig;
+    bodyEl.innerHTML = ordered.map(t => trackerCardHTML(t, entries[t.id], tracked)).join('');
+    hydrateIcons(bodyEl);
+    return;
+  }
+  refreshTaskProgressDom(bodyEl, false);
+}
+function refreshTaskProgressDom(root, allowRebuild) {
+  if (!root || !G.state) return;
+  let needRebuild = false;
+  root.querySelectorAll('[data-task-card]').forEach(card => {
+    const id = card.dataset.taskCard, task = TASKS[id]; if (!task) return;
+    const entry = G.state.tasks?.entries?.[id];
+    const entries = G.state.tasks?.entries || {};
+    const status = taskDisplayStatus(task, entry, entries);
+    if (card.dataset.taskStatus !== status) { needRebuild = true; return; }
+    if (status === 'locked' || status === 'available') return;
+    const progress = entry?.progress ?? 0, target = entry?.target ?? taskTarget(task);
+    const pct = target > 0 ? clamp(progress / target * 100, 0, 100) : 0;
+    card.querySelectorAll('.task-prog-num').forEach(el => { const t = `${progress} / ${target}`; if (el.textContent !== t) el.textContent = t; });
+    card.querySelectorAll('.task-prog-pct').forEach(el => { const t = `${Math.round(pct)}%`; if (el.textContent !== t) el.textContent = t; });
+    card.querySelectorAll('.task-prog-fill').forEach(el => { const w = `${pct}%`; if (el.style.width !== w) el.style.width = w; });
+    const parts = card.querySelector('.task-parts');
+    if (parts) { const h = taskPartsHTML(task, entry); if (parts.dataset.html !== h) { parts.innerHTML = h; parts.dataset.html = h; } }
+  });
+  if (needRebuild && allowRebuild) {
+    if (root.id === 'modalBody' && G.modal === 'tasks') { renderModal('tasks'); hydrateIcons($('modalBody')); }
+  }
+}
+function liveUpdateTasksUI() {
+  if (!G.joined || !G.state) return;
+  renderQuestTracker();
+  if (G.modal === 'tasks') refreshTaskProgressDom($('modalBody'), true);
+}
+function handleTaskAction(act, id) {
+  if (!TASKS[id] || !G.joined) return;
+  const type = { accept: 'accept-task', abandon: 'abandon-task', track: 'track-task', claim: 'claim-task' }[act];
+  if (!type) return;
+  action({ type, taskId: id });
+  setTimeout(() => {
+    if (!G.joined) return;
+    liveUpdateTasksUI();
+    if (G.modal === 'tasks') { renderModal('tasks'); hydrateIcons($('modalBody')); }
+  }, 200);
+}
+
+// ── 模态框 ──────────────────────────────────────────────────
+function toggleModal(type) { if (G.modal === type) closeModal(); else openModal(type); }
+function openModal(type) {
+  if (!G.joined) return;
+  G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  $('modal').classList.remove('hidden');
+  renderModal(type); playSound('click');
+}
+function closeModal() {
+  G.modal = null; $('modal').classList.add('hidden');
+  if (G.joined) { G.lastInspector = 0; }
+}
+function renderModal(type) {
+  const titles = { inventory: '背包与手搓', tasks: '任务面板', tech: '科技树', blueprints: '蓝图库', help: '操作说明与系统介绍' };
+  $('modalTitle').textContent = titles[type] || '面板';
+  const body = $('modalBody');
+  if (type === 'inventory') renderInventoryModal(body);
+  else if (type === 'tasks') renderTasksModal(body);
+  else if (type === 'tech') renderTechModal(body);
+  else if (type === 'blueprints') renderBlueprintsModal(body);
+  else if (type === 'help') renderHelpModal(body);
+  hydrateIcons(body);
+  if (type === 'blueprints') drawAllBlueprintPreviews();
+}
+function invFilterValue() { return G.invFilter || 'all'; }
+const INV_FILTERS = [['all', '全部'], ['raw', '原料'], ['material', '材料'], ['building', '建筑'], ['science', '科技包'], ['ammo', '弹药']];
+function renderInventoryModal(body) {
+  const p = localPlayer(); if (!p) return;
+  const f = invFilterValue();
+  const invList = Object.entries(p.inv || {}).filter(([k, v]) => v > 0 && (f === 'all' || ITEMS[k]?.cat === f)).sort((a, b) => (ITEMS[a[0]]?.cat || '').localeCompare(ITEMS[b[0]]?.cat || '') || (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || ''));
+  const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
+  handRecipes.sort((a, b) => (canCraft(a) ? 0 : 1) - (canCraft(b) ? 0 : 1) || a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
+  function canCraft(r) { return r.ingredients.every(g => (p.inv[g.item] || 0) >= g.count); }
+  const queueHTML = (p.craftQueue || []).length ? `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${p.craftQueue.map(j => { const r = RECIPES[j.recipe]; return `<div class="queue-row">${itemIconHTML(r.results[0].item, 24)}<span>${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${clamp(j.progress / r.time * 100, 0, 100)}%"></div></div></div>`; }).join('')}</div>` : '';
+  body.innerHTML = `<div class="inv-layout">
+    <div class="inv-panel">
+      <h4>背包 · 共 ${Object.values(p.inv).reduce((a, b) => a + b, 0)} 件</h4>
+      <div class="modal-tabs">${INV_FILTERS.map(([k, n]) => `<button class="modal-tab ${f === k ? 'active' : ''}" data-inv-filter="${k}">${n}</button>`).join('')}</div>
+      <div class="inv-grid">${invList.length ? invList.map(([k, v]) => { const it = ITEMS[k]; return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${v}</div></div></div>`; }).join('') : '<div class="empty-note">这个分类下没有物品</div>'}</div>
+    </div>
+    <div class="inv-panel">
+      <h4>手搓制作 <span class="muted small">（手搓速度为基础速度，组装机可按机器速度批量生产）</span></h4>
+      <div class="craft-list">${handRecipes.map(r => {
+        const ok = canCraft(r);
+        const ings = r.ingredients.map(g => { const have = p.inv[g.item] || 0; const lack = have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${have}/${g.count}</span>`; }).join(' · ');
+        return `<div class="craft-row">${itemIconHTML(r.results[0].item, 32)}<div class="craft-info"><strong>${escapeHTML(r.name)} <span class="muted small">×${r.results[0].count} · ${r.time}秒</span></strong><div class="craft-ing">${ings}</div></div><div class="craft-btns"><button class="btn sm ${ok ? 'primary' : ''}" data-craft="${r.id}" data-count="1" ${ok ? '' : 'disabled'}>制造</button><button class="btn sm" data-craft="${r.id}" data-count="5" ${ok ? '' : 'disabled'}>×5</button></div></div>`;
+      }).join('')}</div>
+      ${queueHTML}
+    </div>
+  </div>`;
+  // 修正 invList 的声明（覆盖上面示意变量，保证逻辑正确）
+}
+function renderTechModal(body) {
+  const st = G.state, completed = st.research.completed || [], current = st.research.current, queue = st.research.queue || [];
+  const curTech = current ? TECHS[current] : null;
+  const techIds = Object.keys(TECHS);
+  const p = localPlayer();
+  let top = `<div class="tech-top"><div><div class="muted small">当前研究</div><div class="t-name">${curTech ? escapeHTML(curTech.name) : '未选择科技'}</div></div>`;
+  if (curTech) top += `<div class="t-bar"><div style="width:${clamp(st.research.progress / curTech.time * 100, 0, 100)}%"></div></div><div>${(st.research.progress || 0).toFixed(1)} / ${curTech.time} 秒</div>${queue.length ? `<button class="btn sm danger-ghost" data-cancel-queue>取消最后一项排队</button>` : ''}`;
+  top += `</div>`;
+  if (queue.length) top += `<div class="muted small" style="margin:-6px 0 12px">排队中：${queue.map(q => escapeHTML(TECHS[q]?.name || q)).join(' → ')}</div>`;
+  const cards = techIds.map(id => {
+    const t = TECHS[id];
+    const done = completed.includes(id);
+    const isCur = current === id;
+    const isQueued = queue.includes(id);
+    const prereqOk = t.prereq.every(q => completed.includes(q));
+    const cls = done ? 'done' : isCur ? 'current' : isQueued ? 'queued' : prereqOk ? '' : 'locked';
+    const badge = done ? '<span class="tech-badge done">已完成</span>' : isCur ? '<span class="tech-badge current">研究中</span>' : isQueued ? '<span class="tech-badge queued">排队中</span>' : prereqOk ? '<span class="tech-badge">可研究</span>' : '<span class="tech-badge">未解锁</span>';
+    const cost = Object.entries(t.cost).map(([k, v]) => { const have = p?.inv?.[k] || 0; return `<span class="tech-cost-item" title="背包里有 ${have} 个">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)} ×${v}</span></span>`; }).join('');
+    const unlocks = t.unlock.map(r => RECIPES[r]?.name || r).join('、');
+    let btn = '';
+    if (!done && !isCur && !isQueued) btn = `<button class="btn sm ${prereqOk ? 'primary' : ''}" data-research="${id}" ${prereqOk ? '' : 'disabled'}>${current ? '加入研究队列' : '开始研究'}</button>`;
+    else if (isCur) btn = `<span class="muted small">正在研究中；把所需科技包用机械臂送入研究中心。</span>`;
+    else if (isQueued) btn = `<span class="muted small">已加入队列，等待前面的研究完成。</span>`;
+    else if (done) btn = `<span class="muted small">已解锁：${escapeHTML(unlocks)}</span>`;
+    const prereqText = t.prereq.length ? `<div class="tech-unlocks">前置：${t.prereq.map(q => escapeHTML(TECHS[q]?.name || q)).join('、')}${prereqOk ? '' : '（尚未全部完成）'}</div>` : '';
+    return `<div class="tech-card ${cls}"><div class="tech-card-head"><strong>${escapeHTML(t.name)}</strong>${badge}</div><div class="tech-desc">${escapeHTML(t.desc)}</div><div class="tech-cost">${cost}</div><div class="tech-unlocks">解锁：${escapeHTML(unlocks)}</div>${prereqText}<div class="tech-btn-row">${btn}</div></div>`;
+  }).join('');
+  body.innerHTML = `${top}<div class="tech-grid">${cards}</div>`;
+}
+function renderBlueprintsModal(body) {
+  const st = G.state, bps = Object.values(st.blueprints || {});
+  const list = bps.length ? `<div class="bp-list">${bps.map(bp => `<div class="bp-card"><canvas class="bp-preview" data-bp-preview="${bp.id}" width="440" height="192"></canvas><div class="bp-name">${escapeHTML(bp.name)}</div><div class="bp-meta">${bp.w} × ${bp.h} 格 · ${bp.entities.length} 个建筑</div><div class="bp-actions"><button class="btn sm primary" data-bp-place="${bp.id}">放置蓝图</button><button class="btn sm" data-bp-instant="${bp.id}">直接建造</button><button class="btn sm danger-ghost" data-bp-delete="${bp.id}">删除</button></div></div>`).join('')}</div>` : '<div class="empty-note">蓝图库是空的。点击上方“框选保存蓝图”，在游戏里拖出一个矩形即可保存。</div>';
+  body.innerHTML = `<div class="bp-help"><b>蓝图玩法：</b>点击“框选保存蓝图”后在游戏画面按住左键拖出矩形，松手即可把范围内所有建筑保存成共享蓝图。回到这里点击“放置蓝图”，在空地上左键放置会生成蓝图幽灵，通电的机器人指令中心会派建设机器人从物流供货箱/储存箱取材料自动建造；按住 Shift 左键或点“直接建造”则改为从自己背包立即扣材料建造。<br><b>提示：</b>蓝图会复制传送带方向、机器配方、电路组合器参数、物流需求箱设置。</div>
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap"><button class="btn primary" data-bp-capture>框选保存蓝图</button><button class="btn" id="bpCloseModal">返回游戏</button></div>${list}`;
+  $('bpCloseModal')?.addEventListener('click', closeModal);
+}
+function drawBlueprintPreview(canvas, bp) {
+  const ctx = canvas.getContext('2d'); const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#0a121a'; ctx.fillRect(0, 0, w, h);
+  const scale = Math.min((w - 20) / bp.w, (h - 20) / bp.h);
+  const ox = (w - bp.w * scale) / 2, oy = (h - bp.h * scale) / 2;
+  ctx.strokeStyle = 'rgba(130,180,220,.16)'; ctx.lineWidth = 1;
+  for (let x = 0; x <= bp.w; x++) { ctx.beginPath(); ctx.moveTo(ox + x * scale, oy); ctx.lineTo(ox + x * scale, oy + bp.h * scale); ctx.stroke(); }
+  for (let y = 0; y <= bp.h; y++) { ctx.beginPath(); ctx.moveTo(ox, oy + y * scale); ctx.lineTo(ox + bp.w * scale, oy + y * scale); ctx.stroke(); }
+  for (const be of bp.entities) {
+    const def = BUILDINGS[be.type]; if (!def) continue;
+    ctx.fillStyle = ITEMS[def.item]?.color || '#7fb6df';
+    ctx.fillRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, scale - 2), Math.max(2, scale - 2));
+    ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.strokeRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, scale - 2), Math.max(2, scale - 2));
+  }
+}
+function drawAllBlueprintPreviews() {
+  document.querySelectorAll('canvas[data-bp-preview]').forEach(c => { const bp = G.state.blueprints?.[c.dataset.bpPreview]; if (bp) drawBlueprintPreview(c, bp); });
+}
+function renderHelpModal(body) {
+  body.innerHTML = `<div class="help-grid">
+    <div class="help-card"><h4>基本操作</h4><ul>
+      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键移动，镜头自动跟随角色。</li>
+      <li><kbd>R</kbd> 旋转待放置建筑；<kbd>Q</kbd> 拾取鼠标下的建筑类型。</li>
+      <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
+      <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
+      <li><kbd>空格</kbd> 或 <kbd>F</kbd>：朝鼠标方向连续射击（消耗弹匣）。</li>
+      <li>滚轮缩放；<kbd>M</kbd> 开关小地图；点击小地图可把镜头移过去，按 WASD 回到角色。</li>
+      <li><kbd>E</kbd> 背包与手搓，<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
+      <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
+    </ul></div>
+    <div class="help-card"><h4>自动化核心流程</h4><ul>
+      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子，它会自动吐出矿石；也可以让机械臂直接抓走。</li>
+      <li><b>熔炼：</b>石炉默认配方是铁板，可在右侧面板改配方。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
+      <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。</li>
+      <li><b>电力：</b>抽水机（紧邻湖水）→ 管道 → 锅炉（烧燃料）→ 管道 → 蒸汽机 → 电线杆覆盖用电建筑。太阳能板白天发电，蓄电池组储电。</li>
+      <li><b>研究：</b>研究中心需要通电，机械臂把当前科技需要的科技包送进去。每 5 秒推进 5 秒进度。</li>
+    </ul></div>
+    <div class="help-card"><h4>高级系统</h4><ul>
+      <li><b>石油化工：</b>抽油机放在油田上，管道连到炼油厂；化工厂需要同时接入对应流体与原料。重油/轻油可裂化，石油气做塑料和硫磺。</li>
+      <li><b>铁路：</b>铺连续铁轨 → 铁轨旁放火车站 → 用“列车”物品点到铁轨上。列车加燃料后在所有车站间循环，停站 6 秒；机械臂可对准车头/货厢装卸。</li>
+      <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
+      <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
+      <li><b>战斗：</b>污染积累到 120 后会引来虫族进攻。机枪炮塔需要机械臂喂弹匣，激光炮塔耗电；石墙可以阻挡虫子。虫潮会混编红褐色近战虫和黄绿色喷吐虫。</li>
+      <li><b>通关：</b>科技树一路研究到“火箭发射井”，在发射井里生产 100 个火箭部件即可发射火箭。</li>
+    </ul></div>
+    <div class="help-card"><h4>地形、敌人与遗址</h4><ul>
+      <li><b>山崖与湖面：</b>暖灰褐色山崖和湖水都无法通行，也不能在悬崖上建造；小地图中悬崖为灰褐色。</li>
+      <li><b>近战虫：</b>红褐色虫族，靠近玩家或建筑后会啃咬；小地图为橙色方块。</li>
+      <li><b>喷吐虫：</b>背着黄绿色酸液囊，血量较低、移动较慢，会在约 7 格距离喷出酸液弹；玩家贴近时它会后退。酸液弹飞行时地面会出现黄绿色虚线落点预警圈，离开圈内即可躲开；小地图为黄绿色方块。</li>
+      <li><b>遗址：</b>地图中分布 10 处废弃营地、废弃工坊与废弃实验室，里面存有物资。左键点击遗址可查看内部物资；右键或点检视面板“拆除并回收全部物资”按钮即可拆除，物资会全部进入拆除者的背包。小地图中遗址为土黄色方块。</li>
+    </ul></div>
+    <div class="help-card"><h4>任务面板</h4><ul>
+      <li>点击顶栏“任务”或按 <kbd>J</kbd> 打开任务面板，每张任务卡都写明具体目标与具体奖励。</li>
+      <li>任务分为“可接取、进行中、可领取、已完成”四种状态，按钮会随状态变化，不会混淆。</li>
+      <li>接取任务后右侧出现任务悬浮窗，显示任务名、目标进度、奖励以及“追踪 / 放弃任务”按钮；目标达成后会出现“领取奖励”。</li>
+      <li>任务进度由房主的服务端统一计算并写入存档，联机成员共享进度；奖励只发给点击领取的玩家背包。</li>
+    </ul></div>
+    <div class="help-card"><h4>房间与声音</h4><ul>
+      <li>房主开房后，朋友在同一局域网打开页面并输入 4 位房间号加入，所有人共享世界、建筑、研究和存档。</li>
+      <li>房主点顶栏“保存”或每 8 秒自动保存；房主离开/关闭网页时也会自动保存并关闭房间。</li>
+      <li>同名角色再次进入会接管上次的背包与位置。</li>
+    </ul>
+    <div style="display:flex;gap:14px;align-items:center;margin-top:10px;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6"><input type="checkbox" id="soundToggle" ${G.soundOn ? 'checked' : ''}> 开启音效</label>
+      <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6">音量 <input type="range" id="soundRange" min="0" max="1" step="0.05" value="${G.soundVolume}" style="width:120px;padding:0"></label>
+    </div></div>
+  </div>`;
+}
+function initModalEvents() {
+  const body = $('modalBody');
+  body.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.taskAct) { handleTaskAction(b.dataset.taskAct, b.dataset.taskId); return; }
+    if (b.dataset.invFilter) { G.invFilter = b.dataset.invFilter; renderModal('inventory'); hydrateIcons(body); return; }
+    if (b.dataset.craft) {
+      const rid = b.dataset.craft, count = Number(b.dataset.count) || 1;
+      action({ type: 'craft', recipe: rid, count });
+      setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 140);
+      playSound('click'); return;
+    }
+    if (b.dataset.research) { action({ type: 'research', tech: b.dataset.research }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 170); return; }
+    if (b.dataset.cancelQueue !== undefined) { action({ type: 'cancel-research' }); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 150); return; }
+    if (b.dataset.bpCapture !== undefined) {
+      closeModal(); clearSelection(); G.buildCapture = true; G.captureStart = null;
+      renderBuildItems(); updateHint(); toast('按住左键在场景中拖出矩形，松手保存蓝图', 'good'); return;
+    }
+    if (b.dataset.bpPlace) { const bp = G.state.blueprints[b.dataset.bpPlace]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.mode = 'normal'; renderBuildItems(); updateHint(); } return; }
+    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast('直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
+    if (b.dataset.bpDelete) { action({ type: 'delete-blueprint', id: b.dataset.bpDelete }); setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons(body); } }, 160); return; }
+    if (b.id === 'bpCloseModal') { closeModal(); return; }
+  });
+  body.addEventListener('input', e => {
+    if (e.target.id === 'soundRange') { G.soundVolume = Number(e.target.value); localStorage.setItem('sf_vol', G.soundVolume); }
+  });
+  body.addEventListener('change', e => {
+    if (e.target.id === 'soundToggle') { G.soundOn = e.target.checked; localStorage.setItem('sf_sound', G.soundOn ? 'on' : 'off'); if (G.soundOn) playSound('click'); }
+  });
+}
+
+// 建造栏数量局部刷新（避免整栏 DOM 频繁重绘影响点击）
+function refreshBuildCounts() {
+  if (!G.state) return;
+  const p = localPlayer(); if (!p) return;
+  document.querySelectorAll('#buildItems .build-item').forEach(el => {
+    const itemId = el.dataset.buildItem;
+    const cEl = el.querySelector('.bi-count'); if (!cEl) return;
+    const cnt = p.inv?.[itemId] || 0;
+    if (cEl.textContent !== String(cnt)) cEl.textContent = String(cnt);
+    cEl.classList.toggle('zero', cnt <= 0);
+    el.classList.toggle('selected', G.selected?.kind === 'item' && G.selected.item === itemId);
+  });
+}
+
+async function detectP2PMode() {
+  const forced = new URLSearchParams(location.search).get('mode');
+  if (forced === 'p2p') return true;
+  if (forced === 'server') return false;
+  if (location.protocol === 'file:') return true;
+  try {
+    const r = await fetch('api/info', { cache: 'no-store' });
+    const ct = r.headers.get('content-type') || '';
+    if (r.ok && ct.includes('application/json')) {
+      const j = await r.json();
+      if (j && typeof j.port === 'number') return false;
+    }
+  } catch (e) { /* 静态托管没有 api/info，走 P2P */ }
+  return true;
+}
+// 替换 update() 里重建 DOM 的刷新方式（局部更新数量）
+async function initMain() {
+  G.p2p = await detectP2PMode();
+  initLobby();
+  initInput();
+  initTouchControls();
+  if (window.matchMedia?.('(pointer: coarse)').matches) enableTouchMode();
+  initInspectorEvents();
+  initModalEvents();
+  connectWS();
+  requestAnimationFrame(frame);
+}
+if (new URLSearchParams(location.search).has('test')) {
+  window.__sfTest = {
+    get state() { return G.state; }, get localPos() { return G.localPos; },
+    get code() { return G.code; }, get playerId() { return G.playerId; },
+    get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; }
+  };
+}
+initMain().catch(err => { console.error(err); const f = $('fatal'); if (f) { f.textContent = '启动失败：' + err.message; f.classList.remove('hidden'); } });

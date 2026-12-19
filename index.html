@@ -1,0 +1,297 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星核工厂 · 下载与联机 · 原创异星自动化建造游戏</title>
+<meta name="description" content="星核工厂网页版与安卓版下载。192×192 异星工厂自动化建造游戏，支持 WebRTC P2P 直连联机。">
+<style>
+:root{
+  --bg:#070b0f; --panel:#0d151d; --panel-2:#111d28; --line:#213544;
+  --text:#eaf2f8; --dim:#96aab9; --faint:#657a89;
+  --amber:#ffb547; --amber-2:#ff8a3d; --cyan:#55d6e8; --green:#6ee7a8; --red:#ff6b6b;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; color:var(--text); font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  background:
+    radial-gradient(900px 520px at 78% 8%, rgba(255,138,61,.12), transparent 62%),
+    radial-gradient(700px 480px at 8% 30%, rgba(85,214,232,.08), transparent 60%),
+    var(--bg);
+  line-height:1.65; -webkit-font-smoothing:antialiased; overflow-x:hidden;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; opacity:.28; z-index:0;
+  background-image:linear-gradient(rgba(255,255,255,.03) 1px, transparent 1px),linear-gradient(90deg, rgba(255,255,255,.03) 1px, transparent 1px);
+  background-size:44px 44px;
+  mask-image:linear-gradient(to bottom, #000, transparent 78%);
+}
+a{color:inherit; text-decoration:none}
+.wrap{width:min(1120px, calc(100% - 40px)); margin:0 auto; position:relative; z-index:1}
+nav{display:flex; align-items:center; justify-content:space-between; padding:22px 0; gap:18px}
+.brand{display:flex; align-items:center; gap:12px; font-weight:800; letter-spacing:.06em}
+.mark{width:34px; height:34px; border-radius:10px; position:relative; flex:none;
+  background:conic-gradient(from 210deg, var(--amber), #ff7a2a, #5a3413, var(--amber));
+  box-shadow:0 0 22px rgba(255,181,71,.35), inset 0 0 0 2px rgba(0,0,0,.35)}
+.mark::after{content:""; position:absolute; inset:9px; border-radius:50%; background:#0b1118; box-shadow:inset 0 0 0 3px #ffb547}
+.nav-links{display:flex; gap:22px; font-size:14px; color:var(--dim)}
+.nav-links a:hover{color:var(--amber)}
+.hero{padding:54px 0 44px; display:grid; grid-template-columns:1.08fr .92fr; gap:46px; align-items:center}
+.eyebrow{display:inline-flex; align-items:center; gap:10px; font-size:13px; color:var(--amber); letter-spacing:.14em; border:1px solid rgba(255,181,71,.32); background:rgba(255,181,71,.07); border-radius:999px; padding:7px 14px}
+.eyebrow i{width:7px; height:7px; border-radius:50%; background:var(--amber); box-shadow:0 0 10px var(--amber)}
+h1{font-size:clamp(42px,6vw,76px); line-height:1.06; margin:20px 0 16px; letter-spacing:.02em; font-weight:900}
+h1 span{background:linear-gradient(110deg,#fff2d6,var(--amber) 55%,#ff8a3d); -webkit-background-clip:text; background-clip:text; color:transparent}
+.sub{font-size:17px; color:var(--dim); max-width:600px; margin:0 0 28px}
+.hero-actions{display:flex; flex-wrap:wrap; gap:12px; align-items:center}
+.btn{display:inline-flex; align-items:center; justify-content:center; gap:9px; padding:13px 20px; border-radius:11px; font-weight:700; border:1px solid var(--line); transition:.18s; cursor:pointer; font-size:15px}
+.btn.primary{background:linear-gradient(135deg,var(--amber),var(--amber-2)); color:#1b1305; border-color:transparent; box-shadow:0 10px 32px rgba(255,138,61,.25)}
+.btn.primary:hover{transform:translateY(-2px); box-shadow:0 14px 36px rgba(255,138,61,.34)}
+.btn.ghost{background:rgba(13,21,29,.75); color:var(--text)}
+.btn.ghost:hover{border-color:rgba(85,214,232,.55); color:var(--cyan)}
+.btn.small{padding:9px 14px; font-size:13px; border-radius:9px}
+.stats{display:flex; flex-wrap:wrap; gap:26px; margin-top:30px}
+.stat b{display:block; font-size:20px; color:#fff}
+.stat span{font-size:12px; color:var(--faint); letter-spacing:.06em}
+.orbit-card{
+  position:relative; border:1px solid var(--line); border-radius:22px; padding:28px; overflow:hidden;
+  background:linear-gradient(160deg, rgba(17,29,40,.9), rgba(8,13,19,.94));
+  box-shadow:0 28px 80px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.04); min-height:360px;
+}
+.orbit-card::before{
+  content:""; position:absolute; width:430px; height:430px; left:50%; top:46%; transform:translate(-50%,-50%);
+  border-radius:50%; border:1px dashed rgba(85,214,232,.25);
+  box-shadow:0 0 0 48px rgba(85,214,232,.028), 0 0 0 98px rgba(255,181,71,.025);
+  animation:spin 36s linear infinite;
+}
+.orbit-card::after{
+  content:""; position:absolute; width:16px; height:16px; border-radius:50%; background:var(--cyan);
+  top:calc(46% - 215px); left:50%; box-shadow:0 0 20px var(--cyan);
+  transform-origin:0 215px; animation:spin 12s linear infinite;
+}
+@keyframes spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+.planet{
+  position:absolute; left:50%; top:46%; width:156px; height:156px; transform:translate(-50%,-50%); border-radius:50%;
+  background:radial-gradient(circle at 32% 28%, #ffd58a, #d9782e 42%, #4a2414 78%, #170d09);
+  box-shadow:0 0 70px rgba(255,138,61,.35), inset -18px -22px 40px rgba(0,0,0,.5);
+}
+.planet::after{content:""; position:absolute; inset:24px 18px auto 30px; height:22px; border-radius:50%; background:rgba(255,230,180,.18); transform:rotate(-18deg)}
+.orbit-caption{position:absolute; left:24px; right:24px; bottom:22px; display:flex; justify-content:space-between; align-items:end; gap:14px; z-index:1}
+.orbit-caption b{display:block; font-size:14px; letter-spacing:.08em}
+.orbit-caption small{color:var(--faint); font-size:12px}
+.live-pill{display:inline-flex; align-items:center; gap:7px; padding:6px 11px; border-radius:999px; background:rgba(110,231,168,.09); border:1px solid rgba(110,231,168,.28); color:var(--green); font-size:12px; white-space:nowrap}
+.live-pill i{width:6px; height:6px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green)}
+section{padding:48px 0}
+.sec-head{display:flex; align-items:end; justify-content:space-between; gap:20px; margin-bottom:22px}
+.sec-head h2{font-size:28px; margin:0; letter-spacing:.02em}
+.sec-head p{margin:0; color:var(--faint); font-size:14px}
+.download-grid{display:grid; grid-template-columns:1fr 1fr; gap:18px}
+.dl-card{border:1px solid var(--line); border-radius:18px; padding:24px; background:linear-gradient(160deg, rgba(17,29,40,.82), rgba(10,17,24,.92)); display:flex; flex-direction:column; gap:14px; position:relative; overflow:hidden}
+.dl-card::before{content:""; position:absolute; inset:0 auto auto 0; width:100%; height:2px; background:linear-gradient(90deg,var(--amber),transparent 65%)}
+.dl-card.android::before{background:linear-gradient(90deg,var(--green),transparent 65%)}
+.dl-top{display:flex; align-items:center; gap:14px}
+.dl-icon{width:48px; height:48px; border-radius:13px; display:grid; place-items:center; font-size:22px; background:rgba(255,181,71,.1); border:1px solid rgba(255,181,71,.25); flex:none}
+.android .dl-icon{background:rgba(110,231,168,.09); border-color:rgba(110,231,168,.24)}
+.dl-top h3{margin:0; font-size:19px}
+.dl-top small{color:var(--faint); font-size:12px}
+.dl-desc{margin:0; color:var(--dim); font-size:14px; min-height:66px}
+.dl-meta{display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:12px; color:var(--faint)}
+.dl-meta div{background:rgba(255,255,255,.025); border:1px solid rgba(255,255,255,.05); border-radius:8px; padding:8px 10px; overflow:hidden; text-overflow:ellipsis}
+.dl-meta b{display:block; color:var(--dim); font-weight:600; margin-bottom:2px}
+.sha{grid-column:1/-1; white-space:nowrap; text-overflow:ellipsis; font-family:ui-monospace,Consolas,monospace; font-size:11px}
+.dl-actions{display:flex; gap:10px; align-items:center; margin-top:auto; flex-wrap:wrap}
+.text-btn{background:none; border:none; color:var(--faint); font-size:12px; cursor:pointer; padding:6px 2px}
+.text-btn:hover{color:var(--cyan)}
+.cols{display:grid; grid-template-columns:1.05fr .95fr; gap:18px}
+.panel{border:1px solid var(--line); border-radius:18px; background:rgba(11,19,27,.78); padding:24px}
+.panel h3{margin:0 0 12px; font-size:18px}
+.steps{display:grid; gap:13px; margin:0; padding:0; list-style:none; counter-reset:step}
+.steps li{display:grid; grid-template-columns:30px 1fr; gap:12px; align-items:start; color:var(--dim); font-size:14px}
+.steps li::before{counter-increment:step; content:counter(step); width:26px; height:26px; border-radius:8px; display:grid; place-items:center; background:rgba(255,181,71,.12); border:1px solid rgba(255,181,71,.3); color:var(--amber); font-weight:800; font-size:13px}
+.steps b{color:var(--text)}
+.note{font-size:13px; color:var(--faint); margin:14px 0 0; line-height:1.7}
+.note strong{color:var(--dim)}
+.faq{display:grid; gap:10px}
+details{border:1px solid rgba(255,255,255,.07); border-radius:12px; background:rgba(255,255,255,.02); padding:0 16px}
+summary{cursor:pointer; padding:13px 0; font-weight:700; font-size:14px; list-style:none; display:flex; justify-content:space-between; gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+"; color:var(--amber); font-weight:400; font-size:18px; line-height:1}
+details[open] summary::after{content:"−"}
+details p{margin:0 0 14px; font-size:13px; color:var(--dim)}
+.try-banner{
+  border:1px solid rgba(85,214,232,.25); border-radius:18px; padding:24px 26px; display:flex; align-items:center; justify-content:space-between; gap:22px; flex-wrap:wrap;
+  background:linear-gradient(120deg, rgba(85,214,232,.09), rgba(13,21,29,.92) 55%);
+}
+.try-banner h3{margin:0 0 6px; font-size:20px}
+.try-banner p{margin:0; color:var(--dim); font-size:14px; max-width:680px}
+footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px solid rgba(255,255,255,.055); margin-top:26px; display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap}
+@media (max-width:860px){
+  .hero{grid-template-columns:1fr; padding-top:26px}
+  .orbit-card{min-height:300px}
+  .download-grid,.cols{grid-template-columns:1fr}
+  .nav-links{display:none}
+  section{padding:36px 0}
+  .sec-head{align-items:start; flex-direction:column; gap:6px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#top"><span class="mark"></span><span>星核工厂 <span style="color:var(--faint);font-weight:600;font-size:12px;letter-spacing:.12em">XINGHE FACTORY</span></span></a>
+    <div class="nav-links">
+      <a href="#download">下载</a>
+      <a href="#multiplayer">联机方式</a>
+      <a href="#faq">常见问题</a>
+      <a href="play/">在线试玩</a>
+    </div>
+  </nav>
+
+  <header class="hero" id="top">
+    <div>
+      <span class="eyebrow"><i></i>原创异星自动化建造游戏</span>
+      <h1>在荒芜星球<br>点亮你的<span>星核工厂</span></h1>
+      <p class="sub">采集矿石、规划传送带、冶炼钢铁、研发科技、搭建电力与铁路，清理虫巢并在 192×192 的星球上建立完整工业体系。支持浏览器 WebRTC P2P 直连联机，房主开房、4 位房间号加入。</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="downloads/XingheFactory-Windows.zip" download>⬇ 下载 Windows 版 ZIP</a>
+        <a class="btn ghost" href="downloads/XingheFactory-Android.apk" download>下载安卓 APK</a>
+        <a class="btn ghost" href="play/">在线试玩 →</a>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>192×192</b><span>完整地图</span></div>
+        <div class="stat"><b>4 种</b><span>地貌预设</span></div>
+        <div class="stat"><b>P2P</b><span>WebRTC 联机</span></div>
+        <div class="stat"><b>免服务器</b><span>房主即主机</span></div>
+      </div>
+    </div>
+    <div class="orbit-card" aria-hidden="true">
+      <div class="planet"></div>
+      <div class="orbit-caption">
+        <div><b>星核工厂 · 星轨监测</b><small>自动化产线 / 物流 / 虫族防线</small></div>
+        <span class="live-pill"><i></i>P2P 直连模式</span>
+      </div>
+    </div>
+  </header>
+
+  <section id="download">
+    <div class="sec-head">
+      <h2>下载安装包</h2>
+      <p>两个版本都只包含游戏程序，不包含任何存档、密钥或公网工具。构建时间：2026-12-19 18:43</p>
+    </div>
+    <div class="download-grid">
+      <article class="dl-card">
+        <div class="dl-top">
+          <div class="dl-icon">🪟</div>
+          <div><h3>星核工厂 · Windows 版</h3><small>ZIP 解压即用 · 无需另外安装 Node</small></div>
+        </div>
+        <p class="dl-desc">解压后双击「启动游戏.bat」，自动用默认浏览器打开本地静态游戏页面。内含精简 Node 运行环境与静态服务器，仅用于提供网页文件，不运行游戏服务端。</p>
+        <div class="dl-meta">
+          <div><b>文件大小</b>32.9 MB</div>
+          <div><b>压缩包内容</b>游戏文件 + 启动器</div>
+          <div class="sha" title="1469e3a291a7836cfa77f55d14ad8b1a2a9e8bf8033c643a27b63125998d7f29">SHA-256：1469e3a291a7836cfa77f55d14ad8b1a2a9e8bf8033c643a27b63125998d7f29</div>
+        </div>
+        <div class="dl-actions">
+          <a class="btn primary" href="downloads/XingheFactory-Windows.zip" download>下载 Windows ZIP</a>
+          <button class="text-btn" data-copy="1469e3a291a7836cfa77f55d14ad8b1a2a9e8bf8033c643a27b63125998d7f29">复制校验值</button>
+        </div>
+      </article>
+      <article class="dl-card android">
+        <div class="dl-top">
+          <div class="dl-icon">🤖</div>
+          <div><h3>星核工厂 · 安卓版</h3><small>APK 安装包 · WebView P2P 客户端</small></div>
+        </div>
+        <p class="dl-desc">安装后打开即进入 P2P 游戏页面，可输入 4 位房间号加入其他玩家，也可以在自己的手机上开房当房主。需要联网加载页面和建立 WebRTC 连接。</p>
+        <div class="dl-meta">
+          <div><b>文件大小</b>24.5 KB</div>
+          <div><b>系统要求</b>Android 7.0 及以上</div>
+          <div class="sha" title="a42a7d88d7bf3993671fa1c962722bb569d92e636338fff7d12a0fe3b2a4845f">SHA-256：a42a7d88d7bf3993671fa1c962722bb569d92e636338fff7d12a0fe3b2a4845f</div>
+        </div>
+        <div class="dl-actions">
+          <a class="btn primary" href="downloads/XingheFactory-Android.apk" download>下载安卓 APK</a>
+          <button class="text-btn" data-copy="a42a7d88d7bf3993671fa1c962722bb569d92e636338fff7d12a0fe3b2a4845f">复制校验值</button>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="multiplayer">
+    <div class="sec-head">
+      <h2>怎么联机</h2>
+      <p>不需要自己部署服务器；房主浏览器就是主机</p>
+    </div>
+    <div class="cols">
+      <div class="panel">
+        <h3>联机步骤</h3>
+        <ol class="steps">
+          <li><div><b>房主开房</b>：打开网页版或 Windows/安卓客户端，在大厅新建存档并点「新建并开房」，进入游戏后记下顶部显示的 4 位房间号。</div></li>
+          <li><div><b>朋友加入</b>：其他人打开同一个网站或安装包，在大厅输入同样的 4 位房间号，点「进入房间」。</div></li>
+          <li><div><b>WebRTC 直连</b>：双方通过 PeerJS 公共信令找到彼此，浏览器之间建立 P2P 数据通道；普通网络直接点对点传输，受限网络自动尝试公共 TURN 中继。</div></li>
+          <li><div><b>一起建设</b>：房主浏览器运行游戏模拟，其他玩家只上传操作并接收状态快照，所有人看到同一座工厂。房主点「保存」或每 8 秒自动保存到房主浏览器。</div></li>
+        </ol>
+        <p class="note"><strong>房主必须保持页面打开。</strong>房主离开房间或关闭页面后房间结束，客人会收到断开提示并回到大厅。存档保存在房主浏览器的 IndexedDB 中，不会上传到任何游戏服务器。</p>
+      </div>
+      <div class="panel">
+        <h3>需要注意</h3>
+        <div class="faq">
+          <details open>
+            <summary>为什么不用公网服务器也能连？</summary>
+            <p>联机只依赖公共 PeerJS 信令服务、公共 STUN/TURN 做牵线和中继；游戏状态走浏览器之间的 WebRTC 数据通道，不经过本游戏的服务器。</p>
+          </details>
+          <details>
+            <summary>连不上怎么办？</summary>
+            <p>先确认房主还在房间里、房间号是 4 位大写字母或数字；刷新页面后重新加入。公司网络或严格防火墙可能拦截 WebRTC，此时公共 TURN 也可能不可用，可以换一个网络或使用手机热点。</p>
+          </details>
+          <details>
+            <summary>存档在哪里？</summary>
+            <p>每个房主的存档保存在自己的浏览器 IndexedDB 里。不同电脑、不同浏览器之间不共享存档列表；想换房间继续玩，由原房主用同一浏览器重新打开该存档开房即可。</p>
+          </details>
+          <details>
+            <summary>公共信令和 TURN 稳定吗？</summary>
+            <p>它们属于第三方免费服务，可能出现限流、延迟或临时不可用。本页面不承诺长期可用性，也不能保证所有网络都能直连成功。</p>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="try-banner">
+      <div>
+        <h3>不想先下载？直接在线玩</h3>
+        <p>本页面本身就是纯静态网站，打开在线试玩即可在大厅建房或输入房间号加入；和下载版使用同一套 P2P 联机代码。</p>
+      </div>
+      <a class="btn ghost" href="play/">打开在线试玩 →</a>
+    </div>
+  </section>
+
+  <section id="faq" style="padding-top:18px">
+    <div class="sec-head"><h2>安装说明</h2><p>解压与安装注意事项</p></div>
+    <div class="cols">
+      <div class="panel">
+        <h3>Windows 版</h3>
+        <p class="note" style="margin-top:0">把 ZIP 解压到任意非系统目录，进入文件夹后双击 <strong>启动游戏.bat</strong>。脚本会用内置的 <code>node.exe</code> 启动只读静态站，并自动打开默认浏览器访问 <code>http://localhost:端口</code>。首次启动时 Windows 可能询问是否允许 Node 访问网络，点允许即可（仅本机页面与 WebRTC 需要）。关闭命令行窗口即停止本地页面服务。</p>
+      </div>
+      <div class="panel">
+        <h3>安卓版</h3>
+        <p class="note" style="margin-top:0">下载 APK 后，在手机文件管理器中点击安装，需要临时允许「安装未知来源应用」。应用使用 WebView 加载静态游戏页面，所有游戏数据走 P2P，不会读取你的通讯录、相册或定位。手机作为房主时建议保持屏幕常亮并停留在游戏页面。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>星核工厂 · 原创网页自动化建造游戏</span>
+    <span>纯静态站点 · P2P 联机依赖公共 PeerJS 信令与 STUN/TURN · 构建 2026-12-19 18:43</span>
+  </footer>
+</div>
+<script>
+document.querySelectorAll('[data-copy]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copy);
+      const old = btn.textContent; btn.textContent = '已复制'; setTimeout(() => btn.textContent = old, 1400);
+    } catch (e) { btn.textContent = '复制失败'; setTimeout(() => btn.textContent = '复制校验值', 1400); }
+  });
+});
+</script>
+</body>
+</html>

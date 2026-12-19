@@ -1,0 +1,2597 @@
+// 星核工厂 —— 共享模拟核心（服务端权威运行，浏览器只渲染与发指令）
+import {
+  TILE, WORLD_W, WORLD_H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS,
+  START_RECIPES, MAP_PRESETS, TASKS, opposite, rightOf, leftOf, FLUID_COLORS
+} from './data.js';
+
+const W = WORLD_W, H = WORLD_H;
+const SPACING = 0.25;
+const IDX = (x, y) => y * W + x;
+const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const PLAYER_COLORS = ['#4fa3ff', '#ffb84a', '#7ed36b', '#ff6b8a', '#c38cff', '#52d6d0', '#ff8b52', '#d9d95b'];
+
+export { W as WORLD_W, H as WORLD_H, IDX as tileIndex, inMap, dist };
+
+// ── 随机数与噪声 ────────────────────────────────────────────
+export function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function hash2(x, y, seed) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(seed | 0, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function smoothNoise(x, y, seed) {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const fx = x - x0, fy = y - y0;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = hash2(x0, y0, seed), b = hash2(x0 + 1, y0, seed);
+  const c = hash2(x0, y0 + 1, seed), d = hash2(x0 + 1, y0 + 1, seed);
+  return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+}
+function fbm(x, y, seed) {
+  return smoothNoise(x, y, seed) * 0.55 + smoothNoise(x * 2.1, y * 2.1, seed + 17) * 0.3 + smoothNoise(x * 4.3, y * 4.3, seed + 39) * 0.15;
+}
+
+// ── 新世界生成 ──────────────────────────────────────────────
+export const PLAYER_REVEAL_RADIUS = 9;
+export const RADAR_REVEAL_RADIUS = 26;
+export const RADAR_SCAN_INTERVAL = 1.5;
+// 记录每个玩家上一次揭雾时所在的格子（运行期临时数据，不写入存档）
+const fogSeenTile = new WeakMap();
+
+export function ensureFog(state) {
+  const n = W * H;
+  if (!Array.isArray(state.fog) || state.fog.length !== n) state.fog = new Array(n).fill(0);
+  return state.fog;
+}
+// 揭开圆形范围内的迷雾，只返回本次新揭开的格子索引
+export function revealFogCircle(state, cx, cy, radius) {
+  const fog = ensureFog(state);
+  const changed = [];
+  const r2 = radius * radius;
+  const x0 = Math.max(0, Math.floor(cx - radius)), x1 = Math.min(W - 1, Math.ceil(cx + radius));
+  const y0 = Math.max(0, Math.floor(cy - radius)), y1 = Math.min(H - 1, Math.ceil(cy + radius));
+  for (let y = y0; y <= y1; y++) {
+    const dy = y + 0.5 - cy, dy2 = dy * dy;
+    for (let x = x0; x <= x1; x++) {
+      const i = y * W + x;
+      if (fog[i]) continue;
+      const dx = x + 0.5 - cx;
+      if (dx * dx + dy2 <= r2) { fog[i] = 1; changed.push(i); }
+    }
+  }
+  return changed;
+}
+function updateFog(state, dt, events) {
+  ensureFog(state);
+  let changed = null;
+  const reveal = (cx, cy, r) => {
+    const tiles = revealFogCircle(state, cx, cy, r);
+    if (tiles.length) {
+      if (!changed) changed = tiles;
+      else for (const i of tiles) changed.push(i);
+    }
+  };
+  for (const pid in state.players) {
+    const p = state.players[pid];
+    if (!p || !p.online || p.dead) continue;
+    const key = Math.floor(p.x) + ',' + Math.floor(p.y);
+    if (fogSeenTile.get(p) !== key) {
+      reveal(p.x, p.y, PLAYER_REVEAL_RADIUS);
+      fogSeenTile.set(p, key);
+    }
+  }
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || !BUILDINGS[e.type]?.radar) continue;
+    if ((e.sat ?? 0) <= 0.05) continue; // 断电的雷达停止扫描，计时器也暂停
+    e.fogTimer = (e.fogTimer ?? 0) - dt;
+    if (e.fogTimer <= 0) {
+      reveal(e.x + 0.5, e.y + 0.5, RADAR_REVEAL_RADIUS);
+      e.fogTimer = RADAR_SCAN_INTERVAL;
+    }
+  }
+  if (changed && changed.length) events?.push({ type: 'fog', tiles: changed });
+}
+
+function makeRuinLoot(type, rng) {
+  const n = (min, max) => min + Math.floor(rng() * (max - min + 1));
+  if (type === 'ruin-camp') {
+    return {
+      'iron-plate': n(12, 24), wood: n(6, 14), coal: n(10, 20),
+      'copper-cable': n(4, 10), 'firearm-magazine': n(4, 8)
+    };
+  }
+  if (type === 'ruin-workshop') {
+    return {
+      'iron-gear-wheel': n(6, 12), 'iron-plate': n(10, 20), 'electronic-circuit': n(4, 9),
+      'transport-belt': n(4, 10), inserter: n(1, 3), 'copper-plate': n(6, 14)
+    };
+  }
+  const loot = {
+    'electronic-circuit': n(6, 12), 'advanced-circuit': n(2, 5), 'science-red': n(3, 7),
+    battery: n(1, 3), 'steel-plate': n(3, 6)
+  };
+  if (rng() < 0.35) loot['processing-unit'] = 1;
+  return loot;
+}
+
+export function createGame(seed = 20261219, name = '新的星核', presetId = 'standard') {
+  const preset = MAP_PRESETS[presetId] || MAP_PRESETS.standard;
+  const S = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
+  const state = {
+    version: 1, seed, name, preset: preset.id,
+    createdAt: Date.now(), updatedAt: Date.now(),
+    time: 0, dayTime: 0.26,
+    w: W, h: H,
+    spawn: { x: S.x, y: S.y },
+    map: { terrain: new Array(W * H).fill(0), ore: new Array(W * H).fill(0), oreAmt: new Array(W * H).fill(0) },
+    entities: {}, nextId: 1,
+    players: {},
+    research: { current: null, queue: [], progress: 0, completed: [] },
+    unlockedRecipes: [...START_RECIPES],
+    nests: [], nextEnemyId: 1,
+    enemies: [], acidShots: [], nextShotId: 1, spitterAcc: 0, bots: [], circuits: [], blueprints: {},
+    signals: {}, effects: [], chat: [],
+    tasks: { tracked: null, entries: {}, stats: { manualHarvest: {} } },
+    fog: new Array(W * H).fill(0),
+    victory: false, rocketsLaunched: 0, rocketPartsMax: 100,
+    pollution: 0, evolution: 0,
+    attackTimer: 90 * (preset.attackInterval ?? 1), nestTimer: 8, botTimer: 0, circuitTimer: 0,
+    stats: { itemsProduced: 0, enemiesKilled: 0, buildingsBuilt: 0, researchDone: 0 },
+    _tileMap: new Map()
+  };
+  const rng = mulberry32(seed);
+  const layoutRng = mulberry32((seed ^ 0x7f4a7c15) >>> 0);
+  const TAU = Math.PI * 2;
+  const { terrain, ore, oreAmt } = state.map;
+  const waterLevel = preset.water ?? 0.325;
+  const patchMult = preset.patchMult ?? 1;
+  const oreMult = preset.oreMult ?? 1;
+
+  // 地形：湖面、沙滩、草地、泥地（192×192 使用更大范围的区域噪声）
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const n = fbm(x * 0.055, y * 0.055, seed);
+      let t = 0;
+      if (n < waterLevel) t = 1;
+      else if (n < waterLevel + 0.04) t = 2;
+      else if (n > 0.72) t = 3;
+      terrain[IDX(x, y)] = t;
+    }
+  }
+  // 整平一片区域：变成草地，并清掉矿石与树
+  const clearArea = (cx, cy, r, t = 0) => {
+    for (let y = Math.max(0, Math.floor(cy - r)); y < Math.min(H, Math.ceil(cy + r + 1)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - r)); x < Math.min(W, Math.ceil(cx + r + 1)); x++) {
+        if (dist(x, y, cx, cy) <= r + hash2(x, y, seed + 7) * 0.7) { terrain[IDX(x, y)] = t; ore[IDX(x, y)] = 0; oreAmt[IDX(x, y)] = 0; }
+      }
+    }
+  };
+  clearArea(S.x, S.y, 8.2, 0);
+
+  // 矿脉生成器：半径与储量受地图预设影响；跳过水面；中心 5.4 格内不放矿
+  const patch = (cx, cy, r, kind, amt, opt = {}) => {
+    const rrBase = r * patchMult;
+    const edge = opt.edge ?? 1.7;
+    const minSpawn = opt.minSpawnDist ?? 5.4;
+    for (let y = Math.max(0, Math.floor(cy - rrBase - 2)); y < Math.min(H, Math.ceil(cy + rrBase + 2)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - rrBase - 2)); x < Math.min(W, Math.ceil(cx + rrBase + 2)); x++) {
+        const i = IDX(x, y);
+        if (terrain[i] === 1) continue;
+        if (dist(x, y, S.x, S.y) < minSpawn) continue;
+        const rr = rrBase + (hash2(x, y, seed + kind * 31) - 0.5) * edge;
+        if (dist(x, y, cx, cy) <= rr) {
+          if (opt.sparse && hash2(x, y, seed + 91) > opt.sparse) continue;
+          ore[i] = kind;
+          oreAmt[i] = amt === 'inf' ? 1e9 : Math.round(amt * oreMult * (0.7 + hash2(x, y, seed + 77) * 0.6));
+        }
+      }
+    }
+  };
+
+  // 一级资源：种子决定四个矿区的方位、距离与地块半径，但每个矿区都留在出生点 12 格内并保证陆地
+  const starterDefs = [
+    { kind: 1, r: 3.4, amt: 18000 }, // 铁矿
+    { kind: 2, r: 3.3, amt: 16000 }, // 铜矿
+    { kind: 3, r: 3.25, amt: 15000 }, // 煤田
+    { kind: 4, r: 3.2, amt: 14000 }  // 石料
+  ];
+  const layoutBase = layoutRng() * TAU;
+  const kindOrder = [0, 1, 2, 3];
+  for (let i = kindOrder.length - 1; i > 0; i--) {
+    const j = Math.floor(layoutRng() * (i + 1));
+    [kindOrder[i], kindOrder[j]] = [kindOrder[j], kindOrder[i]];
+  }
+  const starterSites = [];
+  for (let slot = 0; slot < 4; slot++) {
+    const def = starterDefs[kindOrder[slot]];
+    const ang = layoutBase + slot * (Math.PI / 2) + (layoutRng() - 0.5) * 0.3;
+    const rad = 5.6 + layoutRng() * 0.5; // 5.6–6.1 格，保证矿区整体留在 12 格内
+    const r = def.r + (layoutRng() - 0.5) * 0.2;
+    const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
+    starterSites.push({ cx, cy, r, ang, def });
+  }
+
+  // 出生点附近的小湖：从四个矿区之间的实际空隙随机选一个方向，先挖湖再铺矿，避免抢矿
+  const sortedStarterAngles = starterSites.map(p => ((p.ang % TAU) + TAU) % TAU).sort((a, b) => a - b);
+  const lakeGap = Math.floor(layoutRng() * 4);
+  const a0 = sortedStarterAngles[lakeGap];
+  const a1 = lakeGap === 3 ? sortedStarterAngles[0] + TAU : sortedStarterAngles[lakeGap + 1];
+  const lakeAng = (a0 + a1) / 2 + (layoutRng() - 0.5) * 0.08;
+  const lakeRad = 11.1 + layoutRng() * 0.6; // 11.1–11.7 格
+  const lakeCx = S.x + Math.cos(lakeAng) * lakeRad;
+  const lakeCy = S.y + Math.sin(lakeAng) * lakeRad;
+  const lakeR = 4.25 + layoutRng() * 0.35; // 4.25–4.6 格
+  const lakeReach = Math.ceil(lakeR + 2.5);
+  for (let y = Math.max(0, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 1, Math.round(lakeCy) + lakeReach); y++) {
+    for (let x = Math.max(0, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 1, Math.round(lakeCx) + lakeReach); x++) {
+      const d = Math.hypot((x - lakeCx) * 0.85, (y - lakeCy) * 1.15);
+      if (d < lakeR + hash2(x, y, seed + 3) * 0.85) {
+        terrain[IDX(x, y)] = 1; ore[IDX(x, y)] = 0; oreAmt[IDX(x, y)] = 0;
+      } else if (d < lakeR + 1.1) {
+        terrain[IDX(x, y)] = 2; ore[IDX(x, y)] = 0; oreAmt[IDX(x, y)] = 0;
+      }
+    }
+  }
+  // 铺出生点的四个基础矿区；清出的陆地会压住湖面边缘，保证四种矿和抽水岸线都在附近
+  for (const site of starterSites) {
+    clearArea(site.cx, site.cy, site.r * patchMult + 0.4, 0);
+    patch(site.cx, site.cy, site.r, site.def.kind, site.def.amt, { edge: 0.5, minSpawnDist: 3.6 });
+  }
+
+  // 二级与外围资源：按种子随机分布中圈矿、外圈富矿、油田和铀矿，保留相同数量与保底
+  const outerSites = [];
+  const outerSpecs = [
+    // 中距离：四种基础矿各两处
+    { kind: 1, r: 5.0, amt: 32000, min: 24, max: 36, tries: 70 },
+    { kind: 1, r: 4.8, amt: 30000, min: 26, max: 40, tries: 70 },
+    { kind: 2, r: 4.8, amt: 28000, min: 24, max: 38, tries: 70 },
+    { kind: 2, r: 4.6, amt: 28000, min: 28, max: 42, tries: 70 },
+    { kind: 3, r: 4.8, amt: 28000, min: 24, max: 38, tries: 70 },
+    { kind: 3, r: 4.6, amt: 28000, min: 28, max: 44, tries: 70 },
+    { kind: 4, r: 4.4, amt: 26000, min: 26, max: 40, tries: 70 },
+    { kind: 4, r: 4.4, amt: 24000, min: 30, max: 46, tries: 70 },
+    // 外圈：更远的富矿
+    { kind: 1, r: 4.8, amt: 36000, min: 56, max: 76, tries: 90 },
+    { kind: 1, r: 5.2, amt: 42000, min: 58, max: 80, tries: 90 },
+    { kind: 2, r: 5.2, amt: 42000, min: 56, max: 78, tries: 90 },
+    { kind: 2, r: 4.8, amt: 36000, min: 58, max: 80, tries: 90 },
+    { kind: 3, r: 5.0, amt: 40000, min: 58, max: 80, tries: 90 },
+    { kind: 4, r: 5.0, amt: 36000, min: 58, max: 80, tries: 90 },
+    // 油田
+    { kind: 6, r: 4.4, amt: 'inf', sparse: 0.62, min: 30, max: 48, tries: 80 },
+    { kind: 6, r: 4.4, amt: 'inf', sparse: 0.62, min: 34, max: 52, tries: 80 },
+    { kind: 6, r: 4.2, amt: 'inf', sparse: 0.62, min: 36, max: 54, tries: 80 },
+    // 铀矿
+    { kind: 5, r: 3.6, amt: 16000, min: 54, max: 74, tries: 90 },
+    { kind: 5, r: 3.6, amt: 16000, min: 56, max: 76, tries: 90 }
+  ];
+  const isLandish = (cx, cy, r) => {
+    let ok = 0, total = 0;
+    for (const [ox, oy] of [[0, 0], [r * 0.55, 0], [-r * 0.55, 0], [0, r * 0.55], [0, -r * 0.55], [r * 0.38, r * 0.38], [-r * 0.38, r * 0.38], [r * 0.38, -r * 0.38], [-r * 0.38, -r * 0.38]]) {
+      const x = Math.round(cx + ox), y = Math.round(cy + oy);
+      total++;
+      if (inMap(x, y) && terrain[IDX(x, y)] !== 1) ok++;
+    }
+    return ok >= Math.ceil(total * 0.62);
+  };
+  for (const spec of outerSpecs) {
+    let placed = false;
+    for (let tries = 0; tries < spec.tries && !placed; tries++) {
+      const ang = layoutRng() * TAU;
+      const rad = spec.min + layoutRng() * (spec.max - spec.min);
+      const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
+      const rr = spec.r * patchMult;
+      if (cx < 10 || cy < 10 || cx >= W - 10 || cy >= H - 10) continue;
+      if (dist(cx, cy, S.x, S.y) < 22) continue;
+      if (outerSites.some(p => dist(p.x, p.y, cx, cy) < (p.r + rr) * 0.62)) continue;
+      if (!isLandish(cx, cy, rr)) continue;
+      outerSites.push({ x: cx, y: cy, r: rr });
+      patch(cx, cy, spec.r, spec.kind, spec.amt, spec.sparse ? { sparse: spec.sparse } : {});
+      placed = true;
+    }
+    if (!placed) {
+      // 极端地形下的兜底：围绕出生点找一个方向再试，避免外围资源缺失
+      for (let k = 0; k < 16 && !placed; k++) {
+        const ang = (k / 16) * TAU + layoutRng() * 0.2;
+        const rad = (spec.min + spec.max) / 2;
+        const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
+        if (cx < 8 || cy < 8 || cx >= W - 8 || cy >= H - 8) continue;
+        if (terrain[IDX(cx, cy)] === 1) continue;
+        outerSites.push({ x: cx, y: cy, r: spec.r * patchMult });
+        patch(cx, cy, spec.r, spec.kind, spec.amt, spec.sparse ? { sparse: spec.sparse } : {});
+        placed = true;
+      }
+    }
+  }
+
+  // 悬崖：按预设比例生成蜿蜒岩脊，避开出生点、湖面、矿脉与油田
+  const cliffRatio = preset.cliff ?? 0.025;
+  let landTiles = 0;
+  for (let i = 0; i < W * H; i++) if (terrain[i] !== 1) landTiles++;
+  const targetCliffs = Math.round(landTiles * cliffRatio);
+  const cliffRng = mulberry32((seed ^ 0x5f3759df) >>> 0);
+  const canCliff = (x, y) => {
+    if (x < 3 || y < 3 || x >= W - 3 || y >= H - 3) return false;
+    const i = IDX(x, y);
+    if (terrain[i] === 1 || terrain[i] === 4 || ore[i] !== 0 || oreAmt[i] !== 0) return false;
+    return dist(x, y, S.x, S.y) >= 16;
+  };
+  const dirs4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  let cliffCells = 0, ridgeTries = 0;
+  while (cliffCells < targetCliffs && ridgeTries++ < 5000) {
+    let x = 4 + Math.floor(cliffRng() * (W - 8)), y = 4 + Math.floor(cliffRng() * (H - 8));
+    if (dist(x, y, S.x, S.y) < 20) continue;
+    const len = 5 + Math.floor(cliffRng() * 11);
+    let d = Math.floor(cliffRng() * 4);
+    for (let step = 0; step < len && cliffCells < targetCliffs; step++) {
+      if (canCliff(x, y)) {
+        terrain[IDX(x, y)] = 4; ore[IDX(x, y)] = 0; oreAmt[IDX(x, y)] = 0; cliffCells++;
+        // 部分路段向侧面加厚一格，形成弯折处更厚的岩壁
+        if (step % 3 === 1 && cliffRng() < 0.42) {
+          const sx = x - dirs4[d][1], sy = y + dirs4[d][0];
+          if (canCliff(sx, sy)) { terrain[IDX(sx, sy)] = 4; ore[IDX(sx, sy)] = 0; oreAmt[IDX(sx, sy)] = 0; cliffCells++; }
+        }
+      }
+      if (cliffRng() < 0.34) d = (d + (cliffRng() < 0.5 ? 1 : 3)) % 4;
+      x += dirs4[d][0]; y += dirs4[d][1];
+    }
+  }
+
+  // 树木
+  for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
+    const i = IDX(x, y);
+    if (terrain[i] !== 0 || ore[i] !== 0) continue;
+    if (dist(x, y, S.x, S.y) < 7) continue;
+    if (rng() < 0.06) { ore[i] = 7; oreAmt[i] = 100; }
+  }
+
+  // 虫巢：全部位于出生点 46 格以外，方位与半径随种子变化，数量与血量受地图预设影响
+  const nestCount = Math.min(preset.nestCount ?? 10, 18);
+  const nestHp = Math.round(350 * (preset.nestHpMult ?? 1));
+  const nestBaseAng = layoutRng() * TAU;
+  for (let i = 0; i < nestCount; i++) {
+    let px = 0, py = 0, placed = false;
+    const baseAng = nestBaseAng + (i / nestCount) * TAU + (layoutRng() - 0.5) * 0.34;
+    for (let tries = 0; tries < 90 && !placed; tries++) {
+      const ang = baseAng + (tries % 2 ? 1 : -1) * (Math.floor(tries / 2) + 1) * 0.06 + (layoutRng() - 0.5) * 0.12;
+      const rad = 48 + layoutRng() * 28; // 48–76 格
+      const tx = Math.round(S.x + Math.cos(ang) * rad), ty = Math.round(S.y + Math.sin(ang) * rad);
+      if (tx < 6 || ty < 6 || tx >= W - 6 || ty >= H - 6) continue;
+      const tidx = IDX(tx, ty);
+      if (terrain[tidx] === 1 || terrain[tidx] === 4) continue;
+      if (dist(tx, ty, S.x, S.y) <= 46) continue;
+      if (state.nests.some(nt => dist(nt.x, nt.y, tx, ty) < 15)) continue;
+      if (outerSites.some(p => dist(p.x, p.y, tx, ty) < p.r + 4)) continue;
+      px = tx; py = ty; placed = true;
+    }
+    if (!placed) {
+      const ang = nestBaseAng + (i / nestCount) * TAU;
+      px = clamp(Math.round(S.x + Math.cos(ang) * 52), 4, W - 5);
+      py = clamp(Math.round(S.y + Math.sin(ang) * 52), 4, H - 5);
+    }
+    state.nests.push({ id: state.nextId++, x: px, y: py, hp: nestHp, maxHp: nestHp, cooldown: 6 + rng() * 8 });
+  }
+  // 遗址：分散在出生点 16–52 格的中近距离陆地上，共 10 处，拆除后回收里面的物资
+  const ruinTypes = ['ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-lab', 'ruin-lab'];
+  const ruinRng = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
+  const ruinPositions = [];
+  let ruinAttempts = 0;
+  while (ruinPositions.length < ruinTypes.length && ruinAttempts++ < 8000) {
+    const ang = ruinRng() * Math.PI * 2, rad = 16 + ruinRng() * 36;
+    const x = Math.round(S.x + Math.cos(ang) * rad), y = Math.round(S.y + Math.sin(ang) * rad);
+    if (x < 6 || y < 6 || x >= W - 6 || y >= H - 6) continue;
+    const i = IDX(x, y);
+    if (terrain[i] !== 0 || ore[i] !== 0 || oreAmt[i] !== 0) continue;
+    if (entityAt(state, x, y)) continue;
+    if (ruinPositions.some(p => dist(p.x, p.y, x, y) < 7)) continue;
+    if (state.nests.some(nt => dist(nt.x, nt.y, x, y) < 12)) continue;
+    const type = ruinTypes[ruinPositions.length];
+    const loot = makeRuinLoot(type, ruinRng);
+    if (addEntity(state, type, x, y, 0, { inv: loot })) ruinPositions.push({ x, y });
+  }
+  // 新存档初始只揭开出生点周围一小圈，其余区域保持未探索
+  revealFogCircle(state, S.x + 0.5, S.y + 0.5, PLAYER_REVEAL_RADIUS);
+  return state;
+}
+
+export function rebuildTileMap(state) {
+  state._tileMap = new Map();
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (e.type === 'train') continue; // 列车不占用铁轨格
+    if (e.x >= 0 && e.y >= 0 && e.x < W && e.y < H) state._tileMap.set(IDX(e.x, e.y), e.id);
+  }
+}
+export function getTileMap(state) {
+  if (!state._tileMap) rebuildTileMap(state);
+  return state._tileMap;
+}
+export function entityAt(state, x, y) {
+  if (!inMap(x, y)) return null;
+  const id = getTileMap(state).get(IDX(x, y));
+  return id ? (state.entities[id] || null) : null;
+}
+export function terrainAt(state, x, y) {
+  if (!inMap(x, y)) return 1;
+  return state.map.terrain[IDX(x, y)];
+}
+export function oreAt(state, x, y) {
+  if (!inMap(x, y)) return { ore: 0, amt: 0 };
+  const i = IDX(x, y);
+  return { ore: state.map.ore[i], amt: state.map.oreAmt[i] };
+}
+export function setOre(state, x, y, oreKind, amt, events) {
+  const i = IDX(x, y);
+  state.map.ore[i] = oreKind; state.map.oreAmt[i] = Math.max(0, Math.round(amt));
+  if (events) events.push({ type: 'ore', i, ore: oreKind, amt: state.map.oreAmt[i] });
+}
+export function isWaterTile(state, x, y) { return terrainAt(state, x, y) === 1; }
+export function isBlockedTerrain(t) { return t === 1 || t === 4; }
+export function hasAdjacentWater(state, x, y) {
+  for (const d of DIRS) if (isWaterTile(state, x + d.dx, y + d.dy)) return true;
+  return false;
+}
+
+// ── 玩家 ────────────────────────────────────────────────────
+export const STARTER_KIT = {
+  'burner-mining-drill': 2, 'stone-furnace': 2, 'transport-belt': 40, 'burner-inserter': 10, inserter: 10,
+  'wooden-pole': 24, pipe: 12, 'wooden-chest': 4, lab: 1, 'science-red': 20,
+  'iron-plate': 120, 'iron-gear-wheel': 60, 'copper-plate': 60, 'copper-cable': 40, 'electronic-circuit': 25,
+  coal: 200, stone: 80, wood: 30, 'firearm-magazine': 60
+};
+export function addPlayer(state, id, name, colorIdx = 0) {
+  const p = {
+    id, name: String(name || '工程师').slice(0, 16), color: PLAYER_COLORS[colorIdx % PLAYER_COLORS.length],
+    x: state.spawn.x, y: state.spawn.y, dir: 1, hp: 100, maxHp: 100,
+    inv: { ...STARTER_KIT }, craftQueue: [], dead: false, respawn: 0,
+    cooldown: 0, lastHarvest: -10, lastDamage: -10, lastMsg: 0, kills: 0, joinedAt: state.time, online: true
+  };
+  state.players[id] = p;
+  return p;
+}
+export function removePlayer(state, id) {
+  delete state.players[id];
+}
+
+// ── 物品栏辅助 ──────────────────────────────────────────────
+export function invCount(inv, item) { return inv?.[item] || 0; }
+export function invAdd(inv, item, n) {
+  if (n <= 0) return 0;
+  inv[item] = (inv[item] || 0) + n;
+  return n;
+}
+export function invRemove(inv, item, n) {
+  const have = inv[item] || 0;
+  const take = Math.min(have, n);
+  if (take <= 0) return 0;
+  if (have - take <= 0) delete inv[item]; else inv[item] = have - take;
+  return take;
+}
+export function invTotal(inv) { let s = 0; for (const k in inv) s += inv[k]; return s; }
+export function invHasAll(inv, ingredients, mult = 1) {
+  return ingredients.every(g => ITEMS[g.item]?.fluid || (inv[g.item] || 0) >= g.count * mult);
+}
+export function invConsumeAll(inv, ingredients, mult = 1) {
+  for (const g of ingredients) if (!ITEMS[g.item]?.fluid) invRemove(inv, g.item, g.count * mult);
+}
+export function invGiveItems(state, player, items) {
+  if (!player) return;
+  for (const [k, v] of Object.entries(items)) if (v > 0) invAdd(player.inv, k, v);
+}
+
+// ── 建筑与库存容器 ──────────────────────────────────────────
+export function entityDef(e) { return BUILDINGS[e.type]; }
+export function chestCap(e) { return entityDef(e)?.chest?.cap ?? 100000; }
+export function containerName(e) { return e.train ? '列车车厢' : (BUILDINGS[e.type]?.name ?? '容器'); }
+
+export function initEntityState(state, e, opts = {}) {
+  const def = BUILDINGS[e.type];
+  if (!def) return;
+  if (e.ghost) { e.items = undefined; return; }
+  const id = e.id;
+  if (def.belt || def.underground || def.splitter) { e.items = []; e.rr = 0; }
+  if (def.underground) { e.role = e.role || 'entry'; e.pairId = e.pairId || null; }
+  if (def.inserter) {
+    e.held = null; e.timer = 0; e.working = false; e.sat = 1;
+    if (def.inserter.fuel) { e.fuel = 0; e.fuelMax = def.inserter.energy * 20; }
+    e.condSignal = e.condSignal || ''; e.condOp = e.condOp || '>'; e.condValue = e.condValue ?? 0;
+  }
+  if (def.chest) e.inv = e.inv || {};
+  if (def.logistic === 'requester') e.requests = e.requests || {};
+  if (def.machine) {
+    e.recipe = e.recipe ?? (def.machine.cats.includes('smelting') ? 'iron-plate' : null);
+    e.progress = e.progress || 0; e.inv = e.inv || {}; e.out = e.out || {}; e.working = false; e.sat = 1;
+    if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
+  }
+  if (def.miner) {
+    e.progress = e.progress || 0; e.out = e.out || {}; e.working = false; e.sat = 1;
+    if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
+  }
+  if (def.fluid) e.fluids = e.fluids || {};
+  if (def.burner && !def.machine && !def.miner) { e.fuel = e.fuel || 0; e.fuelMax = e.fuelMax || def.burner.usage * 20; }
+  if (def.boiler) { e.working = false; e.sat = 1; }
+  if (def.steamEngine) { e.produced = 0; e.sat = 1; }
+  if (e.type === 'offshore-pump') e.sat = 1;
+  if (def.pumpjack) e.sat = 1;
+  if (def.solar) { e.produced = 0; }
+  if (def.accumulator) { e.energy = e.energy ?? 0; e.energyMax = 5e6; e.produced = 0; e.charge = 0; }
+  if (def.pole) { e.sat = 1; }
+  if (def.lab) { e.inv = e.inv || {}; e.progress = e.progress || 0; e.working = false; e.sat = 1; }
+  if (def.turret) { e.inv = e.inv || {}; e.cd = e.cd || 0; e.targetId = null; e.sat = 1; }
+  if (def.roboport) { e.sat = 1; }
+  if (def.radar) { e.sat = 1; e.fogTimer = 0; }
+  if (def.circuitOut) {
+    e.signal = e.signal || 'iron-plate'; e.value = e.value ?? 1;
+    e.aSignal = e.aSignal || 'iron-plate'; e.op = e.op || '+'; e.bConst = e.bConst ?? 1; e.outSignal = e.outSignal || 'iron-plate';
+    e.cmp = e.cmp || '>'; e.outValue = e.outValue ?? 1;
+  }
+  if (def.lamp) { e.lit = false; e.label = e.label || ''; }
+  if (def.railStop) { e.stationName = e.stationName || ('车站 ' + id); }
+  if (def.train) {
+    e.cars = e.cars || [
+      { km: 'loco', inv: {} }, { km: 'cargo', inv: {} }, { km: 'cargo', inv: {} }
+    ];
+    e.fuel = e.fuel || 0; e.fuelMax = 200e6;
+    e.route = e.route || null; e.dist = e.dist || 0; e.state = e.state || 'idle';
+    e.stationId = e.stationId || null; e.waitTimer = e.waitTimer || 0; e.carPos = e.carPos || null;
+    e.cd = 0;
+  }
+  if (def.rocketSilo) { e.parts = e.parts || 0; e.inv = e.inv || {}; e.out = {}; e.sat = 1; }
+}
+
+export function addEntity(state, type, x, y, dir = 0, opts = {}) {
+  const def = BUILDINGS[type];
+  if (!def || !inMap(x, y)) return null;
+  if (entityAt(state, x, y)) return null;
+  const id = state.nextId++;
+  const e = { id, type, x, y, dir: dir & 3, hp: def.hp || 200, maxHp: def.hp || 200, ...opts };
+  if (opts.ghost) e.ghost = true;
+  initEntityState(state, e, opts);
+  state.entities[id] = e;
+  getTileMap(state).set(IDX(x, y), id);
+  if (def.underground && !e.ghost) pairUnderground(state, e);
+  return e;
+}
+
+// 列车直接停在铁轨上，不覆盖铁轨在图块表里的位置
+export function addTrainOnRail(state, x, y, dir = 0, opts = {}) {
+  const under = entityAt(state, x, y);
+  if (!under || under.type !== 'rail') return null;
+  const def = BUILDINGS.train;
+  const id = state.nextId++;
+  const e = { id, type: 'train', x, y, dir: dir & 3, hp: def.hp || 200, maxHp: def.hp || 200, ...opts };
+  initEntityState(state, e, opts);
+  state.entities[id] = e;
+  updateTrainCarPositions(state, e);
+  return e;
+}
+
+export function removeEntityById(state, id) {
+  const e = state.entities[id];
+  if (!e) return null;
+  if (getTileMap(state).get(IDX(e.x, e.y)) === e.id) getTileMap(state).delete(IDX(e.x, e.y));
+  delete state.entities[id];
+  state.circuits = state.circuits.filter(c => c.a !== id && c.b !== id);
+  delete state.signals[id];
+  if (BUILDINGS[e.type]?.underground && e.pairId) {
+    const other = state.entities[e.pairId];
+    if (other) { other.pairId = null; }
+  }
+  if (e.type === 'train') e._removed = true;
+  return e;
+}
+
+export function refundEntityToPlayer(e, player) {
+  if (!player || !e || e.ghost) return;
+  const def = BUILDINGS[e.type];
+  const addInv = inv => { for (const [k, v] of Object.entries(inv || {})) invAdd(player.inv, k, v); };
+  if (e.items) for (const it of e.items) invAdd(player.inv, it.it, it.n);
+  if (e.inv) addInv(e.inv);
+  if (e.out) addInv(e.out);
+  if (e.cars) for (const c of e.cars) addInv(c.inv);
+  if (def.item) invAdd(player.inv, def.item, 1);
+  if (def.machine?.cats?.includes('smelting') && e.recipe) {
+    // 不返还配方本身
+  }
+}
+
+// ── 燃料 ────────────────────────────────────────────────────
+export function fuelValue(item) { return ITEMS[item]?.fuel || 0; }
+export function fuelMaxFor(e) {
+  const def = BUILDINGS[e.type];
+  if (e.type === 'train') return 200e6;
+  if (def.burner) return def.burner.usage * 20;
+  if (def.inserter?.fuel) return def.inserter.energy * 20;
+  if (def.machine?.fuel) return def.burner.usage * 20;
+  return 0;
+}
+export function canTakeFuel(e, item) { return fuelValue(item) > 0 && (BUILDINGS[e.type]?.burner || BUILDINGS[e.type]?.inserter?.fuel || e.type === 'train'); }
+export function addFuel(e, item, count = 1) {
+  let left = count;
+  while (left > 0) {
+    const max = e.fuelMax || fuelMaxFor(e);
+    const room = max - (e.fuel || 0);
+    if (room <= 0) break;
+    const fv = fuelValue(item);
+    if (fv <= 0) break;
+    if (room < fv * 0.25) break;
+    e.fuel = Math.min(max, (e.fuel || 0) + fv);
+    left--;
+  }
+  return count - left;
+}
+export function burnFuel(e, dt) {
+  const def = BUILDINGS[e.type];
+  const usage = def.burner?.usage ?? (def.inserter?.fuel ? def.inserter.energy : 0);
+  if (!usage) return false;
+  if ((e.fuel || 0) <= 0) return false;
+  e.fuel = Math.max(0, e.fuel - usage * dt);
+  return true;
+}
+
+// ── 传送带 ──────────────────────────────────────────────────
+function beltMinP(b) { return b.items.length ? b.items[0].p : 99; }
+function beltSpace(b) { return b.items.length === 0 || b.items[0].p >= SPACING - 1e-6; }
+export function beltInsert(b, item, n = 1, p = 0) {
+  if (!b || !b.items || !beltSpace(b)) return 0;
+  b.items.unshift({ it: item, n, p });
+  return n;
+}
+function targetOfBelt(e) {
+  const d = DIRS[e.dir];
+  return { x: e.x + d.dx, y: e.y + d.dy };
+}
+function canAcceptFromBelt(state, type, tx, ty, item) {
+  if (!inMap(tx, ty)) return null;
+  const next = entityAt(state, tx, ty);
+  if (next && !next.ghost && (BUILDINGS[next.type].belt || BUILDINGS[next.type].underground || BUILDINGS[next.type].splitter)) {
+    if (next.type === 'underground' && next.role !== 'entry') return null; // 出口不能从后面进料
+    return next;
+  }
+  return null;
+}
+function tryPushBelt(state, b, item, n) {
+  const def = BUILDINGS[b.type];
+  if (def.underground && b.role === 'entry') {
+    if (!b.pairId) return false;
+    const exit = state.entities[b.pairId];
+    if (!exit || exit.ghost || !exit.items || exit.role !== 'exit') return false;
+    if (exit.items.length && exit.items[0].p < SPACING) return false;
+    exit.items.unshift({ it: item.it, n, p: 0 });
+    return true;
+  }
+  let targets;
+  if (b.type === 'splitter') {
+    const f = DIRS[b.dir], r = DIRS[rightOf(b.dir)];
+    const front = { x: b.x + f.dx, y: b.y + f.dy }, side = { x: b.x + r.dx, y: b.y + r.dy };
+    targets = b.rr ? [side, front] : [front, side];
+  } else {
+    const t = targetOfBelt(b);
+    targets = [t];
+  }
+  for (const t of targets) {
+    const next = canAcceptFromBelt(state, b.type, t.x, t.y, item.it);
+    if (!next) continue;
+    if (next.items.length && next.items[0].p < SPACING) continue;
+    next.items.unshift({ it: item.it, n, p: 0 });
+    if (b.type === 'splitter') b.rr = b.rr ? 0 : 1;
+    return true;
+  }
+  return false;
+}
+function updateBelt(state, e, dt) {
+  if (!e.items || e.items.length === 0) return;
+  const def = BUILDINGS[e.type];
+  const speed = def.speed || 1.875;
+  const move = speed * dt;
+  // 先处理最前面的物品
+  for (let i = e.items.length - 1; i >= 0; i--) {
+    const it = e.items[i];
+    const aheadLimit = (i === e.items.length - 1) ? 1 : (e.items[i + 1].p - SPACING);
+    let np = Math.min(it.p + move, aheadLimit, 1);
+    if (i === e.items.length - 1 && it.p + move >= 1) {
+      if (tryPushBelt(state, e, it, it.n)) { e.items.pop(); continue; }
+      np = 1;
+    }
+    it.p = Math.max(it.p, np);
+  }
+}
+
+// 地下传送带出入口配对
+function pairUnderground(state, e) {
+  const d = DIRS[e.dir];
+  e.role = 'entry'; e.pairId = null;
+  // 看身后 1-4 格有没有同向且未配对的入口 → 当前是出口
+  for (let k = 1; k <= 4; k++) {
+    const x = e.x - d.dx * k, y = e.y - d.dy * k;
+    const prev = entityAt(state, x, y);
+    if (!prev || prev.ghost || prev.type !== 'underground' || prev.dir !== e.dir) continue;
+    if (prev.role === 'entry' && !prev.pairId) { prev.pairId = e.id; e.pairId = prev.id; e.role = 'exit'; return; }
+    break;
+  }
+  // 看前方 1-4 格有没有同向且未配对的出口 → 当前是入口
+  for (let k = 1; k <= 4; k++) {
+    const x = e.x + d.dx * k, y = e.y + d.dy * k;
+    const nxt = entityAt(state, x, y);
+    if (!nxt || nxt.ghost || nxt.type !== 'underground' || nxt.dir !== e.dir) continue;
+    if (nxt.role === 'exit' && !nxt.pairId) { nxt.pairId = e.id; e.pairId = nxt.id; e.role = 'entry'; return; }
+    break;
+  }
+}
+
+// ── 玩家采矿、射击、制作 ───────────────────────────────────
+export function oreItem(ore) {
+  return ({ 1: 'iron-ore', 2: 'copper-ore', 3: 'coal', 4: 'stone', 5: 'uranium-ore', 6: 'crude-oil', 7: 'wood' })[ore] || null;
+}
+export function harvestTile(state, player, x, y, events) {
+  if (player.dead) return false;
+  if (state.time - player.lastHarvest < 0.3) return false;
+  if (dist(player.x, player.y, x + 0.5, y + 0.5) > 4.2) return false;
+  if (!inMap(x, y)) return false;
+  const i = IDX(x, y);
+  const ore = state.map.ore[i], amt = state.map.oreAmt[i];
+  if (!ore || amt <= 0) return false;
+  player.lastHarvest = state.time;
+  if (ore === 7) {
+    invAdd(player.inv, 'wood', 4);
+    setOre(state, x, y, 0, 0, events);
+    events.push({ type: 'harvest', x, y, item: 'wood', n: 4 });
+    return true;
+  }
+  if (ore === 6) { // 原油不能手挖
+    return false;
+  }
+  const item = oreItem(ore);
+  invAdd(player.inv, item, 1);
+  const tk = ensureTasks(state);
+  tk.stats.manualHarvest[item] = (tk.stats.manualHarvest[item] || 0) + 1;
+  const left = amt - 1;
+  setOre(state, x, y, left <= 0 ? 0 : ore, left, events);
+  events.push({ type: 'harvest', x, y, item, n: 1 });
+  return true;
+}
+
+export function shoot(state, player, tx, ty, events) {
+  if (player.dead || player.cooldown > 0) return;
+  const ammoKind = invCount(player.inv, 'piercing-rounds-magazine') > 0 ? 'piercing-rounds-magazine'
+    : invCount(player.inv, 'firearm-magazine') > 0 ? 'firearm-magazine' : null;
+  if (!ammoKind) { events.push({ type: 'sfx', name: 'empty', x: player.x, y: player.y }); player.cooldown = 0.25; return; }
+  invRemove(player.inv, ammoKind, 1);
+  player.cooldown = 0.22;
+  const dmg = ammoKind === 'piercing-rounds-magazine' ? 22 : 12;
+  const angle = Math.atan2(ty - player.y, tx - player.x);
+  const range = 10;
+  let best = null, bestD = 1.15;
+  for (const en of state.enemies) {
+    const d = dist(en.x, en.y, tx, ty);
+    const pd = dist(en.x, en.y, player.x, player.y);
+    if (d < bestD && pd <= range) { bestD = d; best = en; }
+  }
+  if (best) {
+    best.hp -= dmg; best.alert = true; best.aggro = player.id;
+    events.push({ type: 'shot', x1: player.x, y1: player.y, x2: best.x, y2: best.y, color: '#ffe28a' });
+    if (best.hp <= 0) killEnemy(state, best, player.id, events);
+  } else {
+    // 没有虫子时尝试射击虫巢
+    let nest = null, nd = 1.6;
+    for (const n of state.nests) {
+      const d = dist(n.x + 0.5, n.y + 0.5, tx, ty);
+      if (d < nd && dist(n.x + 0.5, n.y + 0.5, player.x, player.y) <= range) { nd = d; nest = n; }
+    }
+    if (nest) {
+      nest.hp -= dmg;
+      events.push({ type: 'shot', x1: player.x, y1: player.y, x2: nest.x + 0.5, y2: nest.y + 0.5, color: '#ffb06a' });
+    } else {
+      events.push({ type: 'shot', x1: player.x, y1: player.y, x2: player.x + Math.cos(angle) * Math.min(range, dist(player.x, player.y, tx, ty)), y2: player.y + Math.sin(angle) * Math.min(range, dist(player.x, player.y, tx, ty)), color: '#ffe28a' });
+    }
+  }
+  events.push({ type: 'sfx', name: 'shoot' });
+}
+
+export function startHandCraft(state, player, recipeId, count = 1) {
+  const r = RECIPES[recipeId];
+  if (!r || !state.unlockedRecipes.includes(recipeId)) return false;
+  if (!(r.machineCats || [r.cat]).includes('hand')) return false;
+  if (!invHasAll(player.inv, r.ingredients, 1)) return false;
+  invConsumeAll(player.inv, r.ingredients, 1);
+  const last = player.craftQueue[player.craftQueue.length - 1];
+  if (last && last.recipe === recipeId && last.count < 99) last.count += count;
+  else player.craftQueue.push({ recipe: recipeId, count, progress: 0 });
+  return true;
+}
+function updateCraftQueue(state, p, dt) {
+  if (!p.craftQueue.length) return;
+  const job = p.craftQueue[0];
+  const r = RECIPES[job.recipe];
+  if (!r) { p.craftQueue.shift(); return; }
+  job.progress += dt;
+  while (job.progress >= r.time) {
+    job.progress -= r.time;
+    for (const g of r.results) invAdd(p.inv, g.item, g.count * 1);
+    state.stats.itemsProduced += 1;
+    job.count--;
+    if (job.count <= 0) { p.craftQueue.shift(); break; }
+    if (!invHasAll(p.inv, r.ingredients, 1)) { p.craftQueue.shift(); break; }
+    invConsumeAll(p.inv, r.ingredients, 1);
+  }
+}
+
+// ── 流体网络 ────────────────────────────────────────────────
+export function fluidCap(e) { return BUILDINGS[e.type]?.fluid?.cap ?? 0; }
+export function fluidAmountOf(e, type) { return e.fluids?.[type] || 0; }
+export function fluidNetwork(state, start) {
+  const list = [], seen = new Set();
+  if (!start || start.ghost || !BUILDINGS[start.type]?.fluid || !fluidCap(start)) return list;
+  const q = [start]; seen.add(start.id);
+  while (q.length) {
+    const cur = q.shift(); list.push(cur);
+    for (const d of DIRS) {
+      const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
+      if (n && !n.ghost && n.id !== start.id && !seen.has(n.id) && fluidCap(n) > 0 && BUILDINGS[n.type]?.fluid) { seen.add(n.id); q.push(n); }
+    }
+  }
+  return list;
+}
+export function fluidNetworkAmount(state, start, type) {
+  let s = 0;
+  for (const e of fluidNetwork(state, start)) s += e.fluids?.[type] || 0;
+  return s;
+}
+export function fluidNetworkRoom(state, start, type) {
+  let s = 0;
+  for (const e of fluidNetwork(state, start)) s += Math.max(0, fluidCap(e) - (e.fluids?.[type] || 0));
+  return s;
+}
+export function fluidNetworkAdd(state, start, type, amount) {
+  let left = amount;
+  const net = fluidNetwork(state, start);
+  for (const e of net) {
+    const cap = fluidCap(e), cur = e.fluids?.[type] || 0, room = cap - cur;
+    if (room <= 0) continue;
+    const take = Math.min(room, left);
+    e.fluids = e.fluids || {}; e.fluids[type] = cur + take; left -= take;
+    if (left <= 1e-9) break;
+  }
+  return amount - left;
+}
+export function fluidNetworkTake(state, start, type, amount) {
+  let left = amount;
+  const net = fluidNetwork(state, start);
+  for (const e of net) {
+    const cur = e.fluids?.[type] || 0;
+    if (cur <= 0) continue;
+    const take = Math.min(cur, left);
+    e.fluids[type] = cur - take; if (e.fluids[type] <= 1e-9) delete e.fluids[type];
+    left -= take;
+    if (left <= 1e-9) break;
+  }
+  return amount - left;
+}
+
+// ── 容器/机械的输入输出（供机械臂与采矿机使用）────────────────
+export function getMachineRecipe(e) { return e.recipe ? RECIPES[e.recipe] : null; }
+export function machineAcceptsItem(e, item) {
+  const def = BUILDINGS[e.type];
+  if (!def) return false;
+  if (def.chest || e.type === 'train') return true;
+  if (e.type === 'lab') return ITEMS[item]?.cat === 'science';
+  if (def.turret) return item === def.turret.ammo || item === def.turret.ammo2;
+  if (def.machine) {
+    const r = getMachineRecipe(e);
+    if (def.burner && fuelValue(item) > 0 && (e.fuel || 0) < (e.fuelMax || 0) * 0.8) return true;
+    if (r && r.ingredients.some(g => g.item === item)) return true;
+    return false;
+  }
+  if (def.miner) {
+    if (def.burner && fuelValue(item) > 0) return true;
+    return false;
+  }
+  if (def.boiler) return fuelValue(item) > 0;
+  return false;
+}
+export function depositItem(state, target, item, n = 1) {
+  if (!target) return 0;
+  if (target.items) { // 传送带
+    if (target.type === 'underground' && target.role !== 'entry') return 0;
+    return beltInsert(target, item, n);
+  }
+  if (target.ghost) return 0;
+  const def = BUILDINGS[target.type];
+  if (!def) return 0;
+  if (def.chest || target.type === 'train') {
+    const cap = target.type === 'train' ? 3000 : chestCap(target);
+    const room = cap - invTotal(target.inv);
+    const take = Math.min(n, Math.max(0, room));
+    if (take <= 0) return 0;
+    invAdd(target.inv, item, take);
+    return take;
+  }
+  if (def.turret) {
+    if (item !== def.turret.ammo && item !== def.turret.ammo2) return 0;
+    const have = invCount(target.inv, item);
+    const take = Math.min(n, Math.max(0, 200 - have));
+    if (take <= 0) return 0;
+    invAdd(target.inv, item, take); return take;
+  }
+  if (target.type === 'lab') {
+    if (ITEMS[item]?.cat !== 'science') return 0;
+    const take = Math.min(n, Math.max(0, 50 - (target.inv[item] || 0)));
+    if (take <= 0) return 0;
+    invAdd(target.inv, item, take); return take;
+  }
+  if (def.burner && fuelValue(item) > 0 && (target.fuel || 0) < (target.fuelMax || fuelMaxFor(target)) * 0.9) {
+    return addFuel(target, item, n);
+  }
+  if (def.machine) {
+    const r = getMachineRecipe(target);
+    if (!r) return 0;
+    const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
+    if (!ing) return 0;
+    const maxKeep = ing.count * 10;
+    const have = target.inv[item] || 0;
+    const take = Math.min(n, Math.max(0, maxKeep - have));
+    if (take <= 0) return 0;
+    invAdd(target.inv, item, take); return take;
+  }
+  return 0;
+}
+function findTrainCarAt(state, x, y) {
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (e.type !== 'train' || !e.carPos) continue;
+    for (let ci = 0; ci < e.carPos.length; ci++) {
+      const cp = e.carPos[ci];
+      if (cp && Math.abs(cp.x - (x + 0.5)) <= 0.72 && Math.abs(cp.y - (y + 0.5)) <= 0.72) {
+        const car = e.cars[ci];
+        return { proxy: true, train: e, car, inv: car.inv, x, y, type: 'train', fuel: car.km === 'loco' ? e.fuel : 0, name: car.km === 'loco' ? '列车车头' : '货运车厢' };
+      }
+    }
+  }
+  return null;
+}
+// 查找某格上的可取货/放货容器（建筑或列车车厢）
+export function containerAt(state, x, y) {
+  if (!inMap(x, y)) return null;
+  const car = findTrainCarAt(state, x, y);
+  if (car) return car;
+  const e = entityAt(state, x, y);
+  if (!e || e.ghost) return null;
+  return e;
+}
+export function containerHasTakeable(target, filterItem = null) {
+  if (!target) return null;
+  if (target.items) {
+    for (let i = target.items.length - 1; i >= 0; i--) {
+      const it = target.items[i];
+      if (filterItem && it.it !== filterItem) continue;
+      if (it.p >= 0.55) return it; // 机械臂只从传送带后半段抓取
+      break;
+    }
+    return null;
+  }
+  const def = BUILDINGS[target.type];
+  if (!def) return null;
+  if (def.machine) {
+    for (const it in target.out) if (target.out[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.out[it] };
+    return null;
+  }
+  if (def.chest || target.type === 'train') {
+    for (const it in target.inv) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
+    return null;
+  }
+  if (def.turret) {
+    for (const it of [def.turret.ammo2, def.turret.ammo]) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
+    return null;
+  }
+  return null;
+}
+export function takeFromContainer(target, item, n) {
+  if (!target) return 0;
+  if (target.items) {
+    for (let i = target.items.length - 1; i >= 0; i--) {
+      const it = target.items[i];
+      if (it.it !== item) continue;
+      const take = Math.min(n, it.n);
+      it.n -= take; if (it.n <= 0) target.items.splice(i, 1);
+      return take;
+    }
+    return 0;
+  }
+  // 生产机器成品存放在 out 里，箱子/实验室/炮塔存放在 inv 里
+  const def = BUILDINGS[target.type];
+  if (def?.machine) return invRemove(target.out, item, n);
+  const inv = target.inv;
+  if (!inv) return 0;
+  return invRemove(inv, item, n);
+}
+
+// ── 机械臂 ──────────────────────────────────────────────────
+function inserterTile(e, reach, sign) {
+  const d = DIRS[e.dir];
+  return { x: e.x + d.dx * reach * sign, y: e.y + d.dy * reach * sign };
+}
+function inserterFuel(e) {
+  const def = BUILDINGS[e.type];
+  if (!def.inserter?.fuel) return true;
+  if ((e.fuel || 0) > 0) return true;
+  return false;
+}
+// 目标此刻能否真正接收该物品（用于机械臂选货，避免抓错物品卡死）
+function destinationAcceptsItem(state, dst, item) {
+  if (!dst || dst.ghost) return false;
+  if (dst.items) {
+    if (dst.type === 'underground' && dst.role !== 'entry') return false;
+    return beltSpace(dst);
+  }
+  const def = BUILDINGS[dst.type];
+  if (!def) return false;
+  if (def.chest || dst.type === 'train') {
+    const cap = dst.type === 'train' ? 3000 : chestCap(dst);
+    return invTotal(dst.inv || {}) < cap;
+  }
+  if (def.turret) {
+    if (item !== def.turret.ammo && item !== def.turret.ammo2) return false;
+    return (dst.inv?.[item] || 0) < 200;
+  }
+  if (dst.type === 'lab') {
+    if (ITEMS[item]?.cat !== 'science') return false;
+    return (dst.inv?.[item] || 0) < 10;
+  }
+  if (def.burner) {
+    const fmax = dst.fuelMax || fuelMaxFor(dst);
+    if (fuelValue(item) > 0) return fmax > 0 && (dst.fuel || 0) < fmax * 0.42;
+  }
+  if (def.machine) {
+    const r = getMachineRecipe(dst);
+    if (!r) return false;
+    const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
+    if (!ing) return false;
+    return (dst.inv?.[item] || 0) < ing.count * 10;
+  }
+  return false;
+}
+function sourceTakeableItems(src) {
+  if (!src) return [];
+  if (src.items) {
+    for (let i = src.items.length - 1; i >= 0; i--) {
+      const it = src.items[i];
+      if (it.p >= 0.55) return [{ it: it.it, n: it.n }];
+    }
+    return [];
+  }
+  const def = BUILDINGS[src.type];
+  if (!def) return [];
+  const list = [];
+  if (def.machine) { for (const it in src.out) if (src.out[it] > 0) list.push({ it, n: src.out[it] }); }
+  else if (def.chest || src.type === 'train') { for (const it in src.inv) if (src.inv[it] > 0) list.push({ it, n: src.inv[it] }); }
+  else if (def.turret) { for (const it of [def.turret.ammo2, def.turret.ammo]) if (src.inv?.[it] > 0) list.push({ it, n: src.inv[it] }); }
+  return list;
+}
+function pickInserterItem(state, src, dst) {
+  if (!src || !dst || dst.ghost) return null;
+  const cands = sourceTakeableItems(src);
+  if (!cands.length) return null;
+  const dstDef = BUILDINGS[dst.type];
+  const fmax = dstDef?.burner ? (dst.fuelMax || fuelMaxFor(dst)) : 0;
+  const fuelLow = fmax > 0 && (dst.fuel || 0) < fmax * 0.4;
+  const ordered = fuelLow ? [...cands].sort((a, b) => (fuelValue(b.it) > 0 ? 1 : 0) - (fuelValue(a.it) > 0 ? 1 : 0)) : cands;
+  for (const c of ordered) if (destinationAcceptsItem(state, dst, c.it)) return c;
+  return null;
+}
+function updateInserter(state, e, dt, events) {
+  const def = BUILDINGS[e.type];
+  const ins = def.inserter;
+  if (def.inserter.fuel) {
+    const src = containerAt(state, inserterTile(e, ins.reach, -1).x, inserterTile(e, ins.reach, -1).y);
+    // 热能机械臂没燃料时从来源容器里找燃料
+    if ((e.fuel || 0) <= 0 && src) {
+      for (const f of ['coal', 'solid-fuel', 'wood']) {
+        if (containerHasTakeable(src, f)) {
+          const got = takeFromContainer(src, f, 1);
+          if (got) { addFuel(e, f, got); break; }
+        }
+      }
+    }
+    if ((e.fuel || 0) <= 0) { e.working = false; return; }
+  } else if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
+  // 电路条件
+  if (e.condSignal) {
+    const sig = state.signals?.[e.id] || {};
+    const val = sig[e.condSignal] || 0;
+    const ok = e.condOp === '>' ? val > e.condValue : e.condOp === '<' ? val < e.condValue : e.condOp === '==' ? val === e.condValue : val >= e.condValue;
+    if (!ok) { e.working = false; return; }
+  }
+  const srcP = inserterTile(e, ins.reach, -1), dstP = inserterTile(e, ins.reach, 1);
+  const src = containerAt(state, srcP.x, srcP.y);
+  const dst = containerAt(state, dstP.x, dstP.y);
+  const speedFactor = def.inserter.fuel ? 1 : (e.sat ?? 1);
+  let active = false;
+  if (!e.held) {
+    const cand = pickInserterItem(state, src, dst);
+    if (cand) {
+      const want = Math.min(ins.stack, cand.n);
+      const got = takeFromContainer(src, cand.it, want);
+      if (got > 0) { e.held = { it: cand.it, n: got }; e.timer = 0; active = true; }
+    }
+  } else {
+    e.timer += dt * speedFactor;
+    if (e.timer >= ins.cycle) {
+      const put = depositItem(state, dst, e.held.it, e.held.n);
+      if (put > 0) {
+        e.held.n -= put;
+        if (e.held.n <= 0) e.held = null;
+        e.timer = 0; active = true;
+        events.push({ type: 'sfx', name: 'insert', x: e.x, y: e.y });
+      } else { e.timer = ins.cycle; active = true; }
+    } else active = true;
+  }
+  if (active && def.inserter.fuel) burnFuel(e, dt);
+  e.working = active;
+}
+
+// ── 电力网络 ────────────────────────────────────────────────
+export function daylightFactor(state) {
+  const s = Math.sin(state.dayTime * Math.PI * 2);
+  return clamp(0.2 + 0.8 * s, 0.2, 1);
+}
+export function entityWantsPower(state, e) {
+  const def = BUILDINGS[e.type];
+  if (!def?.electric) return false;
+  if (def.inserter) {
+    if (e.held) return true;
+    const ins = def.inserter;
+    const srcP = inserterTile(e, ins.reach, -1);
+    return !!containerHasTakeable(containerAt(state, srcP.x, srcP.y));
+  }
+  if (def.miner) {
+    const ore = oreAt(state, e.x, e.y);
+    return ore.ore >= 1 && ore.ore <= 5 && ore.amt > 0 && invTotal(e.out || {}) < 60;
+  }
+  if (def.pumpjack) return oreAt(state, e.x, e.y).ore === 6;
+  if (def.machine) {
+    if (!e.recipe) return false;
+    if (e.progress > 0) return true;
+    const r = RECIPES[e.recipe];
+    return r ? hasCraftIngredients(state, e, r) : false;
+  }
+  if (def.lab) return !!state.research.current && labHasPacks(e, state.research.current);
+  if (def.radar || def.roboport) return true;
+  if (def.turret) {
+    if (def.turret.laser) {
+      for (const en of state.enemies) if (dist(en.x, en.y, e.x + 0.5, e.y + 0.5) <= def.turret.range) return true;
+      return false;
+    }
+    return false;
+  }
+  if (e.type === 'pump') return true;
+  return false;
+}
+function updatePower(state, dt, events) {
+  // 收集电线杆
+  const poles = [], consumers = [], producers = [];
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (e.ghost) continue;
+    const def = BUILDINGS[e.type];
+    if (!def) continue;
+    if (def.pole) poles.push(e);
+    if (def.electric) consumers.push(e);
+    if (def.solar || def.steamEngine || def.accumulator) producers.push(e);
+  }
+  // 并查集
+  const parent = new Map();
+  for (const p of poles) parent.set(p.id, p.id);
+  const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  for (let i = 0; i < poles.length; i++) for (let j = i + 1; j < poles.length; j++) {
+    const a = poles[i], b = poles[j];
+    const reach = Math.min(BUILDINGS[a.type].pole.wire, BUILDINGS[b.type].pole.wire) + 0.5;
+    if (dist(a.x + 0.5, a.y + 0.5, b.x + 0.5, b.y + 0.5) <= reach) union(a.id, b.id);
+  }
+  // 每个用电/发电设备归属到最近的电线杆网络
+  const netOf = e => {
+    let best = null, bd = 1e9;
+    for (const p of poles) {
+      if (dist(e.x + 0.5, e.y + 0.5, p.x + 0.5, p.y + 0.5) <= BUILDINGS[p.type].pole.wire + 0.25) {
+        const d = dist(e.x + 0.5, e.y + 0.5, p.x + 0.5, p.y + 0.5);
+        if (d < bd) { bd = d; best = p; }
+      }
+    }
+    return best ? find(best.id) : null;
+  };
+  const nets = new Map();
+  const getNet = key => { if (!nets.has(key)) nets.set(key, { consumers: [], solar: [], steam: [], acc: [] }); return nets.get(key); };
+  for (const e of consumers) {
+    const k = netOf(e);
+    e._net = k;
+    if (k != null) getNet(k).consumers.push(e);
+  }
+  for (const e of producers) {
+    const k = netOf(e);
+    e._net = k;
+    if (k == null) { e.produced = 0; if (BUILDINGS[e.type].accumulator) e.charge = 0; continue; }
+    const net = getNet(k);
+    if (BUILDINGS[e.type].solar) net.solar.push(e);
+    else if (BUILDINGS[e.type].steamEngine) net.steam.push(e);
+    else if (BUILDINGS[e.type].accumulator) net.acc.push(e);
+  }
+  const dayF = daylightFactor(state);
+  const maxSteam = 900000;
+  // 先让蒸汽机与太阳能按容量发电
+  for (const [k, net] of nets) {
+    for (const e of net.solar) e.produced = 60000 * dayF;
+    for (const e of net.steam) {
+      e.cap = fluidNetworkAmount(state, e, 'steam') > 0.05 ? maxSteam : 0;
+      e.produced = 0;
+    }
+    let demand = 0;
+    for (const e of net.consumers) if (entityWantsPower(state, e)) demand += BUILDDINGS_usage(e);
+    const baseSupply = net.solar.reduce((s, e) => s + e.produced, 0) + net.steam.reduce((s, e) => s + e.cap, 0);
+    let delivered = Math.min(demand, baseSupply);
+    // 蒸汽机实际出力按需求分配
+    let remain = delivered;
+    for (const e of net.solar) { const use = Math.min(e.produced, remain); e.produced = use; remain -= use; }
+    for (const e of net.steam) { const use = Math.min(e.cap, remain); e.produced = use; remain -= use; }
+    let deficit = demand - delivered;
+    let accOut = 0, accIn = 0;
+    if (deficit > 0 && net.acc.length) {
+      const capSum = net.acc.length * 300000 * dt;
+      let need = deficit * dt;
+      for (const a of net.acc) {
+        if (need <= 0) break;
+        const avail = Math.min(a.energy, 300000 * dt);
+        const take = Math.min(avail, need);
+        a.energy -= take; a.charge = -take / dt; need -= take; accOut += take / dt;
+      }
+      deficit = Math.max(0, demand - delivered - accOut);
+    } else if (delivered > demand && net.acc.length) {
+      let surplus = (delivered - demand) * dt;
+      for (const a of net.acc) {
+        if (surplus <= 0) break;
+        const room = Math.min(a.energyMax - a.energy, 300000 * dt);
+        const put = Math.min(room, surplus);
+        a.energy += put; a.charge = put / dt; surplus -= put; accIn += put / dt;
+      }
+    }
+    const sat = demand > 0 ? clamp((delivered + accOut) / demand, 0, 1) : (baseSupply > 0 ? 1 : 0);
+    for (const e of net.consumers) e.sat = sat;
+    for (const a of net.acc) if (a.charge === undefined) a.charge = 0;
+    // 蒸汽机消耗蒸汽
+    for (const e of net.steam) {
+      if (e.produced > 0) fluidNetworkTake(state, e, 'steam', (e.produced / maxSteam) * 30 * dt);
+    }
+  }
+  // 不在任何电网里的设备
+  for (const e of consumers) if (e._net == null) e.sat = 0;
+  for (const p of poles) p.sat = 1;
+}
+function BUILDDINGS_usage(e) {
+  const u = BUILDINGS[e.type]?.electric?.usage || 0;
+  // 未在工作的建筑按待机 10% 计
+  return entityWantsPowerCache.get(e.id) === false ? u * 0.1 : u;
+}
+// 用来记录本帧需求判断，避免在 BUILDDINGS_usage 中重复计算
+const entityWantsPowerCache = new Map();
+
+// ── 机器、采矿、锅炉、流体、研究中心 ─────────────────────────
+function hasCraftIngredients(state, e, r) {
+  for (const g of r.ingredients) {
+    if (ITEMS[g.item]?.fluid) {
+      if (fluidNetworkAmount(state, e, g.item) < g.count - 1e-6) return false;
+    } else if ((e.inv[g.item] || 0) < g.count) return false;
+  }
+  return true;
+}
+function consumeCraftIngredients(state, e, r) {
+  for (const g of r.ingredients) {
+    if (ITEMS[g.item]?.fluid) fluidNetworkTake(state, e, g.item, g.count);
+    else invRemove(e.inv, g.item, g.count);
+  }
+}
+function canOutputRecipe(state, e, r) {
+  for (const g of r.results) {
+    if (ITEMS[g.item]?.fluid) {
+      if (fluidNetworkRoom(state, e, g.item) < g.count - 1e-6) return false;
+    }
+  }
+  return true;
+}
+function produceRecipeResults(state, e, r, events, player) {
+  for (const g of r.results) {
+    if (ITEMS[g.item]?.fluid) fluidNetworkAdd(state, e, g.item, g.count);
+    else if (BUILDINGS[e.type]?.rocketSilo && g.item === 'rocket-part') {
+      e.parts = (e.parts || 0) + g.count;
+      state.rocketParts = Math.max(state.rocketParts || 0, e.parts);
+      if (e.parts >= 100 && !e.launching) {
+        e.parts = 0; e.launching = true; state.victory = true; state.rocketsLaunched++;
+        events.push({ type: 'victory', silo: e.id });
+        events.push({ type: 'sfx', name: 'victory' });
+      }
+    } else invAdd(e.out, g.item, g.count);
+    state.stats.itemsProduced += g.count;
+  }
+}
+function updateMachine(state, e, dt, events, player) {
+  const def = BUILDINGS[e.type];
+  const m = def.machine;
+  if (!m || e.ghost) { e.working = false; return; }
+  if (def.electric && (e.sat ?? 0) <= 0.02) { e.working = false; return; }
+  const r = e.recipe ? RECIPES[e.recipe] : null;
+  if (!r) { e.working = false; return; }
+  const speedFactor = def.electric ? (e.sat ?? 1) : 1;
+  if (e.progress <= 0) {
+    if (!hasCraftIngredients(state, e, r)) { e.working = false; return; }
+    if (!canOutputRecipe(state, e, r)) { e.working = false; return; }
+    if (def.burner && (e.fuel || 0) <= 0) { e.working = false; return; }
+    consumeCraftIngredients(state, e, r);
+    e.progress = 0.0001;
+  }
+  if (def.burner && !burnFuel(e, dt)) { e.working = false; return; }
+  e.progress += dt * m.speed * speedFactor;
+  e.working = true;
+  if (e.progress >= r.time) {
+    if (canOutputRecipe(state, e, r)) {
+      produceRecipeResults(state, e, r, events, player);
+      e.progress = 0; e.working = false;
+      if (def.burner && e.fuel > 0) e.working = true;
+    } else { e.progress = r.time; e.working = false; }
+  }
+}
+
+function updateBoiler(state, e, dt, events) {
+  const def = BUILDINGS[e.type];
+  if (!def.boiler) return;
+  const waterNeed = 6 * dt, steamOut = 60 * dt;
+  if (fluidNetworkAmount(state, e, 'water') < waterNeed) { e.working = false; return; }
+  if (fluidNetworkRoom(state, e, 'steam') < steamOut) { e.working = false; return; }
+  if ((e.fuel || 0) <= 0) { e.working = false; return; }
+  if (!burnFuel(e, dt)) { e.working = false; return; }
+  fluidNetworkTake(state, e, 'water', waterNeed);
+  fluidNetworkAdd(state, e, 'steam', steamOut);
+  e.working = true;
+}
+function updatePumpjack(state, e, dt) {
+  if (e.ghost) return;
+  const def = BUILDINGS[e.type];
+  if (def.pumpjack) {
+    if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
+    if (oreAt(state, e.x, e.y).ore !== 6) { e.working = false; return; }
+    const room = fluidNetworkRoom(state, e, 'crude-oil');
+    const add = Math.min(room, dt * (e.sat ?? 1));
+    if (add > 0) fluidNetworkAdd(state, e, 'crude-oil', add);
+    e.working = add > 0;
+  } else if (e.type === 'offshore-pump') {
+    if (!hasAdjacentWater(state, e.x, e.y)) { e.working = false; return; }
+    const room = fluidNetworkRoom(state, e, 'water');
+    const add = Math.min(room, 120 * dt);
+    if (add > 0) fluidNetworkAdd(state, e, 'water', add);
+    e.working = add > 0;
+  }
+}
+
+function updateMiner(state, e, dt, events, player) {
+  const def = BUILDINGS[e.type];
+  if (!def.miner || e.ghost) return;
+  const c = oreAt(state, e.x, e.y);
+  const mineable = c.ore >= 1 && c.ore <= 5 && c.amt > 0;
+  // 自动向面前一格输出
+  if (invTotal(e.out) > 0) {
+    const d = DIRS[e.dir];
+    const target = containerAt(state, e.x + d.dx, e.y + d.dy);
+    if (target) for (const it of Object.keys(e.out)) {
+      const put = depositItem(state, target, it, e.out[it]);
+      if (put > 0) { invRemove(e.out, it, put); if ((e.out[it] || 0) <= 0) delete e.out[it]; }
+    }
+  }
+  if (!mineable) { e.working = false; return; }
+  if (def.burner) { if ((e.fuel || 0) <= 0 || !burnFuel(e, dt)) { e.working = false; return; } }
+  else {
+    if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
+    const power = (e.sat ?? 1) * dt;
+    e.progress += power * def.miner.speed;
+    e.working = true;
+  }
+  if (def.burner) { e.progress += dt * def.miner.speed; e.working = true; }
+  while (e.progress >= 1) {
+    e.progress -= 1;
+    const cur = oreAt(state, e.x, e.y);
+    if (cur.ore < 1 || cur.ore > 5 || cur.amt <= 0) break;
+    const item = oreItem(cur.ore);
+    invAdd(e.out, item, 1);
+    const left = cur.amt - 1;
+    setOre(state, e.x, e.y, left <= 0 ? 0 : cur.ore, left, events);
+  }
+}
+
+function labHasPacks(e, techId) {
+  const tech = TECHS[techId];
+  if (!tech) return false;
+  return Object.keys(tech.cost).every(sc => (e.inv[sc] || 0) >= 1);
+}
+function updateLabs(state, e, dt, events) {
+  if (e.ghost) return;
+  const def = BUILDINGS[e.type];
+  if (!def.lab) return;
+  const techId = state.research.current;
+  if (!techId || (e.sat ?? 0) <= 0.02) { e.working = false; return; }
+  const tech = TECHS[techId];
+  if (!tech) { e.working = false; return; }
+  const cycle = 5;
+  if (e.progress <= 0) {
+    if (!labHasPacks(e, techId)) { e.working = false; return; }
+    for (const sc of Object.keys(tech.cost)) invRemove(e.inv, sc, 1);
+    e.progress = 0.0001;
+  }
+  e.progress += dt * (e.sat ?? 1);
+  e.working = true;
+  if (e.progress >= cycle) {
+    e.progress = 0;
+    state.research.progress += cycle;
+    events.push({ type: 'sfx', name: 'research' });
+    while (state.research.current && state.research.progress >= TECHS[state.research.current].time) {
+      finishResearch(state, events);
+    }
+  }
+}
+function finishResearch(state, events) {
+  const techId = state.research.current;
+  if (!techId) return;
+  const tech = TECHS[techId];
+  state.research.progress -= tech.time;
+  if (!state.research.completed.includes(techId)) state.research.completed.push(techId);
+  for (const rid of tech.unlock) if (!state.unlockedRecipes.includes(rid)) state.unlockedRecipes.push(rid);
+  state.stats.researchDone++;
+  events.push({ type: 'research', tech: techId, name: tech.name });
+  events.push({ type: 'sfx', name: 'tech' });
+  state.research.current = state.research.queue.shift() || null;
+  if (!state.research.current) state.research.progress = 0;
+}
+
+// ── 建造/交互校验 ───────────────────────────────────────────
+export function canPlaceType(state, type, x, y, dir, opts = {}) {
+  if (!inMap(x, y)) return { ok: false, why: '超出地图边界' };
+  const def = BUILDINGS[type];
+  if (!def) return { ok: false, why: '未知建筑' };
+  const existing = entityAt(state, x, y);
+  if (existing && !(opts.replaceGhost && existing.ghost)) return { ok: false, why: '这里已有建筑' };
+  const terrain = terrainAt(state, x, y);
+  const ore = oreAt(state, x, y);
+  if (terrain === 1) return { ok: false, why: '不能建在水面上' };
+  if (terrain === 4) return { ok: false, why: '不能建在悬崖上' };
+  if (ore.ore === 7) return { ok: false, why: '先砍掉这里的树' };
+  if (def.miner) {
+    if (ore.ore < 1 || ore.ore > 5 || ore.amt <= 0) return { ok: false, why: '采矿机必须放在矿脉上' };
+  }
+  if (def.pumpjack && ore.ore !== 6) return { ok: false, why: '抽油机必须放在原油油田上' };
+  if (type === 'offshore-pump' && !hasAdjacentWater(state, x, y)) return { ok: false, why: '抽水机必须紧邻湖水' };
+  if (def.train) {
+    const under = entityAt(state, x, y);
+    if (!under || under.type !== 'rail') return { ok: false, why: '列车只能放在铁轨上' };
+  }
+  if (def.railStop) {
+    let adjRail = false;
+    for (const d of DIRS) { const n = entityAt(state, x + d.dx, y + d.dy); if (n && n.type === 'rail') adjRail = true; }
+    if (!adjRail) return { ok: false, why: '火车站必须紧邻铁轨' };
+  }
+  return { ok: true };
+}
+
+// ── 任务系统（共享进度、服务端校验、存档同步）──────────────
+export function ensureTasks(state) {
+  if (!state.tasks || typeof state.tasks !== 'object') state.tasks = { tracked: null, entries: {}, stats: { manualHarvest: {} } };
+  const tk = state.tasks;
+  if (!tk.entries || typeof tk.entries !== 'object') tk.entries = {};
+  if (!tk.stats || typeof tk.stats !== 'object') tk.stats = { manualHarvest: {} };
+  if (!tk.stats.manualHarvest || typeof tk.stats.manualHarvest !== 'object') tk.stats.manualHarvest = {};
+  if (tk.tracked === undefined) tk.tracked = null;
+  return tk;
+}
+function countWorldBuildings(state) {
+  const counts = {};
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost) continue;
+    counts[e.type] = (counts[e.type] || 0) + 1;
+  }
+  return counts;
+}
+export function taskLockedBy(state, task, tk = null) {
+  const t = tk || ensureTasks(state);
+  return (task?.prereq || []).filter(id => t.entries[id]?.status !== 'completed');
+}
+export function evaluateTask(state, task, counts = null) {
+  const tk = ensureTasks(state);
+  const g = task.goal;
+  let parts = [];
+  if (g.type === 'manual-harvest') {
+    const have = Math.min(g.count, tk.stats.manualHarvest[g.item] || 0);
+    parts = [{ label: ITEMS[g.item]?.name || g.item, have, need: g.count }];
+  } else if (g.type === 'building-count') {
+    const cnt = counts || countWorldBuildings(state);
+    const have = Math.min(g.count, cnt[g.building] || 0);
+    parts = [{ label: BUILDINGS[g.building]?.name || g.building, have, need: g.count }];
+  } else if (g.type === 'building-list') {
+    const cnt = counts || countWorldBuildings(state);
+    for (const req of g.requirements) {
+      const have = Math.min(req.count, cnt[req.building] || 0);
+      parts.push({ label: BUILDINGS[req.building]?.name || req.building, have, need: req.count });
+    }
+  } else if (g.type === 'research-started') {
+    const started = state.research?.current === g.tech || (state.research?.completed || []).includes(g.tech);
+    parts = [{ label: `研究「${TECHS[g.tech]?.name || g.tech}」`, have: started ? 1 : 0, need: 1 }];
+  } else if (g.type === 'research-completed') {
+    const done = (state.research?.completed || []).includes(g.tech);
+    parts = [{ label: `完成研究「${TECHS[g.tech]?.name || g.tech}」`, have: done ? 1 : 0, need: 1 }];
+  }
+  const progress = parts.reduce((sum, x) => sum + x.have, 0);
+  const target = parts.reduce((sum, x) => sum + x.need, 0);
+  return { progress, target, parts };
+}
+function pickTrackedTask(tk) {
+  const list = Object.values(TASKS).sort((a, b) => a.order - b.order);
+  const claimable = list.find(t => tk.entries[t.id]?.status === 'claimable');
+  if (claimable) return claimable.id;
+  const active = list.find(t => tk.entries[t.id]?.status === 'active');
+  return active ? active.id : null;
+}
+export function updateTasks(state, events) {
+  const tk = ensureTasks(state);
+  const activeIds = Object.keys(tk.entries).filter(id => tk.entries[id] && TASKS[id] && tk.entries[id].status !== 'completed');
+  if (activeIds.length) {
+    const counts = countWorldBuildings(state);
+    for (const id of activeIds) {
+      const entry = tk.entries[id], task = TASKS[id];
+      const ev = evaluateTask(state, task, counts);
+      entry.progress = ev.progress; entry.target = ev.target; entry.parts = ev.parts;
+      if (ev.progress >= ev.target && entry.status !== 'claimable') {
+        entry.status = 'claimable';
+        events?.push({ type: 'task-ready', taskId: id, name: task.name });
+      }
+    }
+  }
+  if (tk.tracked) {
+    const t = tk.entries[tk.tracked];
+    if (!t || t.status === 'completed') tk.tracked = pickTrackedTask(tk);
+  }
+  return tk;
+}
+function taskRewardText(reward) {
+  return Object.entries(reward || {}).map(([k, n]) => `${ITEMS[k]?.name || k} ×${n}`).join('、');
+}
+
+// ── 交互动作分发 ────────────────────────────────────────────
+export function applyAction(state, playerId, a, events) {
+  const p = state.players[playerId];
+  if (!p || !a) return;
+  switch (a.type) {
+    case 'place': {
+      if (p.dead) return;
+      const def = BUILDINGS[a.building];
+      if (!def) return;
+      const dir = a.dir & 3;
+      if (a.building === 'train') {
+        const under = entityAt(state, a.x, a.y);
+        if (!under || under.type !== 'rail') { events.push({ type: 'toast', text: '列车只能放在铁轨上', to: playerId }); return; }
+        if (a.ghost) return;
+        if (invCount(p.inv, def.item) <= 0) return;
+        invRemove(p.inv, def.item, 1);
+        const tr = addTrainOnRail(state, a.x, a.y, dir, {});
+        if (tr) { state.stats.buildingsBuilt++; events.push({ type: 'sfx', name: 'place', x: a.x, y: a.y }); }
+        else invAdd(p.inv, def.item, 1);
+        return;
+      }
+      const existing = entityAt(state, a.x, a.y);
+      if (existing && !existing.ghost) return;
+      const car = def.item;
+      if (!a.ghost) {
+        if (invCount(p.inv, car) <= 0) return;
+        const chk = canPlaceType(state, a.building, a.x, a.y, dir);
+        if (!chk.ok) { events.push({ type: 'toast', text: chk.why, to: playerId }); return; }
+        invRemove(p.inv, car, 1);
+      } else if (existing) return;
+      if (existing && existing.ghost) removeEntityById(state, existing.id);
+      const opts = {};
+      if (def.machine && def.machine.cats.includes('smelting')) opts.recipe = 'iron-plate';
+      if (a.building === 'train') opts.dir = dir;
+      const e = addEntity(state, a.building, a.x, a.y, dir, opts);
+      if (e) {
+        if (!a.ghost) state.stats.buildingsBuilt++;
+        events.push({ type: 'sfx', name: 'place', x: a.x, y: a.y });
+      }
+      break;
+    }
+    case 'remove': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e) return;
+      const ruinDef = BUILDINGS[e.type]?.ruin ? BUILDINGS[e.type] : null;
+      const ruinInv = ruinDef ? { ...(e.inv || {}) } : null;
+      refundEntityToPlayer(e, p); removeEntityById(state, e.id);
+      if (ruinDef) events.push({ type: 'toast', text: `已拆除${ruinDef.name}，回收：${taskRewardText(ruinInv)}`, to: playerId });
+      events.push({ type: 'sfx', name: 'remove', x: a.x, y: a.y });
+      break;
+    }
+    case 'remove-id': {
+      const e = state.entities[a.id];
+      if (!e) return;
+      refundEntityToPlayer(e, p); removeEntityById(state, e.id);
+      events.push({ type: 'sfx', name: 'remove', x: e.x, y: e.y });
+      break;
+    }
+    case 'refuel-id': {
+      const e = state.entities[a.id];
+      if (!e || e.ghost) return;
+      const item = a.item;
+      if (!canTakeFuel(e, item)) return;
+      const before = Math.min(invCount(p.inv, item), 20);
+      for (let i = 0; i < before; i++) { if (!addFuel(e, item, 1)) break; invRemove(p.inv, item, 1); }
+      break;
+    }
+    case 'set-recipe': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e || e.ghost) return;
+      const def = BUILDINGS[e.type];
+      if (!def.machine) return;
+      if (a.recipe === null) {
+        if (invTotal(e.inv) > 0 || invTotal(e.out) > 0) invGiveItems(state, p, e.inv);
+        e.recipe = null; e.inv = {}; e.progress = 0; e.working = false; return;
+      }
+      const r = RECIPES[a.recipe];
+      if (!r || !(r.machineCats || [r.cat]).some(c => def.machine.cats.includes(c) && c !== 'hand')) {
+        events.push({ type: 'toast', text: '这台机器不能生产该配方', to: playerId }); return;
+      }
+      if (e.recipe !== a.recipe) {
+        if (invTotal(e.inv) > 0) invGiveItems(state, p, e.inv);
+        if (invTotal(e.out) > 0) invGiveItems(state, p, e.out);
+        e.recipe = a.recipe; e.inv = {}; e.out = {}; e.progress = 0; e.working = false;
+      }
+      break;
+    }
+    case 'set-request': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e || e.ghost || BUILDINGS[e.type].logistic !== 'requester') return;
+      if (a.count <= 0) delete e.requests[a.item]; else e.requests[a.item] = clamp(Math.round(a.count), 0, 500);
+      break;
+    }
+    case 'patch': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e || e.ghost) return;
+      const def = BUILDINGS[e.type];
+      if (a.field === 'stationName' && def.railStop) e.stationName = String(a.value || '车站').slice(0, 20);
+      else if (def.circuitOut) {
+        const allowed = ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue'];
+        if (allowed.includes(a.field)) e[a.field] = (a.field === 'value' || a.field === 'bConst' || a.field === 'outValue') ? clamp(Number(a.value) || 0, -9999, 9999) : a.value;
+      } else if (def.inserter) {
+        if (['condSignal', 'condOp', 'condValue'].includes(a.field)) e[a.field] = a.field === 'condValue' ? Number(a.value) || 0 : a.value;
+      } else if (def.lamp) {
+        if (a.field === 'label') e.label = String(a.value || '').slice(0, 24);
+      }
+      break;
+    }
+    case 'refuel': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e || e.ghost) return;
+      const item = a.item;
+      if (!canTakeFuel(e, item)) return;
+      if (invCount(p.inv, item) <= 0) return;
+      const before = invCount(p.inv, item);
+      const left = a.all ? before : 1;
+      let addedTotal = 0;
+      for (let i = 0; i < Math.min(left, 20); i++) {
+        const add = addFuel(e, item, 1);
+        if (!add) break;
+        invRemove(p.inv, item, 1); addedTotal += add;
+      }
+      if (addedTotal > 0) events.push({ type: 'sfx', name: 'fuel', x: e.x, y: e.y });
+      break;
+    }
+    case 'craft': {
+      if (p.dead) return;
+      const n = clamp(Math.round(a.count || 1), 1, 50);
+      let started = 0;
+      for (let i = 0; i < n; i++) if (startHandCraft(state, p, a.recipe, 1)) started++; else break;
+      if (!started) events.push({ type: 'toast', text: '材料不足或尚未解锁', to: playerId });
+      break;
+    }
+    case 'research': {
+      const techId = a.tech;
+      const tech = TECHS[techId];
+      if (!tech || state.research.completed.includes(techId)) return;
+      if (!tech.prereq.every(q => state.research.completed.includes(q))) { events.push({ type: 'toast', text: '前置科技尚未完成', to: playerId }); return; }
+      if (state.research.current === techId || state.research.queue.includes(techId)) return;
+      if (!state.research.current) { state.research.current = techId; state.research.progress = 0; events.push({ type: 'sfx', name: 'click' }); }
+      else state.research.queue.push(techId);
+      break;
+    }
+    case 'cancel-research': {
+      if (state.research.queue.length) state.research.queue.pop();
+      break;
+    }
+    case 'accept-task': {
+      const task = TASKS[a.taskId];
+      if (!task) return;
+      const tk = ensureTasks(state);
+      if (tk.entries[a.taskId]) { events.push({ type: 'toast', text: '这个任务已经接取过了', to: playerId }); return; }
+      const unmet = taskLockedBy(state, task, tk);
+      if (unmet.length) {
+        events.push({ type: 'toast', text: `尚未解锁，需要先完成任务：${unmet.map(id => TASKS[id]?.name || id).join('、')}`, to: playerId });
+        return;
+      }
+      const ev = evaluateTask(state, task);
+      tk.entries[a.taskId] = {
+        status: ev.progress >= ev.target ? 'claimable' : 'active',
+        progress: ev.progress, target: ev.target, parts: ev.parts,
+        acceptedAt: state.time, acceptedBy: p.name
+      };
+      tk.tracked = a.taskId;
+      events.push({ type: 'sfx', name: 'click' });
+      events.push({ type: 'toast', text: `已接取任务「${task.name}」，右侧任务悬浮窗已显示`, to: playerId });
+      break;
+    }
+    case 'abandon-task': {
+      const task = TASKS[a.taskId], tk = ensureTasks(state), entry = tk.entries[a.taskId];
+      if (!task || !entry || entry.status === 'completed') return;
+      delete tk.entries[a.taskId];
+      if (tk.tracked === a.taskId) tk.tracked = pickTrackedTask(tk);
+      events.push({ type: 'sfx', name: 'remove' });
+      events.push({ type: 'toast', text: `已放弃任务「${task.name}」，任务进度已清空`, to: playerId });
+      break;
+    }
+    case 'track-task': {
+      const tk = ensureTasks(state), entry = tk.entries[a.taskId];
+      if (!entry || entry.status === 'completed') return;
+      tk.tracked = a.taskId;
+      events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
+    case 'claim-task': {
+      const task = TASKS[a.taskId], tk = ensureTasks(state), entry = tk.entries[a.taskId];
+      if (!task || !entry) return;
+      if (entry.status === 'completed') { events.push({ type: 'toast', text: '这个任务的奖励已经领取过了', to: playerId }); return; }
+      const ev = evaluateTask(state, task);
+      if (entry.status === 'active' && ev.progress >= ev.target) {
+        entry.status = 'claimable'; entry.progress = ev.progress; entry.target = ev.target; entry.parts = ev.parts;
+      }
+      if (entry.status !== 'claimable') { events.push({ type: 'toast', text: '任务目标还没有完成，不能领取奖励', to: playerId }); return; }
+      for (const [item, count] of Object.entries(task.reward || {})) invAdd(p.inv, item, count);
+      entry.status = 'completed'; entry.progress = entry.target; entry.claimedAt = state.time; entry.claimedBy = p.name;
+      if (tk.tracked === a.taskId) tk.tracked = pickTrackedTask(tk);
+      events.push({ type: 'sfx', name: 'tech' });
+      events.push({ type: 'task-claimed', taskId: a.taskId, name: task.name, by: p.name, reward: task.reward, text: `${p.name} 完成任务「${task.name}」并领取奖励：${taskRewardText(task.reward)}` });
+      for (const other of Object.values(TASKS).sort((x, y) => x.order - y.order)) {
+        if (!(other.prereq || []).includes(a.taskId) || tk.entries[other.id]) continue;
+        if (taskLockedBy(state, other, tk).length === 0) events.push({ type: 'toast', text: `新任务已解锁：「${other.name}」`, to: playerId });
+      }
+      break;
+    }
+    case 'shoot': shoot(state, p, a.tx, a.ty, events); break;
+    case 'harvest': harvestTile(state, p, a.x, a.y, events); break;
+    case 'wire': {
+      const ea = state.entities[a.a], eb = state.entities[a.b];
+      if (!ea || !eb || ea.id === eb.id || ea.ghost || eb.ghost) return;
+      if (dist(ea.x, ea.y, eb.x, eb.y) > 14) return;
+      const color = a.color === 'green' ? 'green' : 'red';
+      const idx = state.circuits.findIndex(c => ((c.a === a.a && c.b === a.b) || (c.a === a.b && c.b === a.a)) && c.color === color);
+      if (idx >= 0) { state.circuits.splice(idx, 1); events.push({ type: 'sfx', name: 'remove' }); }
+      else { state.circuits.push({ a: ea.id, b: eb.id, color }); events.push({ type: 'sfx', name: 'wire' }); }
+      break;
+    }
+    case 'save-blueprint': {
+      const x1 = Math.min(a.x1, a.x2), y1 = Math.min(a.y1, a.y2), x2 = Math.max(a.x1, a.x2), y2 = Math.max(a.y1, a.y2);
+      if ((x2 - x1 + 1) * (y2 - y1 + 1) > 1600) { events.push({ type: 'toast', text: '蓝图区域过大', to: playerId }); return; }
+      const ents = [];
+      for (const id in state.entities) {
+        const e = state.entities[id];
+        if (e.ghost || e.x < x1 || e.x > x2 || e.y < y1 || e.y > y2) continue;
+        if (['train', 'rail'].includes(e.type)) continue;
+        const copy = { type: e.type, dx: e.x - x1, dy: e.y - y1, dir: e.dir };
+        if (BUILDINGS[e.type].machine && e.recipe) copy.recipe = e.recipe;
+        if (BUILDINGS[e.type].railStop) copy.stationName = e.stationName;
+        if (BUILDINGS[e.type].circuitOut) Object.assign(copy, { signal: e.signal, value: e.value, aSignal: e.aSignal, op: e.op, bConst: e.bConst, outSignal: e.outSignal, cmp: e.cmp, outValue: e.outValue });
+        if (BUILDINGS[e.type].inserter) Object.assign(copy, { condSignal: e.condSignal, condOp: e.condOp, condValue: e.condValue });
+        if (BUILDINGS[e.type].logistic === 'requester') copy.requests = { ...e.requests };
+        ents.push(copy);
+      }
+      if (!ents.length) { events.push({ type: 'toast', text: '框选范围内没有可保存的建筑', to: playerId }); return; }
+      const bid = 'bp' + (state.nextId++);
+      state.blueprints[bid] = { id: bid, name: String(a.name || `蓝图 ${Object.keys(state.blueprints).length + 1}`).slice(0, 24), w: x2 - x1 + 1, h: y2 - y1 + 1, entities: ents, createdAt: Date.now() };
+      events.push({ type: 'blueprint-saved', id: bid, to: playerId });
+      break;
+    }
+    case 'delete-blueprint': delete state.blueprints[a.id]; break;
+    case 'place-blueprint': {
+      const bp = state.blueprints[a.id];
+      if (!bp) return;
+      let placed = 0;
+      for (const be of bp.entities) {
+        const x = a.x + be.dx, y = a.y + be.dy;
+        if (!inMap(x, y)) continue;
+        if (entityAt(state, x, y)) continue;
+        if (!canPlaceType(state, be.type, x, y, be.dir).ok) continue;
+        const opts = { ghost: !a.instant };
+        if (be.recipe) opts.recipe = be.recipe;
+        if (be.stationName) opts.stationName = be.stationName;
+        for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
+        if (a.instant) {
+          if (invCount(p.inv, BUILDINGS[be.type].item) <= 0) continue;
+          invRemove(p.inv, BUILDINGS[be.type].item, 1);
+        }
+        addEntity(state, be.type, x, y, be.dir, opts);
+        placed++;
+      }
+      if (placed) events.push({ type: 'sfx', name: 'place' });
+      break;
+    }
+    case 'build-ghost': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e || !e.ghost) return;
+      const def = BUILDINGS[e.type];
+      if (invCount(p.inv, def.item) <= 0) { events.push({ type: 'toast', text: '背包里没有该建筑', to: playerId }); return; }
+      invRemove(p.inv, def.item, 1);
+      e.ghost = false;
+      initEntityState(state, e, e);
+      if (BUILDINGS[e.type]?.underground) pairUnderground(state, e);
+      state.stats.buildingsBuilt++;
+      events.push({ type: 'sfx', name: 'place', x: e.x, y: e.y });
+      break;
+    }
+    case 'chat': {
+      const text = String(a.text || '').trim().slice(0, 120);
+      if (!text) return;
+      state.chat.push({ name: p.name, color: p.color, text, time: state.time });
+      if (state.chat.length > 40) state.chat.shift();
+      events.push({ type: 'chat', name: p.name, color: p.color, text });
+      break;
+    }
+    default: break;
+  }
+}
+function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }
+
+// ── 主循环 ──────────────────────────────────────────────────
+export function tickGame(state, dt, events) {
+  state.time += dt;
+  state.dayTime = (state.dayTime + dt / 480) % 1;
+  if (!state._tileMap) rebuildTileMap(state);
+  if (state.circuitTimer === undefined) state.circuitTimer = 0;
+
+  // 清理失效目标
+  for (const id in state.entities) { const e = state.entities[id]; if (e._removed) delete state.entities[id]; }
+  // 每帧缓存“是否需要电”，供需求估算用
+  entityWantsPowerCache.clear();
+  for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost) entityWantsPowerCache.set(e.id, entityWantsPower(state, e)); }
+
+  // 锅炉先产蒸汽，再计算电网
+  for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost && BUILDINGS[e.type]?.boiler) updateBoiler(state, e, dt, events); }
+  updatePower(state, dt, events);
+
+  // 玩家
+  for (const pid in state.players) {
+    const p = state.players[pid];
+    p.cooldown = Math.max(0, p.cooldown - dt);
+    if (p.dead) {
+      p.respawn -= dt;
+      if (p.respawn <= 0) { p.dead = false; p.hp = p.maxHp; p.x = state.spawn.x; p.y = state.spawn.y; events.push({ type: 'respawn', id: pid }); }
+    } else {
+      if (state.time - p.lastDamage > 5 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + 2 * dt);
+    }
+    updateCraftQueue(state, p, dt);
+  }
+
+  // 实体
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost) continue;
+    const def = BUILDINGS[e.type];
+    if (!def) continue;
+    if (def.belt || def.underground || def.splitter) updateBelt(state, e, dt);
+  }
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost) continue;
+    const def = BUILDINGS[e.type];
+    if (def.inserter) updateInserter(state, e, dt, events);
+    else if (def.miner) updateMiner(state, e, dt, events);
+    else if (def.pumpjack) updatePumpjack(state, e, dt);
+    else if (e.type === 'offshore-pump') updatePumpjack(state, e, dt);
+    else if (def.machine) updateMachine(state, e, dt, events);
+    else if (def.lab) updateLabs(state, e, dt, events);
+  }
+
+  updateTrains(state, dt, events);
+  updateCircuits(state, dt);
+  updateRobots(state, dt, events);
+  updateCombat(state, dt, events);
+  updateBotsFlying(state, dt);
+
+  // 效果计时
+  for (let i = state.effects.length - 1; i >= 0; i--) { state.effects[i].ttl -= dt; if (state.effects[i].ttl <= 0) state.effects.splice(i, 1); }
+  // 清理被标记删除
+  for (const id in state.entities) if (state.entities[id]._removed) { delete state.entities[id]; }
+  updateFog(state, dt, events);
+  updateTasks(state, events);
+}
+
+// ── 铁路与列车 ──────────────────────────────────────────────
+function isRailAt(state, x, y) {
+  const e = entityAt(state, x, y);
+  return !!e && !e.ghost && e.type === 'rail';
+}
+function railNeighbors(state, x, y) {
+  const out = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    if (!dx && !dy) continue;
+    const nx = x + dx, ny = y + dy;
+    if (!isRailAt(state, nx, ny)) continue;
+    if (dx && dy && !isRailAt(state, x + dx, y) && !isRailAt(state, x, y + dy)) continue;
+    out.push({ x: nx, y: ny });
+  }
+  return out;
+}
+function stationRailTiles(state, station) {
+  const out = [];
+  for (const d of DIRS) {
+    const nx = station.x + d.dx, ny = station.y + d.dy;
+    if (isRailAt(state, nx, ny)) out.push({ x: nx, y: ny });
+  }
+  return out;
+}
+function findRailRoute(state, sx, sy, targets) {
+  // 从 (sx,sy) 出发，用 BFS 找最近的目标铁轨格，返回路径点数组
+  if (!inMap(sx, sy)) return null;
+  let start = isRailAt(state, sx, sy) ? { x: sx, y: sy } : null;
+  if (!start) {
+    for (const n of railNeighbors(state, sx, sy)) { start = n; break; }
+    if (!start) {
+      for (const d of DIRS) if (isRailAt(state, sx + d.dx, sy + d.dy)) { start = { x: sx + d.dx, y: sy + d.dy }; break; }
+    }
+  }
+  if (!start) return null;
+  const key = (x, y) => y * W + x;
+  const targetSet = new Set(targets.map(t => key(t.x, t.y)));
+  const prev = new Map(); prev.set(key(start.x, start.y), null);
+  const q = [start]; let head = 0, found = null;
+  while (head < q.length) {
+    const cur = q[head++];
+    const k = key(cur.x, cur.y);
+    if (targetSet.has(k)) { found = cur; break; }
+    for (const n of railNeighbors(state, cur.x, cur.y)) {
+      const nk = key(n.x, n.y);
+      if (prev.has(nk)) continue;
+      prev.set(nk, cur); q.push(n);
+    }
+  }
+  if (!found) return null;
+  const path = []; let cur = found;
+  while (cur) { path.push({ x: cur.x, y: cur.y }); cur = prev.get(key(cur.x, cur.y)); }
+  path.reverse();
+  return path;
+}
+function trainStations(state) {
+  return Object.values(state.entities).filter(e => !e.ghost && BUILDINGS[e.type]?.railStop).sort((a, b) => a.id - b.id);
+}
+function sampleRoute(route, d) {
+  if (!route || !route.length) return null;
+  if (route.length === 1) return { x: route[0].x + 0.5, y: route[0].y + 0.5 };
+  if (d <= 0) return { x: route[0].x + 0.5, y: route[0].y + 0.5 };
+  let remain = d;
+  for (let i = 0; i < route.length - 1; i++) {
+    const a = route[i], b = route[i + 1];
+    const ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5;
+    const seg = Math.hypot(bx - ax, by - ay);
+    if (remain <= seg) { const t = seg > 0 ? remain / seg : 0; return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t }; }
+    remain -= seg;
+  }
+  const last = route[route.length - 1];
+  return { x: last.x + 0.5, y: last.y + 0.5 };
+}
+function routeLength(route) {
+  if (!route || route.length < 2) return 0;
+  let len = 0;
+  for (let i = 0; i < route.length - 1; i++) len += Math.hypot(route[i + 1].x - route[i].x, route[i + 1].y - route[i].y);
+  return len;
+}
+function updateTrainCarPositions(state, e) {
+  const carPos = [];
+  const def = BUILDINGS[e.type];
+  if (e.route && e.route.length) {
+    for (let i = 0; i < e.cars.length; i++) carPos.push(sampleRoute(e.route, e.dist - i * 0.95));
+  } else {
+    const d = DIRS[e.dir || 0];
+    for (let i = 0; i < e.cars.length; i++) carPos.push({ x: e.x + 0.5 - d.dx * i * 0.95, y: e.y + 0.5 - d.dy * i * 0.95 });
+  }
+  e.carPos = carPos;
+  e.locoX = carPos[0]?.x ?? e.x + 0.5; e.locoY = carPos[0]?.y ?? e.y + 0.5;
+}
+function assignTrainToStation(state, e, station) {
+  if (!station) { e.state = 'idle'; e.route = null; e.dist = 0; e.stationId = null; return false; }
+  const targets = stationRailTiles(state, station);
+  const sx = Math.floor(e.locoX ?? e.x), sy = Math.floor(e.locoY ?? e.y);
+  const route = findRailRoute(state, sx, sy, targets);
+  if (!route) { e.state = 'idle'; e.route = null; e.dist = 0; return false; }
+  e.route = route; e.dist = 0; e.state = 'moving'; e.stationId = station.id; e.waitTimer = 0;
+  return true;
+}
+function departTrain(state, e) {
+  const stations = trainStations(state);
+  if (!stations.length) { e.state = 'idle'; e.route = null; e.dist = 0; e.stationId = null; return; }
+  let idx = stations.findIndex(s => s.id === e.stationId);
+  let next;
+  if (idx >= 0) next = stations[(idx + 1) % stations.length];
+  else {
+    // 没有当前站：找离车头最近的站
+    let best = 1e9;
+    for (const s of stations) {
+      const d = dist(e.locoX ?? e.x, e.locoY ?? e.y, s.x + 0.5, s.y + 0.5);
+      if (d < best) { best = d; next = s; }
+    }
+  }
+  if (!assignTrainToStation(state, e, next)) {
+    // 尝试其他车站
+    for (const s of stations) if (s !== next && assignTrainToStation(state, e, s)) return;
+    e.state = 'idle';
+  }
+}
+function updateTrains(state, dt, events) {
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || e.type !== 'train') continue;
+    const def = BUILDINGS.train;
+    if (e.state === 'moving' && e.route && e.route.length) {
+      if ((e.fuel || 0) > 0) {
+        e.fuel = Math.max(0, e.fuel - 600000 * dt);
+        const len = routeLength(e.route);
+        e.dist += 3.0 * dt;
+        if (e.dist >= len) {
+          e.dist = len;
+          const st = state.entities[e.stationId];
+          if (st && !st.ghost && BUILDINGS[st.type]?.railStop) { e.state = 'loading'; e.waitTimer = 6; }
+          else { e.state = 'idle'; e.route = null; e.stationId = null; }
+        }
+      } else {
+        e.state = 'idle'; // 没燃料就停在原地，加燃料后重新发车
+        e.route = null; e.dist = 0; e.stationId = null;
+      }
+    } else if (e.state === 'loading') {
+      e.waitTimer -= dt;
+      if (e.waitTimer <= 0) departTrain(state, e);
+    } else {
+      e.cd = Math.max(0, (e.cd || 0) - dt);
+      if (e.cd <= 0 && trainStations(state).length) {
+        e.cd = 2;
+        if (!e.route || !e.route.length) departTrain(state, e);
+      }
+    }
+    updateTrainCarPositions(state, e);
+  }
+}
+
+// ── 电路网络 ────────────────────────────────────────────────
+function updateCircuits(state, dt) {
+  state.circuitTimer = (state.circuitTimer || 0) + dt;
+  // 每 2 帧（0.1 秒）重算一次
+  if (state.circuitTimer < 0.1) return;
+  state.circuitTimer = 0;
+  const adj = new Map();
+  const addEdge = (a, b) => { if (!adj.has(a)) adj.set(a, new Set()); if (!adj.has(b)) adj.set(b, new Set()); adj.get(a).add(b); adj.get(b).add(a); };
+  for (const c of state.circuits) {
+    if (!state.entities[c.a] || !state.entities[c.b]) continue;
+    addEdge(c.a, c.b);
+  }
+  const seen = new Set(), signals = {}, nextSignals = {};
+  // 先计算“上一帧组合器输出之和”，避免把整张网络的汇总值重复累加造成反馈爆炸
+  for (const start of adj.keys()) {
+    if (seen.has(start)) continue;
+    const comp = [], q = [start]; seen.add(start);
+    while (q.length) { const cur = q.shift(); comp.push(cur); for (const n of adj.get(cur)) if (!seen.has(n)) { seen.add(n); q.push(n); } }
+    const prevSum = {};
+    for (const id of comp) {
+      const e = state.entities[id];
+      if (!e || !BUILDINGS[e.type]?.circuitOut) continue;
+      const prev = e.lastOut;
+      if (!prev) continue;
+      for (const k in prev) prevSum[k] = (prevSum[k] || 0) + prev[k];
+    }
+    // 计算组合逻辑输出
+    const outSum = {};
+    for (const id of comp) {
+      const e = state.entities[id];
+      const def = BUILDINGS[e?.type];
+      if (!def?.circuitOut) continue;
+      let out = {};
+      if (e.type === 'constant-combinator') out = { [e.signal]: e.value || 0 };
+      else if (e.type === 'arithmetic-combinator') {
+        const A = prevSum[e.aSignal] || 0, B = e.bConst || 0;
+        let R = 0;
+        if (e.op === '+') R = A + B; else if (e.op === '-') R = A - B; else if (e.op === '*') R = A * B; else if (e.op === '/') R = B === 0 ? 0 : Math.floor(A / B);
+        out = { [e.outSignal]: R };
+      } else if (e.type === 'decider-combinator') {
+        const A = prevSum[e.aSignal] || 0, B = e.bConst || 0;
+        const ok = e.cmp === '>' ? A > B : e.cmp === '<' ? A < B : e.cmp === '>=' ? A >= B : e.cmp === '<=' ? A <= B : A === B;
+        out = ok ? { [e.outSignal]: e.outValue || 1 } : {};
+      }
+      e.lastOut = out;
+      for (const k in out) outSum[k] = (outSum[k] || 0) + out[k];
+    }
+    for (const id of comp) {
+      if (!state.entities[id]) continue;
+      signals[id] = { ...outSum };
+    }
+    for (const id of comp) {
+      const e = state.entities[id];
+      if (!e) continue;
+      if (BUILDINGS[e.type]?.lamp) e.lit = Object.values(signals[id]).some(v => v > 0);
+    }
+  }
+  // 没连线的常量信号器和灯
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || signals[id]) continue;
+    if (e.type === 'constant-combinator') { signals[id] = { [e.signal]: e.value || 0 }; e.lastOut = signals[id]; }
+    if (BUILDINGS[e.type]?.lamp) e.lit = false;
+  }
+  state.signals = signals;
+}
+
+// ── 机器人：物流与建设 ──────────────────────────────────────
+function chestHasForLogistic(state, chest) { return chest && !chest.ghost && ['provider-chest', 'storage-chest'].includes(chest.type); }
+function takeReserved(state, chests, item, qty) {
+  for (const c of chests) {
+    const have = c.inv?.[item] || 0;
+    if (have <= 0) continue;
+    const take = Math.min(have, qty);
+    invRemove(c.inv, item, take);
+    return { chest: c, qty: take };
+  }
+  return null;
+}
+function updateRobots(state, dt, events) {
+  state.botTimer -= dt;
+  if (state.botTimer > 0) return;
+  state.botTimer = 0.45;
+  const roboports = Object.values(state.entities).filter(e => !e.ghost && e.type === 'roboport' && (e.sat ?? 0) > 0.05);
+  if (!roboports.length) return;
+  const range = 20;
+  const chests = Object.values(state.entities).filter(e => !e.ghost && chestHasForLogistic(e, e));
+  const requesters = Object.values(state.entities).filter(e => !e.ghost && BUILDINGS[e.type]?.logistic === 'requester');
+  const ghosts = Object.values(state.entities).filter(e => e.ghost);
+  const botCount = rpId => state.bots.reduce((s, b) => s + (b.homeId === rpId ? 1 : 0), 0);
+  // 建设机器人优先
+  for (const g of ghosts) {
+    if (botCount === undefined) break;
+    const item = BUILDINGS[g.type]?.item;
+    if (!item) continue;
+    let bestRp = null, bestD = 1e9;
+    for (const rp of roboports) {
+      if (botCount(rp.id) >= 10) continue;
+      const d = dist(rp.x + 0.5, rp.y + 0.5, g.x + 0.5, g.y + 0.5);
+      if (d <= range && d < bestD) { bestD = d; bestRp = rp; }
+    }
+    if (!bestRp) continue;
+    const avail = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= range && (c.inv?.[item] || 0) > 0);
+    const got = takeReserved(state, avail, item, 1);
+    if (!got) continue;
+    const src = got.chest;
+    const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
+    const d2 = dist(src.x + 0.5, src.y + 0.5, g.x + 0.5, g.y + 0.5);
+    state.bots.push({
+      id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'build', phase: 0, t: 0,
+      from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: g.x + 0.5, y: g.y + 0.5 },
+      dur1: Math.max(0.15, d1 / 8), dur2: Math.max(0.15, d2 / 8), item, qty: 1, ghost: g.id,
+      px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#f1c45a'
+    });
+  }
+  // 物流机器人：把供货箱/储存箱的物品送到需求箱
+  for (const req of requesters) {
+    for (const item in req.requests) {
+      const needTotal = req.requests[item] || 0;
+      const have = req.inv?.[item] || 0;
+      // 已预定的在途数量
+      const inflight = state.bots.reduce((s, b) => s + (b.kind === 'logistic' && b.reqId === req.id && b.item === item ? b.qty : 0), 0);
+      let deficit = needTotal - have - inflight;
+      if (deficit <= 0) continue;
+      // 找机器人中心
+      let bestRp = null, bd = 1e9;
+      for (const rp of roboports) {
+        if (botCount(rp.id) >= 12) continue;
+        const d = dist(rp.x + 0.5, rp.y + 0.5, req.x + 0.5, req.y + 0.5);
+        if (d <= range && d < bd) { bd = d; bestRp = rp; }
+      }
+      if (!bestRp) continue;
+      const availChests = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= range && (c.inv?.[item] || 0) > 0);
+      const got = takeReserved(state, availChests, item, Math.min(deficit, 50));
+      if (!got) continue;
+      const src = got.chest;
+      const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
+      const d2 = dist(src.x + 0.5, src.y + 0.5, req.x + 0.5, req.y + 0.5);
+      state.bots.push({
+        id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'logistic', phase: 0, t: 0,
+        from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: req.x + 0.5, y: req.y + 0.5 },
+        dur1: Math.max(0.15, d1 / 8), dur2: Math.max(0.15, d2 / 8), item, qty: got.qty, reqId: req.id,
+        px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#69b7ff'
+      });
+      deficit -= got.qty;
+      if (deficit <= 0) break;
+    }
+  }
+}
+function updateBotsFlying(state, dt) {
+  for (let i = state.bots.length - 1; i >= 0; i--) {
+    const b = state.bots[i];
+    if (!state.entities[b.homeId]) { state.bots.splice(i, 1); continue; }
+    b.t += dt;
+    const dur = b.phase === 0 ? b.dur1 : b.dur2;
+    const a = b.phase === 0 ? b.from : b.pick;
+    const c = b.phase === 0 ? b.pick : b.to;
+    const k = clamp(b.t / dur, 0, 1);
+    b.px = a.x + (c.x - a.x) * k; b.py = a.y + (c.y - a.y) * k;
+    if (b.t >= dur) {
+      if (b.phase === 0) { b.phase = 1; b.t = 0; continue; }
+      // 到达
+      if (b.kind === 'build') {
+        const g = state.entities[b.ghost];
+        if (g && g.ghost) {
+          g.ghost = false;
+          initEntityState(state, g, g);
+          if (BUILDINGS[g.type]?.underground) pairUnderground(state, g);
+          state.stats.buildingsBuilt++;
+          state.effects.push({ type: 'ring', x: g.x + 0.5, y: g.y + 0.5, ttl: 0.4, color: '#f1c45a' });
+        }
+      } else if (b.kind === 'logistic') {
+        const req = state.entities[b.reqId];
+        if (req && !req.ghost) invAdd(req.inv, b.item, b.qty);
+      }
+      state.bots.splice(i, 1);
+    }
+  }
+}
+
+// ── 战斗、虫族、污染 ────────────────────────────────────────
+export function spawnBiter(state, x, y, targetPlayerId = null) {
+  const evo = state.evolution || 0;
+  const maxHp = Math.round(28 + evo * 34);
+  const b = {
+    id: state.nextEnemyId++, kind: 'biter', x, y, hp: maxHp, maxHp, speed: 1.45 + evo * 0.45,
+    cd: 0.4, agg: targetPlayerId, nestX: x, nestY: y, dir: Math.random() * 6.28
+  };
+  state.enemies.push(b);
+  return b;
+}
+// 远程喷吐虫：移动较慢、血量较低，在 7.2 格内喷出可躲避的酸液弹
+export function spawnSpitter(state, x, y, targetPlayerId = null) {
+  const evo = state.evolution || 0;
+  const maxHp = Math.round(22 + evo * 26);
+  const b = {
+    id: state.nextEnemyId++, kind: 'spitter', x, y, hp: maxHp, maxHp, speed: 0.9 + evo * 0.25,
+    cd: 1.0, range: 7.2, agg: targetPlayerId, nestX: x, nestY: y, dir: Math.random() * 6.28
+  };
+  state.enemies.push(b);
+  return b;
+}
+function spawnWaveEnemy(state, x, y, targetPlayerId = null) {
+  const presetChance = MAP_PRESETS[state.preset]?.spitter ?? 0.18;
+  const chance = clamp(presetChance + (state.evolution || 0) * 0.35, 0.1, 0.75);
+  state.spitterAcc = (state.spitterAcc || 0) + chance;
+  if (state.spitterAcc >= 1) {
+    state.spitterAcc -= 1;
+    return spawnSpitter(state, x, y, targetPlayerId);
+  }
+  return spawnBiter(state, x, y, targetPlayerId);
+}
+function killEnemy(state, en, byPlayerId, events) {
+  const i = state.enemies.indexOf(en);
+  if (i >= 0) state.enemies.splice(i, 1);
+  state.stats.enemiesKilled++;
+  if (byPlayerId && state.players[byPlayerId]) state.players[byPlayerId].kills++;
+  events.push({ type: 'explosion', x: en.x, y: en.y, color: '#9fe86b', ttl: 0.35 });
+  events.push({ type: 'sfx', name: 'kill' });
+}
+function damagePlayer(state, p, dmg, events) {
+  if (p.dead) return;
+  p.hp -= dmg; p.lastDamage = state.time;
+  if (p.hp <= 0) {
+    p.hp = 0; p.dead = true; p.respawn = 3;
+    events.push({ type: 'player-dead', id: p.id, name: p.name });
+    events.push({ type: 'sfx', name: 'hurt' });
+  }
+}
+function destroyStructure(state, e, events) {
+  if (!e || e.ghost) return;
+  events.push({ type: 'explosion', x: e.x + 0.5, y: e.y + 0.5, color: '#ff9a4a', ttl: 0.4 });
+  removeEntityById(state, e.id);
+}
+function updateSpitter(state, en, players, dt, events) {
+  const evo = state.evolution || 0;
+  const spitRange = en.range || 7.2;
+  const spitCd = Math.max(1.4, 2.7 - evo * 0.8);
+  const dmg = Math.round(9 + evo * 7);
+  let targetP = null, bd = 1e9;
+  for (const p of players) { const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
+  let targetE = null, ed = 40;
+  if (!targetP || (bd >= 42 && en.agg !== targetP.id)) {
+    for (const id in state.entities) {
+      const e = state.entities[id];
+      if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin) continue;
+      const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
+      if (d < ed) { ed = d; targetE = e; }
+    }
+  }
+  let moveX = null, moveY = null, fire = false, hitX = 0, hitY = 0, targetPId = null, targetEId = null;
+  if (targetP && (bd < 42 || en.agg === targetP.id)) {
+    targetPId = targetP.id; hitX = targetP.x; hitY = targetP.y;
+    if (bd <= spitRange) fire = true;
+    if (bd > spitRange) { moveX = targetP.x; moveY = targetP.y; }
+    else if (bd < 3.0) { moveX = en.x - (targetP.x - en.x) * 2; moveY = en.y - (targetP.y - en.y) * 2; }
+    else { en.dir = Math.atan2(targetP.y - en.y, targetP.x - en.x); }
+  } else if (targetE) {
+    targetEId = targetE.id; hitX = targetE.x + 0.5; hitY = targetE.y + 0.5;
+    if (ed <= spitRange) fire = true;
+    if (ed > spitRange) { moveX = targetE.x + 0.5; moveY = targetE.y + 0.5; }
+    else if (ed < 2.6) { moveX = en.x - (targetE.x + 0.5 - en.x) * 2; moveY = en.y - (targetE.y + 0.5 - en.y) * 2; }
+    else { en.dir = Math.atan2(targetE.y + 0.5 - en.y, targetE.x + 0.5 - en.x); }
+  } else {
+    moveX = en.nestX + Math.sin(state.time * 0.5 + en.id) * 2.5;
+    moveY = en.nestY + Math.cos(state.time * 0.4 + en.id) * 2.5;
+  }
+  if (fire && en.cd <= 0) {
+    en.cd = spitCd;
+    if (!Array.isArray(state.acidShots)) state.acidShots = [];
+    if (!state.nextShotId) state.nextShotId = 1;
+    state.acidShots.push({
+      id: state.nextShotId++, x: en.x, y: en.y, sx: en.x, sy: en.y, tx: hitX, ty: hitY,
+      speed: 5.2, ttl: 3.2, dmg, targetP: targetPId, targetE: targetEId
+    });
+    events.push({ type: 'spit', x: en.x, y: en.y, tx: hitX, ty: hitY });
+    events.push({ type: 'sfx', name: 'spit', x: en.x, y: en.y });
+  }
+  if (moveX != null) {
+    const dx = moveX - en.x, dy = moveY - en.y, dd = Math.hypot(dx, dy) || 1;
+    en.dir = Math.atan2(dy, dx);
+    const step = en.speed * dt;
+    const nx = en.x + dx / dd * step, ny = en.y + dy / dd * step;
+    if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) { en.x = nx; en.y = ny; }
+    else if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(en.y)))) en.x = nx;
+    else if (!isBlockedTerrain(terrainAt(state, Math.floor(en.x), Math.floor(ny)))) en.y = ny;
+  }
+}
+function impactAcid(state, s, events) {
+  events.push({ type: 'acid-splash', x: s.tx, y: s.ty });
+  events.push({ type: 'sfx', name: 'splat', x: s.tx, y: s.ty });
+  const hits = new Set();
+  if (s.targetP && state.players[s.targetP]) {
+    const p = state.players[s.targetP];
+    if (!p.dead && dist(p.x, p.y, s.tx, s.ty) <= 0.95) { damagePlayer(state, p, s.dmg, events); hits.add(p.id); }
+  }
+  if (s.targetE) {
+    const e = state.entities[s.targetE];
+    if (e && !e.ghost && !e._removed) {
+      e.hp -= s.dmg;
+      events.push({ type: 'acid-hit', x: s.tx, y: s.ty, id: e.id });
+      if (e.hp <= 0) destroyStructure(state, e, events);
+    }
+  }
+  // 酸液溅射：落点附近的其他玩家受到少量伤害
+  for (const pid in state.players) {
+    const p = state.players[pid];
+    if (!p || p.dead || p.online === false || hits.has(pid)) continue;
+    if (dist(p.x, p.y, s.tx, s.ty) <= 0.8) damagePlayer(state, p, Math.max(1, Math.round(s.dmg * 0.6)), events);
+  }
+}
+function updateAcidShots(state, dt, events) {
+  if (!Array.isArray(state.acidShots)) { state.acidShots = []; return; }
+  for (let i = state.acidShots.length - 1; i >= 0; i--) {
+    const s = state.acidShots[i];
+    const dx = s.tx - s.x, dy = s.ty - s.y, d = Math.hypot(dx, dy);
+    const step = s.speed * dt;
+    s.ttl -= dt;
+    if (d <= step || s.ttl <= 0) {
+      state.acidShots.splice(i, 1);
+      impactAcid(state, s, events);
+    } else {
+      s.x += dx / d * step; s.y += dy / d * step;
+    }
+  }
+}
+function updateCombat(state, dt, events) {
+  if (!Array.isArray(state.acidShots)) state.acidShots = [];
+  if (!state.nextShotId) state.nextShotId = 1;
+  if (state.spitterAcc === undefined) state.spitterAcc = 0;
+  // 污染与进化
+  let pollRate = 0;
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || !e.working) continue;
+    if (e.type === 'burner-mining-drill' || e.type === 'electric-mining-drill') pollRate += 9;
+    else if (e.type === 'pumpjack') pollRate += 5;
+    else if (e.type === 'boiler') pollRate += 18;
+    else if (e.type === 'stone-furnace') pollRate += 4;
+    else if (e.type === 'steel-furnace') pollRate += 7;
+    else if (e.type === 'oil-refinery') pollRate += 14;
+    else if (e.type === 'chemical-plant') pollRate += 5;
+    else if (BUILDINGS[e.type]?.machine) pollRate += 2;
+  }
+  state.pollution = Math.max(0, state.pollution + pollRate * dt - state.pollution * 0.0025 * dt);
+  state.evolution = clamp((state.evolution || 0) + dt * (0.00035 + state.pollution * 1e-7), 0, 1);
+
+  // 虫巢孵化
+  state.nestTimer -= dt;
+  if (state.nestTimer <= 0) {
+    state.nestTimer = 7;
+    const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
+    for (const nest of state.nests) {
+      nest.cooldown -= 7;
+      if (nest.cooldown > 0 || state.enemies.length >= 70) continue;
+      const near = alivePlayers.some(p => dist(p.x, p.y, nest.x, nest.y) < 40);
+      // 开局宽限期：前 3 分钟且污染不高时虫巢不会主动孵化，给玩家建造防线的时间
+      if (state.time < 180 && state.pollution < 80) continue;
+      if (!near && state.pollution < 80) continue;
+      nest.cooldown = Math.max(5, 14 - state.evolution * 6);
+      const n = 1 + Math.floor(state.evolution * 2);
+      for (let k = 0; k < n; k++) spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 1.5, nest.y + (Math.random() - 0.5) * 1.5, null);
+    }
+  }
+  // 污染达到阈值时发动有组织的进攻
+  state.attackTimer -= dt;
+  if (state.attackTimer <= 0) {
+    if (state.time > 180 && state.pollution > 120 && state.nests.length && Object.values(state.players).some(p => p.online !== false)) {
+      const targetP = Object.values(state.players).filter(p => !p.dead && p.online !== false)[0] || Object.values(state.players).find(p => p.online !== false);
+      // 从离目标最近的虫巢出兵
+      let nest = state.nests[0], bd = 1e9;
+      for (const n of state.nests) { const d = dist(n.x, n.y, targetP.x, targetP.y); if (d < bd) { bd = d; nest = n; } }
+      const count = 3 + Math.floor(state.evolution * 6);
+      for (let k = 0; k < count; k++) spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 2, nest.y + (Math.random() - 0.5) * 2, targetP.id);
+      const spitterCount = state.enemies.filter(e => e.kind === 'spitter' && e.agg === targetP.id).length;
+      const iv = MAP_PRESETS[state.preset]?.attackInterval ?? 1;
+      state.attackTimer = Math.max(25 * iv, (70 - state.evolution * 35) * iv);
+      events.push({ type: 'toast-all', text: `虫族从巢穴出动，${count} 只虫子正在逼近${spitterCount ? `（含 ${spitterCount} 只喷吐虫）` : ''}！` });
+      events.push({ type: 'sfx', name: 'alert' });
+    } else {
+      state.attackTimer = 25;
+    }
+  }
+
+  // 炮塔开火
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || !BUILDINGS[e.type]?.turret) continue;
+    const def = BUILDINGS[e.type];
+    const t = def.turret;
+    e.cd = Math.max(0, (e.cd || 0) - dt);
+    let target = null, bd = t.range;
+    for (const en of state.enemies) { const d = dist(en.x, en.y, e.x + 0.5, e.y + 0.5); if (d <= bd) { bd = d; target = en; } }
+    if (!target || e.cd > 0) continue;
+    if (t.laser) {
+      if ((e.sat ?? 0) <= 0.05) continue;
+      e.cd = t.cooldown;
+      target.hp -= t.damage * (0.5 + 0.5 * (e.sat ?? 1));
+      events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#66c8ff' });
+      events.push({ type: 'sfx', name: 'laser' });
+    } else {
+      const ammo = (e.inv?.[t.ammo2] || 0) > 0 ? t.ammo2 : ((e.inv?.[t.ammo] || 0) > 0 ? t.ammo : null);
+      if (!ammo) continue;
+      invRemove(e.inv, ammo, 1);
+      e.cd = t.cooldown;
+      target.hp -= ammo === t.ammo2 ? 22 : t.damage;
+      events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#ffe28a' });
+      events.push({ type: 'sfx', name: 'shoot' });
+    }
+    if (target.hp <= 0) killEnemy(state, target, null, events);
+  }
+
+  // 虫子移动与攻击
+  const players = Object.values(state.players).filter(p => !p.dead && p.online !== false);
+  for (const en of [...state.enemies]) {
+    en.cd = Math.max(0, en.cd - dt);
+    if (en.kind === 'spitter') { updateSpitter(state, en, players, dt, events); continue; }
+    let targetP = null, bd = 1e9;
+    for (const p of players) { const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
+    // 附近的建筑（墙/炮塔优先）会吸引火力
+    let nearE = null, nd = 1.25;
+    for (const id in state.entities) {
+      const e = state.entities[id];
+      if (!e || e.ghost || e.type === 'train' || BUILDINGS[e.type]?.ruin) continue;
+      const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
+      if (d < nd) { nd = d; nearE = e; }
+    }
+    if (nearE) {
+      if (en.cd <= 0) {
+        en.cd = 1.0;
+        nearE.hp -= 9 + state.evolution * 6;
+        events.push({ type: 'bite', x: en.x, y: en.y, tx: nearE.x + 0.5, ty: nearE.y + 0.5 });
+        if (nearE.hp <= 0) destroyStructure(state, nearE, events);
+      }
+      continue;
+    }
+    // 追击目标：优先玩家；没有近处玩家时转向最近的建筑
+    let tx = null, ty = null, chaseEntity = null;
+    if (targetP && (bd < 42 || en.agg === targetP.id)) { tx = targetP.x; ty = targetP.y; }
+    else {
+      let ed = 40;
+      for (const id in state.entities) {
+        const e = state.entities[id];
+        if (!e || e.ghost || e.type === 'rail' || BUILDINGS[e.type]?.ruin) continue;
+        const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
+        if (d < ed) { ed = d; chaseEntity = e; tx = e.x + 0.5; ty = e.y + 0.5; }
+      }
+      if (tx == null) { tx = en.nestX + Math.sin(state.time * 0.5 + en.id) * 2.5; ty = en.nestY + Math.cos(state.time * 0.4 + en.id) * 2.5; }
+    }
+    const dx = tx - en.x, dy = ty - en.y;
+    const dd = Math.hypot(dx, dy) || 1;
+    en.dir = Math.atan2(dy, dx);
+    if (dd > 0.85) {
+      const step = en.speed * dt;
+      const nx = en.x + dx / dd * step, ny = en.y + dy / dd * step;
+      // 不能走进水里或悬崖
+      if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) { en.x = nx; en.y = ny; }
+      else if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(en.y)))) en.x = nx;
+      else if (!isBlockedTerrain(terrainAt(state, Math.floor(en.x), Math.floor(ny)))) en.y = ny;
+    } else if (chaseEntity) {
+      if (en.cd <= 0) {
+        en.cd = 1.0;
+        if (dist(en.x, en.y, tx, ty) <= 1.5) {
+          chaseEntity.hp -= 9 + state.evolution * 6;
+          events.push({ type: 'bite', x: en.x, y: en.y, tx, ty });
+          if (chaseEntity.hp <= 0) destroyStructure(state, chaseEntity, events);
+        }
+      }
+    } else if (targetP && dd <= 0.95) {
+      if (en.cd <= 0) {
+        en.cd = 1.0;
+        damagePlayer(state, targetP, 8 + state.evolution * 6, events);
+        events.push({ type: 'bite', x: en.x, y: en.y, tx: targetP.x, ty: targetP.y });
+        events.push({ type: 'sfx', name: 'hurt' });
+      }
+    }
+  }
+  // 酸液弹飞行与命中
+  updateAcidShots(state, dt, events);
+  // 清理血量归零的虫巢（由玩家射击造成）
+  for (let i = state.nests.length - 1; i >= 0; i--) {
+    const n = state.nests[i];
+    if (n.hp <= 0) {
+      state.nests.splice(i, 1);
+      events.push({ type: 'explosion', x: n.x + 0.5, y: n.y + 0.5, color: '#ff7a45', ttl: 0.7 });
+      events.push({ type: 'toast-all', text: '一座虫巢被摧毁了！' });
+    }
+  }
+}
+
+// ── 状态导出（给客户端）──────────────────────────────────────
+export function exportFullState(state) {
+  return {
+    ...exportLightState(state),
+    map: { terrain: state.map.terrain.slice(), ore: state.map.ore.slice(), oreAmt: state.map.oreAmt.slice() },
+    fog: ensureFog(state).slice()
+  };
+}
+export function exportLightState(state) {
+  const tasks = ensureTasks(state);
+  return {
+    version: state.version, seed: state.seed, preset: state.preset || 'standard', name: state.name, createdAt: state.createdAt, updatedAt: state.updatedAt,
+    time: state.time, dayTime: state.dayTime, w: state.w, h: state.h, spawn: state.spawn,
+    entities: state.entities, nextId: state.nextId, players: state.players,
+    research: state.research, unlockedRecipes: state.unlockedRecipes,
+    nests: state.nests, nextEnemyId: state.nextEnemyId, enemies: state.enemies, acidShots: state.acidShots || [], bots: state.bots,
+    circuits: state.circuits, blueprints: state.blueprints, signals: state.signals,
+    tasks,
+    victory: state.victory, rocketsLaunched: state.rocketsLaunched,
+    pollution: state.pollution, evolution: state.evolution, attackTimer: state.attackTimer,
+    stats: state.stats, chat: state.chat
+  };
+}
+
+// 供测试使用：直接生成一局游戏并放几个玩家
+export function createSoloGame(seed = 1, name = '测试存档', preset = 'standard') {
+  const s = createGame(seed, name, preset);
+  addPlayer(s, 'p1', '测试员', 0);
+  return s;
+}

@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>星核工厂 · 网页多人自动化建造</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="game"></canvas>
+
+  <!-- 游戏内 HUD -->
+  <div id="hud" class="hidden">
+    <header id="topbar">
+      <div class="brand">
+        <div class="brand-mark">SF</div>
+        <div class="brand-text">
+          <strong>星核工厂</strong>
+          <span id="roomInfo">房间 ---- · 未连接</span>
+        </div>
+      </div>
+      <div id="researchPill" class="pill research-pill" title="点击打开科技树">
+        <span class="pill-label">当前研究</span>
+        <span id="researchName">未选择</span>
+        <div class="mini-bar"><div id="researchBar"></div></div>
+      </div>
+      <div id="worldPills" class="pills">
+        <div class="pill" title="污染会引来虫族进攻"><span class="pill-label">污染</span><span id="pollutionVal">0</span></div>
+        <div class="pill" title="昼夜循环"><span class="pill-label">时间</span><span id="dayVal">白天</span></div>
+        <div class="pill" title="火箭需要 100 个部件"><span class="pill-label">火箭</span><span id="rocketVal">0 / 100</span></div>
+      </div>
+      <div class="top-actions">
+        <button class="btn ghost" data-open="tasks" title="任务面板 (J)">任务 <kbd>J</kbd></button>
+        <button class="btn ghost" data-open="inventory" title="背包与手搓 (E)">背包 <kbd>E</kbd></button>
+        <button class="btn ghost" data-open="tech" title="科技树 (T)">科技 <kbd>T</kbd></button>
+        <button class="btn ghost" data-open="blueprints" title="蓝图库 (B)">蓝图 <kbd>B</kbd></button>
+        <button class="btn ghost" data-open="help" title="操作说明 (H)">说明</button>
+        <button class="btn ghost" id="btnSave" title="立即保存存档">保存</button>
+        <button class="btn danger-ghost" id="btnLeave">离开</button>
+      </div>
+    </header>
+
+    <aside id="playerPanel">
+      <div class="player-line">
+        <span id="playerColorDot" class="dot"></span>
+        <strong id="playerName">工程师</strong>
+        <span id="playerCoord" class="muted"></span>
+      </div>
+      <div class="hp-row">
+        <span class="hp-label">生命</span>
+        <div class="hp-bar"><div id="hpFill"></div></div>
+        <span id="hpText">100</span>
+      </div>
+      <div class="ammo-row">
+        <span>弹药</span><span id="ammoText">0</span>
+        <span class="muted">· 击杀 <b id="killText">0</b></span>
+        <span class="muted">· 在线 <b id="onlineCount">1</b></span>
+      </div>
+      <div id="chatLog"></div>
+      <div id="chatInputRow" class="hidden">
+        <span>说：</span><input id="chatInput" maxlength="120" autocomplete="off" placeholder="输入聊天内容，回车发送，Esc 取消">
+      </div>
+    </aside>
+
+    <div id="rightDock">
+      <aside id="questTracker" class="hidden">
+        <div class="inspector-head">
+          <div>
+            <span class="inspector-eyebrow">任务追踪</span>
+            <h3>已接取的任务</h3>
+          </div>
+          <button class="btn sm" id="questOpenPanel" title="打开任务面板">任务面板</button>
+        </div>
+        <div id="questTrackerBody"></div>
+      </aside>
+      <aside id="inspector" class="hidden">
+        <div class="inspector-head">
+          <div>
+            <span class="inspector-eyebrow">建筑信息</span>
+            <h3 id="inspectorTitle">名称</h3>
+          </div>
+          <button class="icon-btn" id="inspectorClose" title="关闭">×</button>
+        </div>
+        <div id="inspectorBody"></div>
+      </aside>
+    </div>
+
+    <div id="bottomArea">
+      <div id="buildBar">
+        <div class="build-top">
+          <div id="buildTabs"></div>
+          <div class="build-tools">
+            <button class="tool-btn" id="toolWireRed" title="点击两个建筑连接红线">红线</button>
+            <button class="tool-btn" id="toolWireGreen" title="点击两个建筑连接绿线">绿线</button>
+            <button class="tool-btn" id="toolCancel" title="取消当前选择 (Esc)">取消选择</button>
+          </div>
+        </div>
+        <div id="buildItems"></div>
+      </div>
+      <div id="hintBar">
+        <span id="hintText">WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击</span>
+        <span id="fpsText" class="muted"></span>
+      </div>
+    </div>
+
+    <div id="minimapWrap">
+      <canvas id="minimap" width="196" height="196"></canvas>
+      <div class="minimap-label"><span>地图</span><span class="muted"><kbd>M</kbd> 开关</span></div>
+      <div class="minimap-legend" aria-label="小地图图例">
+        <span><i style="background:#ff9a5c"></i>近战虫</span>
+        <span><i style="background:#b6e85c"></i>喷吐虫</span>
+        <span><i style="background:#c8b678"></i>遗址</span>
+        <span><i style="background:#746856"></i>悬崖</span>
+      </div>
+    </div>
+
+    <!-- 触屏操作：左下虚拟摇杆，右下按钮组 -->
+    <div id="touchControls" aria-label="触屏操作">
+      <div id="touchStick" aria-label="移动摇杆">
+        <div id="touchKnob"></div>
+        <span class="touch-stick-label">移动</span>
+      </div>
+      <div id="touchButtons">
+        <div class="touch-col">
+          <button class="touch-btn small" id="btnTouchRotate" type="button">旋转</button>
+          <button class="touch-btn small" id="btnTouchCancel" type="button">取消</button>
+        </div>
+        <div class="touch-col">
+          <button class="touch-btn small" id="btnTouchRemove" type="button">拆除</button>
+          <button class="touch-btn small" id="btnTouchUse" type="button">交互</button>
+        </div>
+        <button class="touch-btn fire" id="btnTouchShoot" type="button">开火</button>
+      </div>
+    </div>
+
+    <div id="tooltip" class="hidden"></div>
+    <div id="toasts"></div>
+    <div id="deathOverlay" class="hidden">
+      <div class="death-card">
+        <h2>你被虫族击倒了</h2>
+        <p id="respawnText">正在返回出生点…</p>
+      </div>
+    </div>
+    <div id="victoryOverlay" class="hidden">
+      <div class="victory-card">
+        <div class="victory-star">★</div>
+        <h1>火箭发射成功！</h1>
+        <p id="victoryStats"></p>
+        <button class="btn primary" id="victoryContinue">继续经营工厂</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 大厅 -->
+  <div id="lobby">
+    <div class="lobby-bg"></div>
+    <div class="lobby-inner">
+      <header class="lobby-head">
+        <div class="logo-big">
+          <div class="logo-mark">SF</div>
+          <div>
+            <h1>星核工厂</h1>
+            <p>网页多人自动化建造 · 采集 · 传送带 · 电力 · 石油 · 铁路 · 机器人 · 虫族 · 火箭</p>
+          </div>
+        </div>
+        <div class="online-badge"><span class="dot live"></span> 服务器在线</div>
+      </header>
+
+      <div class="lobby-grid">
+        <section class="card lobby-main">
+          <div class="card-title"><span class="step">1</span> 房主开房：选择或新建存档</div>
+          <div class="name-row">
+            <label>你的名字</label>
+            <input id="lobbyName" maxlength="16" placeholder="工程师" autocomplete="off">
+            <span class="muted small">同名玩家再次进入会接管上次的角色与背包</span>
+          </div>
+          <div id="saveList" class="save-list">
+            <div class="empty-note">正在读取存档…</div>
+          </div>
+          <details class="new-save" open>
+            <summary>新建一个存档</summary>
+            <div class="new-save-row">
+              <input id="newSaveName" maxlength="28" placeholder="存档名称，例如：第一工厂" value="第一工厂">
+              <input id="newSaveSeed" type="number" placeholder="地图种子（可留空）">
+              <select id="newSavePreset" title="地图预设">
+                <option value="standard">标准地图</option>
+                <option value="lakes">多水地图</option>
+                <option value="rich">富矿地图</option>
+                <option value="warlike">好战地图</option>
+              </select>
+              <button class="btn primary" id="btnNewSave">新建并开房</button>
+            </div>
+            <p class="muted small" id="presetDesc">均衡的湖泊、矿脉与虫巢，推荐第一次游玩。</p>
+            <p class="muted small">新建后会生成 192×192 的星球地表：出生点附近有铁矿、铜矿、煤田、石料与一处小湖，远处分布油田、铀矿、大树林和多处虫巢。</p>
+          </details>
+          <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
+        </section>
+
+        <section class="card lobby-join">
+          <div class="card-title"><span class="step">2</span> 朋友加入房间</div>
+          <div class="join-code-row">
+            <input id="joinCode" maxlength="4" placeholder="4 位房间号" autocomplete="off" spellcheck="false">
+            <button class="btn accent" id="btnJoin">进入房间</button>
+          </div>
+          <div class="lan-box">
+            <div class="lan-title">局域网访问地址</div>
+            <div id="lanList" class="lan-list">正在获取…</div>
+            <p class="muted small">朋友需要先打开这个地址。若无法连接，请确认 Windows 防火墙允许 Node.js 使用专用网络。</p>
+          </div>
+          <div class="feature-list">
+            <div><b>共享存档</b><span>所有人操作同一个世界、同一条传送带和同一份研究。</span></div>
+            <div><b>原版风数值</b><span>传送带 1.875 格/秒、熔炉 3.2 秒、组装机速度 0.5/0.75/1.25。</span></div>
+            <div><b>完整科技线</b><span>红绿蓝灰紫黄瓶 → 处理器 → 火箭发射井 → 100 个火箭部件通关。</span></div>
+            <div><b>原创素材</b><span>全部建筑与图标由 Canvas 程序化绘制，不复用任何商业游戏素材。</span></div>
+          </div>
+        </section>
+      </div>
+
+      <section class="card lobby-guide">
+        <div class="card-title"><span class="step">3</span> 开局 60 秒上手</div>
+        <div class="guide-steps">
+          <div><b>① 采矿</b><p>在底部建造栏选择“热能采矿机”，放到铁矿、铜矿或煤田上；放好石炉后，左键点击采矿机，在右侧面板往燃料槽加煤炭。按 <kbd>E</kbd> 打开背包查看物品与手搓制作。</p></div>
+          <div><b>② 传送</b><p>把传送带铺在采矿机正前方，采矿机会自动把矿石吐到传送带上；按 <kbd>R</kbd> 旋转方向。</p></div>
+          <div><b>③ 熔炼</b><p>用机械臂把传送带上的矿石抓进石炉，再把炉子里的铁板/铜板抓到箱子里。机械臂和炉子也都要加燃料。</p></div>
+          <div><b>④ 研究</b><p>按 <kbd>T</kbd> 选科技，把红瓶用机械臂送进研究中心；研究中心必须通电（太阳能板，或锅炉 + 蒸汽机，通过电线杆把电送到实验室附近）。</p></div>
+          <div><b>⑤ 联机</b><p>房主点“保存”可随时落盘；朋友输入 4 位房间号加入。按 <kbd>回车</kbd> 可以聊天。</p></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="modal" class="hidden">
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="modalTitle">面板</h2>
+        <button class="icon-btn" id="modalClose">×</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="fatal" class="hidden"></div>
+</div>
+<script src="js/peerjs.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
