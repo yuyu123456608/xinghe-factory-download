@@ -238,17 +238,11 @@ export class Renderer {
     if (!st) return;
     if (!this.mapBuilt) this.buildMap();
     const dpr = this.dpr, Wpx = window.innerWidth, Hpx = window.innerHeight;
-    // 像素风：先在 1/2 分辨率的离屏画布上画完整场景，再用最近邻放大成 2 CSS px 的硬边像素块
-    const PIXEL = 2;
-    const pw = Math.max(1, Math.ceil(Wpx / PIXEL)), ph = Math.max(1, Math.ceil(Hpx / PIXEL));
-    let pc = this.pixelCanvas;
-    if (!pc) { pc = document.createElement('canvas'); this.pixelCanvas = pc; this.pixelCtx = pc.getContext('2d'); }
-    if (pc.width !== pw || pc.height !== ph) { pc.width = pw; pc.height = ph; }
-    const ctx = this.pixelCtx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#0a0f15'; ctx.fillRect(0, 0, pw, ph);
-    const unit = 1 / PIXEL;
-    ctx.setTransform(unit, 0, 0, unit, 0, 0);
+    // 恢复高清晰平滑渲染：直接按设备像素比画到主画布，不再降采样成粗像素块
+    const ctx = this.ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.fillStyle = '#0a0f15'; ctx.fillRect(0, 0, Wpx, Hpx);
 
     ctx.save();
     ctx.translate(Wpx / 2, Hpx / 2);
@@ -359,17 +353,11 @@ export class Renderer {
 
     ctx.restore();
 
-    // 昼夜遮罩与灯光也画在像素画布上
-    this.drawNight(ctxObj, Wpx, Hpx, unit, ctx);
-
-    // 最近邻放大到主画布
-    const mctx = this.ctx;
-    mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.imageSmoothingEnabled = false;
-    mctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    mctx.drawImage(pc, 0, 0, pw, ph, 0, 0, this.canvas.width, this.canvas.height);
-    // 玩家名字与血条用清晰文字叠在像素场景上，保证可读
-    mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawPlayerLabels(mctx, ctxObj, Wpx, Hpx);
+    // 昼夜遮罩、灯光与暗角直接画在当前主画布上
+    this.drawNight(ctxObj, Wpx, Hpx, dpr, ctx);
+    // 玩家名字与血条用清晰文字叠在场景上，保证可读
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.drawPlayerLabels(ctx, ctxObj, Wpx, Hpx);
   }
 
   drawPlayerLabels(ctx, o, Wpx, Hpx) {
@@ -904,9 +892,9 @@ export class Renderer {
     if (hasMarker) {
       // 未查看墓碑的世界内红叉提示
       ctx.save(); ctx.translate(cx + 0.30, cy - 0.36);
-      ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = 0.075; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(-0.11, -0.11); ctx.lineTo(0.11, 0.11); ctx.moveTo(0.11, -0.11); ctx.lineTo(-0.11, 0.11); ctx.stroke();
-      ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 0.025; ctx.stroke();
+      ctx.strokeStyle = '#ff3b30'; ctx.lineWidth = 0.055; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-0.08, -0.08); ctx.lineTo(0.08, 0.08); ctx.moveTo(0.08, -0.08); ctx.lineTo(-0.08, 0.08); ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 0.02; ctx.stroke();
       ctx.restore();
     }
   }
@@ -1584,11 +1572,11 @@ export class Renderer {
     // 死亡地点红叉（点击对应墓碑后消除）
     for (const m of st.deathMarkers || []) {
       const mx = px(m.x + 0.5), my = py(m.y + 0.5);
-      const r = big ? Math.max(8, fit * 0.018) : Math.max(4.5, fit * 0.04);
-      ctx.save(); ctx.lineCap = 'square';
-      ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.lineWidth = Math.max(3.6, r * 0.62);
+      const r = big ? Math.max(5, fit * 0.009) : Math.max(3, fit * 0.022);
+      ctx.save(); ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.lineWidth = Math.max(2.4, r * 0.58);
       ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
-      ctx.strokeStyle = '#ff2d2d'; ctx.lineWidth = Math.max(2.2, r * 0.36);
+      ctx.strokeStyle = '#ff2d2d'; ctx.lineWidth = Math.max(1.5, r * 0.32);
       ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
       ctx.restore();
     }

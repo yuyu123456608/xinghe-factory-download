@@ -41,7 +41,7 @@ const G = {
   mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0,
   touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
-  audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '',
+  audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '', trackerHidden: false,
   blueprintInstant: false, hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
 };
 
@@ -208,7 +208,7 @@ function handleMessage(msg) {
   }
 }
 function onJoined(msg) {
-  G.joined = true; G.roomReqAt = 0; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
+  G.joined = true; G.roomReqAt = 0; G.trackerHidden = false; G._trackerSig = ''; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
   G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
   G.state = msg.state;
   rebuildTileMap();
@@ -887,6 +887,11 @@ function initInput() {
   });
   $('inspectorClose').addEventListener('click', closeInspector);
   $('questOpenPanel').addEventListener('click', () => openModal('tasks'));
+  $('questTrackerClose')?.addEventListener('click', e => {
+    e.stopPropagation();
+    G.trackerHidden = true; G._trackerSig = '';
+    $('questTracker').classList.add('hidden');
+  });
   $('questTracker').addEventListener('click', e => {
     const b = e.target.closest('[data-task-act]'); if (!b) return;
     handleTaskAction(b.dataset.taskAct, b.dataset.taskId);
@@ -1942,7 +1947,7 @@ function trackerCardHTML(task, entry, trackedId) {
 function renderQuestTracker() {
   const el = $('questTracker'), bodyEl = $('questTrackerBody');
   if (!el || !bodyEl) return;
-  if (!G.joined || !G.state) { el.classList.add('hidden'); G._trackerSig = ''; return; }
+  if (!G.joined || !G.state || G.trackerHidden) { el.classList.add('hidden'); G._trackerSig = ''; return; }
   const tk = G.state.tasks || { entries: {}, tracked: null };
   const entries = tk.entries || {};
   const list = Object.values(TASKS).filter(t => entries[t.id] && (entries[t.id].status === 'active' || entries[t.id].status === 'claimable'));
@@ -1990,6 +1995,7 @@ function handleTaskAction(act, id) {
   if (!TASKS[id] || !G.joined) return;
   const type = { accept: 'accept-task', abandon: 'abandon-task', track: 'track-task', claim: 'claim-task' }[act];
   if (!type) return;
+  if (act === 'accept' || act === 'track') { G.trackerHidden = false; G._trackerSig = ''; }
   action({ type, taskId: id });
   setTimeout(() => {
     if (!G.joined) return;

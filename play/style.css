@@ -347,6 +347,7 @@ body.touch-mode #rightDock { bottom: 132px; }
 .bp-actions { display: flex; gap: 5px; flex-wrap: wrap; }
 
 /* 任务面板与右侧任务悬浮窗 */
+.tracker-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .quest-card { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: rgba(10, 17, 25, .78); display: flex; flex-direction: column; gap: 6px; }
 .quest-card.tracked { border-color: rgba(240, 182, 74, .72); background: rgba(27, 35, 40, .92); box-shadow: 0 0 0 1px rgba(240, 182, 74, .22) inset; }
 .quest-card.claimable { border-color: rgba(110, 220, 140, .58); }
@@ -622,34 +623,15 @@ body.mobile-ui .transfer-item .btn.xs { font-size: 8.5px; padding: 0 3px; }
 .mag-chip.reloading { border-color: #ff9f43; color: #ffe4b0; background: rgba(58, 36, 18, .92); box-shadow: 0 0 10px rgba(255, 159, 67, .28); }
 .mag-chip.reloading b { color: #ffd166; }
 
-/* ── 原版工业像素风主题 ─────────────────────────────────── */
+/* ── 高清平滑风格（已移除硬边像素主题）───────────────────── */
 #game, #minimap, #bigMapCanvas, canvas.item-icon, canvas.blueprint-preview, canvas.insp-preview {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  image-rendering: auto;
 }
-#lobby { background-color: #0b1118; background-image: linear-gradient(rgba(120,160,190,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(120,160,190,.035) 1px, transparent 1px); background-size: 24px 24px; }
-.card, .modal-card, .inspector, .save-item, .build-bar, #minimapWrap, .quest-tracker, .tech-card, .inv-slot, .recipe-card {
-  border-radius: 2px !important;
-  box-shadow: 0 3px 0 rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.06) !important;
-}
-.card, .modal-card, .inspector, #minimapWrap { border-width: 2px !important; border-color: #31465a !important; }
-.btn, button, input, select, .tool-btn, .slot, .inv-slot, .tab, .touch-btn, kbd, .pill, .badge, .toast, #tooltip {
-  border-radius: 2px !important;
-}
-.btn, button, .tool-btn, input, select { box-shadow: inset 0 2px 0 rgba(255,255,255,.08), inset 0 -2px 0 rgba(0,0,0,.35); }
-.btn.primary { background: #d99a32 !important; color: #1a1408 !important; border: 1px solid #ffd98c !important; font-weight: 700; }
-.btn.primary:hover { background: #efb54a !important; }
-.btn.accent { background: #2f86c7 !important; color: #ffffff !important; border: 1px solid #85d0ff !important; font-weight: 700; }
-.btn.accent:hover { background: #3b9be0 !important; }
-.btn:active, button:active, .tool-btn.active { transform: translateY(1px); }
-.tab.active, .btn.active, .build-item.selected, .slot.selected {
-  outline: 2px solid #ffd36a; outline-offset: -2px;
-}
-#buildBar, #topbar, .modal-card, #minimapWrap, .inspector { background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px); background-size: 4px 4px; }
-.minimap-expand { padding: 1px 4px; font-size: 10px; line-height: 1.4; color: #ffe1a0; background: #1a2835; border: 1px solid #40566b; cursor: pointer; white-space: nowrap; }
-.minimap-expand kbd { padding: 0 3px; font-size: 9px; border-radius: 1px; }
-.item-icon { background: #121b24; box-shadow: inset 0 0 0 1px #2b3c4c; }
-.item-icon-wrap { image-rendering: pixelated; }
+#lobby { background-color: #0b1118; background-image: radial-gradient(1200px 700px at 20% -10%, rgba(60,120,180,.18), transparent 60%), radial-gradient(900px 600px at 110% 110%, rgba(240,170,70,.10), transparent 60%); }
+.minimap-expand { padding: 1px 4px; font-size: 10px; line-height: 1.4; color: #ffe1a0; background: #1a2835; border: 1px solid #40566b; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.minimap-expand kbd { padding: 0 3px; font-size: 9px; border-radius: 3px; }
+.item-icon { background: #121b24; border-radius: 7px; box-shadow: inset 0 0 0 1px #2b3c4c; }
+.item-icon-wrap { image-rendering: auto; }
 
 /* ── M 键放大的星球地图 ─────────────────────────────────── */
 #bigMapOverlay { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(4, 8, 12, .84); padding: 10px; }

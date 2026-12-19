@@ -27,17 +27,9 @@ export function drawItemIcon(canvas, itemId, size = 36) {
   const px = Math.round(size * dpr);
   if (canvas.width !== px || canvas.height !== px) { canvas.width = px; canvas.height = px; }
   const ctx = canvas.getContext('2d');
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
   ctx.clearRect(0, 0, px, px);
-  const ICON_PIX = 24;
-  if (!_iconScratch) _iconScratch = document.createElement('canvas');
-  const sc = _iconScratch;
-  if (sc.width !== ICON_PIX || sc.height !== ICON_PIX) { sc.width = ICON_PIX; sc.height = ICON_PIX; }
-  const sctx = sc.getContext('2d');
-  sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.imageSmoothingEnabled = false;
-  sctx.clearRect(0, 0, ICON_PIX, ICON_PIX);
-  paintItemVector(sctx, item, itemId, ICON_PIX);
-  ctx.drawImage(sc, 0, 0, ICON_PIX, ICON_PIX, 0, 0, px, px);
+  paintItemVector(ctx, item, itemId, px);
 }
 function paintItemVector(ctx, item, itemId, size) {
   const c = item.color, s = size, u = s / 32;

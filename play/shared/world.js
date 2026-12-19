@@ -3474,7 +3474,8 @@ export function tickGame(state, dt, events) {
       p.respawn = Math.max(0, (p.respawn || 0) - dt);
       if (p.respawn <= 0) {
         p.dead = false; p.hp = p.maxHp; p.x = state.spawn.x; p.y = state.spawn.y;
-        p.spawnGuard = 3; p.lastDamage = state.time;
+        p.spawnGuard = RESPAWN_GUARD_SECONDS; p.lastDamage = state.time;
+        secureSpawnAfterRespawn(state, p);
         events.push({ type: 'respawn', id: pid });
       }
     } else {
@@ -3932,6 +3933,8 @@ function updateBotsFlying(state, dt) {
 }
 
 // ── 战斗、虫族、污染 ────────────────────────────────────────
+const AGGRO_RADIUS = 42;          // 虫子在 42 格内会主动接近玩家（可见地追来）；真正近战伤害只在贴身时结算
+const RESPAWN_GUARD_SECONDS = 8;  // 重生保护时间，避免在出生点被连续击杀
 export function spawnBiter(state, x, y, targetPlayerId = null) {
   const evo = state.evolution || 0;
   const maxHp = Math.round(28 + evo * 34);
@@ -4042,6 +4045,33 @@ function dropPlayerLootToTombstone(state, p) {
   addDeathMarker(state, tomb, p);
   return tomb;
 }
+function clearEnemyAggroForPlayer(state, pid) {
+  if (!state || !pid) return;
+  for (const en of state.enemies || []) if (en && en.agg === pid) en.agg = null;
+  if (Array.isArray(state.acidShots)) state.acidShots = state.acidShots.filter(s => s && s.targetP !== pid);
+}
+// 重生时清理出生点附近的围攻虫：没有其他玩家在出生点附近时把它们送回原巢，避免无限守尸
+function secureSpawnAfterRespawn(state, p) {
+  if (!state || !p) return;
+  clearEnemyAggroForPlayer(state, p.id);
+  const sp = state.spawn || { x: p.x, y: p.y };
+  const otherNear = Object.values(state.players || {}).some(q => q && q.id !== p.id && !q.dead && q.online !== false && dist(q.x, q.y, sp.x, sp.y) < 14);
+  if (otherNear) return;
+  for (const en of state.enemies || []) {
+    if (!en || dist(en.x, en.y, sp.x, sp.y) > 12) continue;
+    let nx = Number.isFinite(en.nestX) ? en.nestX : sp.x + 24;
+    let ny = Number.isFinite(en.nestY) ? en.nestY : sp.y;
+    if (dist(nx, ny, sp.x, sp.y) < AGGRO_RADIUS + 4) {
+      let ang = Math.atan2(ny - sp.y, nx - sp.x);
+      if (!Number.isFinite(ang)) ang = 0;
+      nx = clamp(sp.x + Math.cos(ang) * (AGGRO_RADIUS + 6), 1, W - 2);
+      ny = clamp(sp.y + Math.sin(ang) * (AGGRO_RADIUS + 6), 1, H - 2);
+      en.nestX = nx; en.nestY = ny; // 原巢离出生点太近时，把它送回更远的巢位，避免它走回警戒圈再次守尸
+    }
+    en.x = nx; en.y = ny; en.agg = null; en.cd = Math.max(en.cd || 0, 1.2);
+  }
+  if (Array.isArray(state.acidShots)) state.acidShots = state.acidShots.filter(s => s && s.targetP !== p.id);
+}
 function damagePlayer(state, p, dmg, events, kind = 'physical') {
   if (!p || p.dead) return;
   if ((p.spawnGuard || 0) > 0) return;
@@ -4059,6 +4089,7 @@ function damagePlayer(state, p, dmg, events, kind = 'physical') {
   if (p.hp <= 0) {
     p.hp = 0; p.dead = true; p.respawn = 3; p.cooldown = 0.3; p.firing = 0;
     p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null;
+    clearEnemyAggroForPlayer(state, p.id);
     dropPlayerLootToTombstone(state, p);
     events.push({ type: 'player-dead', id: p.id, name: p.name });
     events.push({ type: 'sfx', name: 'hurt' });
@@ -4086,7 +4117,7 @@ function updateSpitter(state, en, players, dt, events) {
   let targetP = null, bd = 1e9;
   for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
   let targetE = null, ed = 40;
-  if (!targetP || (bd >= 42 && en.agg !== targetP.id)) {
+  if (!targetP || (bd >= AGGRO_RADIUS && en.agg !== targetP.id)) {
     for (const id in state.entities) {
       const e = state.entities[id];
       if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
@@ -4095,7 +4126,7 @@ function updateSpitter(state, en, players, dt, events) {
     }
   }
   let moveX = null, moveY = null, fire = false, hitX = 0, hitY = 0, targetPId = null, targetEId = null;
-  if (targetP && (bd < 42 || en.agg === targetP.id)) {
+  if (targetP && (bd < AGGRO_RADIUS || en.agg === targetP.id)) {
     targetPId = targetP.id; hitX = targetP.x; hitY = targetP.y;
     if (bd <= spitRange) fire = true;
     if (bd > spitRange) { moveX = targetP.x; moveY = targetP.y; }
@@ -4247,8 +4278,9 @@ function updateCombat(state, dt, events) {
   // 污染达到阈值时发动有组织的进攻
   state.attackTimer -= dt;
   if (state.attackTimer <= 0) {
-    if (state.time > 180 && state.pollution > 120 && state.nests.length && Object.values(state.players).some(p => p.online !== false)) {
-      const targetP = Object.values(state.players).filter(p => !p.dead && p.online !== false)[0] || Object.values(state.players).find(p => p.online !== false);
+    const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
+    const targetP = alivePlayers[0] || null;
+    if (state.time > 180 && state.pollution > 120 && state.nests.length && targetP) {
       // 从离目标最近的虫巢出兵
       let nest = state.nests[0], bd = 1e9;
       for (const n of state.nests) { const d = dist(n.x, n.y, targetP.x, targetP.y); if (d < bd) { bd = d; nest = n; } }
@@ -4409,8 +4441,8 @@ function updateCombat(state, dt, events) {
       continue;
     }
     // 追击目标：优先玩家；没有近处玩家时转向最近的建筑
-    let tx = null, ty = null, chaseEntity = null;
-    if (targetP && (bd < 42 || en.agg === targetP.id)) { tx = targetP.x; ty = targetP.y; }
+    let tx = null, ty = null, chaseEntity = null, chasingPlayer = false;
+    if (targetP && (bd < AGGRO_RADIUS || en.agg === targetP.id)) { chasingPlayer = true; tx = targetP.x; ty = targetP.y; }
     else {
       let ed = 40;
       for (const id in state.entities) {
@@ -4440,9 +4472,12 @@ function updateCombat(state, dt, events) {
           if (chaseEntity.hp <= 0) destroyStructure(state, chaseEntity, events);
         }
       }
-    } else if (targetP && !targetP.dead && dd <= 0.95) {
+    } else if (chasingPlayer && targetP && !targetP.dead && dd <= 0.95) {
+      // 只有真正以玩家为追击目标时才造成近战伤害：此前用 dd 判断却未检查目标类型，
+      // 导致虫子走到自己的巢穴待机点时也会按“贴脸”判定，在全地图任意位置持续扣玩家血。
       if (en.cd <= 0) {
         en.cd = 1.0;
+        if ((targetP.spawnGuard || 0) > 0) continue;
         damagePlayer(state, targetP, 8 + state.evolution * 6, events);
         events.push({ type: 'bite', x: en.x, y: en.y, tx: targetP.x, ty: targetP.y });
         events.push({ type: 'sfx', name: 'hurt' });
