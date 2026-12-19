@@ -8,7 +8,7 @@ const CHUNK_TILES = 16;
 const CHUNK_PX = CHUNK_TILES * MAP_PX;
 const MAX_CHUNKS = 48;
 const TERRAIN_COLORS = ['#425e3d', '#1d436c', '#877b5d', '#4b4538', '#5b626a'];
-const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: '#79d76a', 6: '#262321', 7: '#5d8a45' };
+const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: '#79d76a', 6: '#262321', 7: '#5d8a45', 8: '#2f7fa8' };
 const ITEM_COLORS = new Proxy({}, { get: (_, k) => ITEMS[k]?.color || '#aab4bd' });
 const OPP = d => (d + 2) % 4;
 
@@ -235,6 +235,16 @@ export class Renderer {
         ctx.fillStyle = greens[(k + Math.floor(h * 3)) % 3]; ctx.fill();
       }
       ctx.fillStyle = 'rgba(190,230,150,.22)'; ctx.beginPath(); ctx.arc(cx - 3, cy - 8, 3.5, 0, 6.28); ctx.fill();
+      return;
+    }
+    if (ore === 8) { // 鱼群：水面下移动的深色鱼影
+      for (let k = 0; k < 2; k++) {
+        const cx = px + 8 + hashTile(x, y, k + 401) * 16, cy = py + 9 + hashTile(x, y, k + 431) * 14;
+        ctx.fillStyle = 'rgba(6,18,34,.72)';
+        ctx.beginPath(); ctx.ellipse(cx, cy, 4.2, 2.1, hashTile(x, y, k + 461) * 1.2 - 0.6, 0, 6.28); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(cx + 3.2, cy); ctx.lineTo(cx + 6.6, cy - 2.4); ctx.lineTo(cx + 6.6, cy + 2.4); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(150,205,235,.28)'; ctx.beginPath(); ctx.ellipse(cx - 1, cy - 0.7, 1.8, 0.6, 0, 0, 6.28); ctx.fill();
+      }
       return;
     }
     // 矿脉 / 油田
@@ -1439,8 +1449,9 @@ export class Renderer {
   }
   drawNight(o, Wpx, Hpx, dpr) {
     const st = o.st, ctx = this.ctx, g = this.game;
-    const dayF = Math.max(0.2, Math.min(1, 0.2 + 0.8 * Math.sin(st.dayTime * Math.PI * 2)));
-    const dark = (1 - dayF) * 0.62;
+    const dayF = Math.max(0, Math.min(1, 0.2 + 0.8 * Math.sin(st.dayTime * Math.PI * 2)));
+    const me = g.playerId ? st.players?.[g.playerId] : null;
+    const dark = (1 - dayF) * 0.62 * (me?.nightVision ? 0.12 : 1);
     if (dark > 0.02) {
       ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = `rgba(8,14,32,${dark})`; ctx.fillRect(0, 0, Wpx, Hpx); ctx.restore();
       // 灯光

@@ -197,17 +197,17 @@ D('fast-splitter', { item: 'fast-splitter', draw: 'splitter', rotatable: true, s
 D('express-splitter', { item: 'express-splitter', draw: 'splitter', rotatable: true, speed: 5.625, splitter: true, tab: '传送带' });
 
 // 机械臂
-D('inserter', { item: 'inserter', draw: 'inserter', rotatable: true, inserter: { cycle: 0.75, reach: 1, stack: 1, energy: 13000 }, tab: '机械臂与物流' });
-D('fast-inserter', { item: 'fast-inserter', draw: 'inserter', rotatable: true, inserter: { cycle: 0.4, reach: 1, stack: 1, energy: 46000 }, tab: '机械臂与物流' });
-D('stack-inserter', { item: 'stack-inserter', draw: 'inserter', rotatable: true, inserter: { cycle: 0.25, reach: 1, stack: 4, energy: 46000 }, tab: '机械臂与物流' });
-D('long-handed-inserter', { item: 'long-handed-inserter', draw: 'inserter', rotatable: true, inserter: { cycle: 0.9, reach: 2, stack: 1, energy: 22000 }, tab: '机械臂与物流' });
+D('inserter', { item: 'inserter', draw: 'inserter', rotatable: true, electric: { usage: 0, drain: 400 }, inserter: { cycle: 0.75, reach: 1, stack: 1, energy: 13000 }, tab: '机械臂与物流' });
+D('fast-inserter', { item: 'fast-inserter', draw: 'inserter', rotatable: true, electric: { usage: 0, drain: 500 }, inserter: { cycle: 0.4, reach: 1, stack: 1, energy: 46000 }, tab: '机械臂与物流' });
+D('stack-inserter', { item: 'stack-inserter', draw: 'inserter', rotatable: true, electric: { usage: 0, drain: 1000 }, inserter: { cycle: 0.25, reach: 1, stack: 4, energy: 46000 }, tab: '机械臂与物流' });
+D('long-handed-inserter', { item: 'long-handed-inserter', draw: 'inserter', rotatable: true, electric: { usage: 0, drain: 400 }, inserter: { cycle: 0.9, reach: 2, stack: 1, energy: 22000 }, tab: '机械臂与物流' });
 D('burner-inserter', { item: 'burner-inserter', draw: 'inserter', rotatable: true, inserter: { cycle: 0.9, reach: 1, stack: 1, energy: 100000, fuel: true }, tab: '机械臂与物流' });
 
 // 流体与储罐
-D('pipe', { item: 'pipe', draw: 'pipe', fluid: { cap: 200 }, tab: '流体' });
-D('pipe-to-ground', { item: 'pipe-to-ground', draw: 'pipe', rotatable: true, fluid: { cap: 200 }, pipeGround: true, ugMax: 10, tab: '流体' });
+D('pipe', { item: 'pipe', draw: 'pipe', fluid: { cap: 100 }, tab: '流体' });
+D('pipe-to-ground', { item: 'pipe-to-ground', draw: 'pipe', rotatable: true, fluid: { cap: 100 }, pipeGround: true, ugMax: 10, tab: '流体' });
 D('storage-tank', { item: 'storage-tank', draw: 'tank', fluid: { cap: 25000 }, tab: '流体' });
-D('pump', { item: 'pump', draw: 'pipe', fluid: { cap: 400 }, electric: { usage: 30000 }, tab: '流体' });
+D('pump', { item: 'pump', draw: 'pipe', fluid: { cap: 400 }, electric: { usage: 29000, drain: 1000 }, tab: '流体' });
 D('boiler', { item: 'boiler', draw: 'boiler', fluid: { cap: 200 }, burner: { usage: 1800000 }, boiler: true, tab: '流体' });
 D('steam-engine', { item: 'steam-engine', draw: 'engine', fluid: { cap: 200 }, steamEngine: { power: 900000, steam: 30 }, tab: '电力' });
 D('steam-turbine', { item: 'steam-turbine', draw: 'engine', fluid: { cap: 200 }, steamEngine: { power: 5820000, steam: 60 }, tab: '电力' });
@@ -223,32 +223,32 @@ D('substation', { item: 'substation', draw: 'pole', pole: { wire: 18 }, tab: '�
 
 // 采矿与生产
 D('burner-mining-drill', { item: 'burner-mining-drill', draw: 'drill', rotatable: true, burner: { usage: 150000 }, miner: { speed: 0.25, energyPerItem: 600000 }, tab: '生产' });
-D('electric-mining-drill', { item: 'electric-mining-drill', draw: 'drill', rotatable: true, electric: { usage: 90000 }, miner: { speed: 0.5 }, moduleSlots: 3, tab: '生产' });
-D('pumpjack', { item: 'pumpjack', draw: 'pumpjack', electric: { usage: 90000 }, pumpjack: true, fluid: { cap: 200 }, moduleSlots: 2, tab: '流体' });
-D('offshore-pump', { item: 'offshore-pump', draw: 'pumpjack', offshorePump: true, fluid: { cap: 200 }, tab: '流体' });
+D('electric-mining-drill', { item: 'electric-mining-drill', draw: 'drill', rotatable: true, electric: { usage: 90000 }, miner: { speed: 0.5, radius: 2.49 }, fluid: { cap: 200 }, moduleSlots: 3, tab: '生产' });
+D('pumpjack', { item: 'pumpjack', draw: 'pumpjack', electric: { usage: 90000 }, pumpjack: true, fluid: { cap: 1000 }, moduleSlots: 2, tab: '流体' });
+D('offshore-pump', { item: 'offshore-pump', draw: 'pumpjack', offshorePump: true, fluid: { cap: 100 }, tab: '流体' });
 D('stone-furnace', { item: 'stone-furnace', draw: 'furnace', burner: { usage: 90000 }, machine: { cats: ['smelting'], speed: 1, fuel: true }, tab: '生产' });
-D('steel-furnace', { item: 'steel-furnace', draw: 'furnace', burner: { usage: 180000 }, machine: { cats: ['smelting'], speed: 2, fuel: true }, tab: '生产' });
+D('steel-furnace', { item: 'steel-furnace', draw: 'furnace', burner: { usage: 90000 }, machine: { cats: ['smelting'], speed: 2, fuel: true }, tab: '生产' });
 D('electric-furnace', { item: 'electric-furnace', draw: 'furnace', electric: { usage: 180000 }, machine: { cats: ['smelting'], speed: 2 }, moduleSlots: 2, tab: '生产' });
 D('assembling-machine-1', { item: 'assembling-machine-1', draw: 'assembler', electric: { usage: 75000 }, machine: { cats: ['crafting'], speed: 0.5 }, moduleSlots: 0, tab: '生产' });
-D('assembling-machine-2', { item: 'assembling-machine-2', draw: 'assembler', electric: { usage: 150000 }, machine: { cats: ['crafting', 'crafting-with-fluid'], speed: 0.75 }, fluid: { cap: 400 }, moduleSlots: 2, tab: '生产' });
-D('assembling-machine-3', { item: 'assembling-machine-3', draw: 'assembler', electric: { usage: 375000 }, machine: { cats: ['crafting', 'crafting-with-fluid'], speed: 1.25 }, fluid: { cap: 400 }, moduleSlots: 4, tab: '生产' });
+D('assembling-machine-2', { item: 'assembling-machine-2', draw: 'assembler', electric: { usage: 150000 }, machine: { cats: ['crafting', 'crafting-with-fluid'], speed: 0.75 }, fluid: { cap: 1000 }, moduleSlots: 2, tab: '生产' });
+D('assembling-machine-3', { item: 'assembling-machine-3', draw: 'assembler', electric: { usage: 375000 }, machine: { cats: ['crafting', 'crafting-with-fluid'], speed: 1.25 }, fluid: { cap: 1000 }, moduleSlots: 4, tab: '生产' });
 D('oil-refinery', { item: 'oil-refinery', draw: 'refinery', electric: { usage: 420000 }, fluid: { cap: 1000 }, machine: { cats: ['oil'], speed: 1 }, moduleSlots: 3, tab: '流体' });
-D('chemical-plant', { item: 'chemical-plant', draw: 'chemical', electric: { usage: 210000 }, fluid: { cap: 1000 }, machine: { cats: ['chemistry'], speed: 1.25 }, moduleSlots: 3, tab: '流体' });
+D('chemical-plant', { item: 'chemical-plant', draw: 'chemical', electric: { usage: 210000 }, fluid: { cap: 1000 }, machine: { cats: ['chemistry'], speed: 1 }, moduleSlots: 3, tab: '流体' });
 D('centrifuge', { item: 'centrifuge', draw: 'centrifuge', electric: { usage: 350000 }, machine: { cats: ['centrifuging'], speed: 1 }, moduleSlots: 2, tab: '生产' });
 D('lab', { item: 'lab', draw: 'lab', electric: { usage: 60000 }, lab: true, moduleSlots: 2, tab: '生产' });
 D('beacon', { item: 'beacon', draw: 'beacon', electric: { usage: 480000 }, beacon: { radius: 4, slots: 2, distribution: 1.5 }, moduleSlots: 2, tab: '生产' });
-D('rocket-silo', { item: 'rocket-silo', draw: 'silo', electric: { usage: 250000 }, machine: { cats: ['rocket'], speed: 1 }, rocketSilo: true, hp: 2000, moduleSlots: 4, tab: '生产' });
-D('cargo-landing-pad', { item: 'cargo-landing-pad', draw: 'station', chest: { cap: 2400 }, cargoPad: true, tab: '物流' });
+D('rocket-silo', { item: 'rocket-silo', draw: 'silo', electric: { usage: 250000 }, machine: { cats: ['rocket'], speed: 1 }, rocketSilo: true, hp: 5000, moduleSlots: 4, tab: '生产' });
+D('cargo-landing-pad', { item: 'cargo-landing-pad', draw: 'station', chest: { slots: 48 }, cargoPad: true, tab: '物流' });
 
-// 箱子与机器人
-D('wooden-chest', { item: 'wooden-chest', draw: 'chest', chest: { cap: 800 }, tab: '机械臂与物流' });
-D('iron-chest', { item: 'iron-chest', draw: 'chest', chest: { cap: 1600 }, tab: '机械臂与物流' });
-D('steel-chest', { item: 'steel-chest', draw: 'chest', chest: { cap: 2400 }, tab: '机械臂与物流' });
-D('storage-chest', { item: 'storage-chest', draw: 'chest', chest: { cap: 2400 }, logistic: 'storage', tab: '机械臂与物流' });
-D('provider-chest', { item: 'provider-chest', draw: 'chest', chest: { cap: 2400 }, logistic: 'provider', tab: '机械臂与物流' });
-D('active-provider-chest', { item: 'active-provider-chest', draw: 'chest', chest: { cap: 2400 }, logistic: 'provider', tab: '机械臂与物流' });
-D('buffer-chest', { item: 'buffer-chest', draw: 'chest', chest: { cap: 2400 }, logistic: 'buffer', tab: '机械臂与物流' });
-D('requester-chest', { item: 'requester-chest', draw: 'chest', chest: { cap: 1600 }, logistic: 'requester', tab: '机械臂与物流' });
+// 箱子与机器人（官方 2.0.77：木箱 16 栏、铁箱 32 栏，其余箱子均为 48 栏）
+D('wooden-chest', { item: 'wooden-chest', draw: 'chest', chest: { slots: 16 }, tab: '机械臂与物流' });
+D('iron-chest', { item: 'iron-chest', draw: 'chest', chest: { slots: 32 }, tab: '机械臂与物流' });
+D('steel-chest', { item: 'steel-chest', draw: 'chest', chest: { slots: 48 }, tab: '机械臂与物流' });
+D('storage-chest', { item: 'storage-chest', draw: 'chest', chest: { slots: 48 }, logistic: 'storage', tab: '机械臂与物流' });
+D('provider-chest', { item: 'provider-chest', draw: 'chest', chest: { slots: 48 }, logistic: 'provider', tab: '机械臂与物流' });
+D('active-provider-chest', { item: 'active-provider-chest', draw: 'chest', chest: { slots: 48 }, logistic: 'provider', tab: '机械臂与物流' });
+D('buffer-chest', { item: 'buffer-chest', draw: 'chest', chest: { slots: 48 }, logistic: 'buffer', tab: '机械臂与物流' });
+D('requester-chest', { item: 'requester-chest', draw: 'chest', chest: { slots: 48 }, logistic: 'requester', tab: '机械臂与物流' });
 D('roboport', { item: 'roboport', draw: 'roboport', electric: { usage: 50000 }, roboport: { logisticRange: 25, constructionRange: 55 }, tab: '机械臂与物流' });
 D('logistic-robot', { item: 'logistic-robot', draw: 'robot', robotItem: true, tab: '机械臂与物流', legacy: true, noPlace: true });
 D('construction-robot', { item: 'construction-robot', draw: 'robot', robotItem: true, tab: '机械臂与物流', legacy: true, noPlace: true });
@@ -258,9 +258,9 @@ D('gun-turret', { item: 'gun-turret', draw: 'turret', hp: 400, turret: { range: 
 D('laser-turret', { item: 'laser-turret', draw: 'turret', hp: 1000, electric: { usage: 24000 }, moduleSlots: 2, turret: { range: 24, damage: 20, cooldown: 40 / 60, laser: true, idlePower: 24000, peakPower: 1200000, energyPerShot: 800000 }, tab: '炮塔与防御' });
 D('flamethrower-turret', { item: 'flamethrower-turret', draw: 'turret', hp: 1400, fluid: { cap: 1000 }, turret: { range: 30, minRange: 6, cooldown: 0.2, damage: 3, splash: 2.5, fluidUse: 0.2, fluidRate: 1, flame: true }, tab: '炮塔与防御' });
 D('artillery-turret', { item: 'artillery-turret', draw: 'turret', hp: 2000, turret: { range: 224, minRange: 32, damage: 2000, cooldown: 200 / 60, ammo: 'artillery-shell', ammo2: 'artillery-shell', splash: 4 }, tab: '炮塔与防御' });
-D('wall', { item: 'wall', draw: 'wall', hp: 400, tab: '炮塔与防御' });
-D('gate', { item: 'gate', draw: 'wall', hp: 400, gate: true, tab: '炮塔与防御' });
-D('land-mine', { item: 'land-mine', draw: 'mine', mine: { damage: 100, splash: 3 }, hp: 20, tab: '炮塔与防御' });
+D('wall', { item: 'wall', draw: 'wall', hp: 350, tab: '炮塔与防御' });
+D('gate', { item: 'gate', draw: 'wall', hp: 350, gate: true, tab: '炮塔与防御' });
+D('land-mine', { item: 'land-mine', draw: 'mine', mine: { damage: 100, splash: 3 }, hp: 15, tab: '炮塔与防御' });
 
 // 电路与照明
 D('radar', { item: 'radar', draw: 'radar', electric: { usage: 300000 }, radar: true, tab: '生产' });
@@ -271,7 +271,7 @@ D('selector-combinator', { item: 'selector-combinator', draw: 'combinator', circ
 D('power-switch', { item: 'power-switch', draw: 'combinator', powerSwitch: true, tab: '电路' });
 D('programmable-speaker', { item: 'programmable-speaker', draw: 'combinator', speaker: true, tab: '电路' });
 D('display-panel', { item: 'display-panel', draw: 'combinator', display: true, tab: '电路' });
-D('lamp', { item: 'lamp', draw: 'lamp', lamp: true, tab: '电路' });
+D('lamp', { item: 'lamp', draw: 'lamp', electric: { usage: 5000 }, lamp: true, tab: '电路' });
 
 // 铁路与载具
 D('rail', { item: 'rail', draw: 'rail', rail: true, tab: '铁路' });
@@ -284,7 +284,7 @@ D('fluid-wagon', { item: 'fluid-wagon', draw: 'train', trainCar: 'fluid', rotata
 D('artillery-wagon', { item: 'artillery-wagon', draw: 'train', trainCar: 'artillery', rotatable: true, tab: '铁路' });
 D('train', { item: 'legacy-train', draw: 'train', train: true, rotatable: true, legacy: true, tab: '铁路' });
 D('car', { item: 'car', draw: 'vehicle', vehicle: { kind: 'car', speed: 1.55, hp: 450, weapons: ['vehicle-machine-gun'] }, rotatable: true, tab: '特殊' });
-D('tank', { item: 'tank', draw: 'vehicle', vehicle: { kind: 'tank', speed: 1.1, hp: 2000, weapons: ['tank-cannon', 'tank-machine-gun'] }, rotatable: true, tab: '特殊' });
+D('tank', { item: 'tank', draw: 'vehicle', vehicle: { kind: 'tank', speed: 1.1, hp: 2000, weapons: ['tank-cannon', 'tank-machine-gun', 'tank-flamethrower'] }, rotatable: true, tab: '特殊' });
 D('spidertron', { item: 'spidertron', draw: 'vehicle', vehicle: { kind: 'spidertron', speed: 1.3, hp: 3000, weapons: ['spidertron'] }, rotatable: true, tab: '特殊' });
 
 // 地面铺装（占一格但可行走，可拆除返还）

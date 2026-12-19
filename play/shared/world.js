@@ -3,9 +3,12 @@ import {
   TILE, WORLD_W, WORLD_H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS,
   START_RECIPES, MAP_PRESETS, TASKS, opposite, rightOf, leftOf, FLUID_COLORS, MODULES
 } from './data.js';
+import {
+  EQUIPMENT, EQUIPMENT_IDS, ARMOR_GRID, VEHICLE_GRID, ensureEquipGrid, equipFindSpot, equipAdd, equipRemove, equipmentStats
+} from './equipment.js';
 
 const W = WORLD_W, H = WORLD_H;
-const SPACING = 0.25;
+const SPACING = 0.125; // 官方 2.0.77 传送带每格最多 8 件（黄带 15/秒、红带 30/秒、蓝带 45/秒）
 const IDX = (x, y) => y * W + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -27,6 +30,59 @@ const LEGACY_ITEM_ALIAS = {
   'train': 'locomotive', 'legacy-electric-motor': 'electric-engine-unit',
   'legacy-rocket-control-unit': 'processing-unit', 'legacy-train': 'locomotive'
 };
+// 已完成的非解锁类科技效果汇总。官方 2.0.77 的 21 类效果在这里统一解析，
+// 供武器、炮塔、实验室、采矿机、机械臂、机器人与角色系统读取。
+const TECH_MOD_CACHE = new WeakMap();
+const EMPTY_TECH_MODS = Object.freeze({
+  ammoDamage: {}, gunSpeed: {}, turretAttack: {}, artilleryRange: 0, followers: 0,
+  bulkInserter: 0, inserterStack: 0, miningSpeed: 0, labSpeed: 0, invSlots: 0,
+  workerSpeed: 0, workerStorage: 0, minerProd: 0, trainBraking: 0, flags: {}
+});
+export function getTechMods(state) {
+  const arr = state?.research?.completed;
+  if (!Array.isArray(arr) || !arr.length) return EMPTY_TECH_MODS;
+  const key = arr.length + ':' + arr[arr.length - 1];
+  const cached = TECH_MOD_CACHE.get(arr);
+  if (cached && cached.key === key) return cached.mods;
+  const mods = {
+    ammoDamage: {}, gunSpeed: {}, turretAttack: {}, artilleryRange: 0, followers: 0,
+    bulkInserter: 0, inserterStack: 0, miningSpeed: 0, labSpeed: 0, invSlots: 0,
+    workerSpeed: 0, workerStorage: 0, minerProd: 0, trainBraking: 0, flags: {}
+  };
+  for (const tid of arr) {
+    const tech = TECHS[tid];
+    if (!tech) continue;
+    for (const eff of tech.effects || []) {
+      const m = Number(eff.modifier) || 0;
+      switch (eff.type) {
+        case 'ammo-damage': if (eff.ammo_category) mods.ammoDamage[eff.ammo_category] = (mods.ammoDamage[eff.ammo_category] || 0) + m; break;
+        case 'gun-speed': if (eff.ammo_category) mods.gunSpeed[eff.ammo_category] = (mods.gunSpeed[eff.ammo_category] || 0) + m; break;
+        case 'turret-attack': if (eff.turret_id) mods.turretAttack[eff.turret_id] = (mods.turretAttack[eff.turret_id] || 0) + m; break;
+        case 'artillery-range': mods.artilleryRange += m; break;
+        case 'maximum-following-robots-count': mods.followers += m; break;
+        case 'bulk-inserter-capacity-bonus': mods.bulkInserter += m; break;
+        case 'inserter-stack-size-bonus': mods.inserterStack += m; break;
+        case 'character-mining-speed': mods.miningSpeed += m; break;
+        case 'laboratory-speed': mods.labSpeed += m; break;
+        case 'character-inventory-slots-bonus': mods.invSlots += m; break;
+        case 'worker-robot-speed': mods.workerSpeed += m; break;
+        case 'worker-robot-storage': mods.workerStorage += m; break;
+        case 'mining-drill-productivity-bonus': mods.minerProd += m; break;
+        case 'train-braking-force-bonus': mods.trainBraking += m; break;
+        case 'cliff-deconstruction-enabled':
+        case 'create-ghost-on-entity-death':
+        case 'character-logistic-requests':
+        case 'character-logistic-trash-slots':
+        case 'vehicle-logistics':
+        case 'mining-with-fluid':
+        case 'unlock-circuit-network':
+          if (eff.modifier) mods.flags[eff.type] = eff.modifier; break;
+      }
+    }
+  }
+  TECH_MOD_CACHE.set(arr, { key, mods });
+  return mods;
+}
 function completeTech(state, techId, events) {
   const tech = TECHS[techId];
   if (!tech || state.research.completed.includes(techId)) return false;
@@ -105,6 +161,7 @@ export function ensureStateCompat(state) {
     }
     if (!p.equippedWeapon) p.equippedWeapon = 'pistol';
     if (!p.armor) p.armor = null;
+    ensureEquipGrid(p, ARMOR_GRID[p.armor] || null);
     ensurePlayerMagazines(p);
     p.craftQueue = Array.isArray(p.craftQueue) ? p.craftQueue.filter(j => RECIPES[j.recipe]) : [];
   }
@@ -117,6 +174,7 @@ export function ensureStateCompat(state) {
     if (def.roboport) ensureRoboportState(e);
     if (def.reactor) { e.inv = e.inv || {}; e.out = e.out || {}; e.burnLeft = e.burnLeft || 0; }
     if (def.logistic && ['provider', 'requester', 'buffer', 'storage'].includes(def.logistic)) e.inv = e.inv || {};
+    if (def.vehicle) { e.inv = e.inv || {}; ensureEquipGrid(e, VEHICLE_GRID[def.vehicle.kind] || null); }
   }
   state.compatVersion = 3;
 }
@@ -532,6 +590,30 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     const loot = makeRuinLoot(type, ruinRng);
     if (addEntity(state, type, x, y, 0, { inv: loot })) ruinPositions.push({ x, y });
   }
+  // 鱼群：官方 2.0.77 中生鱼来自水体中游动的鱼群，每条鱼群可采集 5 条生鱼；陆地填埋会清除水里的鱼
+  let lakeFish = 0, anyFish = false;
+  const lakeWaterTiles = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = IDX(x, y);
+    if (terrain[i] !== 1 || ore[i] !== 0) continue;
+    const inLake = Math.hypot(x + 0.5 - lakeCx, y + 0.5 - lakeCy) <= lakeR + 1.2;
+    if (inLake) lakeWaterTiles.push({ x, y, i });
+    if (hash2(x, y, seed + 811) < 0.035) {
+      ore[i] = 8; oreAmt[i] = 5; anyFish = true;
+      if (inLake) lakeFish++;
+    }
+  }
+  for (const t of lakeWaterTiles) {
+    if (lakeFish >= 6) break;
+    if (ore[t.i] !== 0) continue;
+    ore[t.i] = 8; oreAmt[t.i] = 5; lakeFish++; anyFish = true;
+  }
+  if (!anyFish) {
+    for (let y = 0; y < H && !anyFish; y++) for (let x = 0; x < W && !anyFish; x++) {
+      const i = IDX(x, y);
+      if (terrain[i] === 1 && ore[i] === 0) { ore[i] = 8; oreAmt[i] = 5; anyFish = true; }
+    }
+  }
   // 新存档初始只揭开出生点周围一小圈，其余区域保持未探索
   revealFogCircle(state, S.x + 0.5, S.y + 0.5, PLAYER_REVEAL_RADIUS);
   return state;
@@ -585,7 +667,7 @@ export function addPlayer(state, id, name, colorIdx = 0) {
     id, name: String(name || '工程师').slice(0, 16), color: PLAYER_COLORS[colorIdx % PLAYER_COLORS.length],
     x: state.spawn.x, y: state.spawn.y, dir: 1, hp: 100, maxHp: 100,
     inv: { ...STARTER_KIT }, magazines: [], activeMagId: null, nextMagId: 1, ammoVersion: 2,
-    equippedWeapon: 'pistol', armor: null,
+    equippedWeapon: 'pistol', armor: null, equipGrid: null, speedBonus: 1, nightVision: false, beltImmunity: false,
     craftQueue: [], dead: false, respawn: 0,
     cooldown: 0, lastHarvest: -10, lastDamage: -10, lastMsg: 0, kills: 0, joinedAt: state.time, online: true
   };
@@ -755,6 +837,31 @@ export function invGiveItems(state, player, items) {
 // ── 建筑与库存容器 ──────────────────────────────────────────
 export function entityDef(e) { return BUILDINGS[e.type]; }
 export function chestCap(e) { return entityDef(e)?.chest?.cap ?? 100000; }
+export function chestSlots(e) {
+  const def = entityDef(e);
+  if (def?.chest?.slots) return def.chest.slots;
+  if (def?.vehicle) return 80; // 官方汽车/坦克/蜘蛛机甲各 80 格物品栏
+  return 48;
+}
+export function itemStackSize(item) { return Math.max(1, ITEMS[item]?.stack || 1); }
+export function invSlotsUsed(inv) {
+  let used = 0;
+  for (const k in inv) if (inv[k] > 0) used += Math.ceil(inv[k] / itemStackSize(k));
+  return used;
+}
+// 箱子按官方栏位容量计算：每栏只放同一种物品，最多叠到该物品的堆叠上限。
+export function containerRoomFor(e, item) {
+  const stack = itemStackSize(item);
+  const inv = e.inv || {};
+  const used = invSlotsUsed(inv);
+  const free = Math.max(0, chestSlots(e) - used);
+  const cur = inv[item] || 0;
+  const partial = cur % stack ? stack - (cur % stack) : 0;
+  return free * stack + partial;
+}
+export function containerCapacityText(e) {
+  return `${invSlotsUsed(e.inv || {})} / ${chestSlots(e)} 栏`;
+}
 export function containerName(e) { return e.train ? '列车车厢' : (BUILDINGS[e.type]?.name ?? '容器'); }
 
 export function initEntityState(state, e, opts = {}) {
@@ -798,7 +905,10 @@ export function initEntityState(state, e, opts = {}) {
   if (def.beacon) { e.sat = 0; }
   if (def.reactor) { e.inv = e.inv || {}; e.out = e.out || {}; e.burnLeft = e.burnLeft || 0; e.working = false; }
   if (def.heatExchanger) { e.working = false; }
-  if (def.vehicle) { e.hp = e.hp || def.vehicle.hp; e.driverId = e.driverId || null; }
+  if (def.vehicle) {
+    e.hp = e.hp || def.vehicle.hp; e.driverId = e.driverId || null; e.inv = e.inv || {};
+    ensureEquipGrid(e, VEHICLE_GRID[def.vehicle.kind] || null);
+  }
   if (def.circuitOut) {
     e.signal = e.signal || 'iron-plate'; e.value = e.value ?? 1;
     e.aSignal = e.aSignal || 'iron-plate'; e.op = e.op || '+'; e.bConst = e.bConst ?? 1; e.outSignal = e.outSignal || 'iron-plate';
@@ -1033,13 +1143,22 @@ export function oreItem(ore) {
 }
 export function harvestTile(state, player, x, y, events) {
   if (player.dead) return false;
-  if (state.time - player.lastHarvest < 0.3) return false;
-  if (dist(player.x, player.y, x + 0.5, y + 0.5) > 4.2) return false;
   if (!inMap(x, y)) return false;
   const i = IDX(x, y);
   const ore = state.map.ore[i], amt = state.map.oreAmt[i];
   if (!ore || amt <= 0) return false;
+  const tm = getTechMods(state);
+  const harvestInterval = (ore === 8 ? 0.4 : 0.3) / (1 + (tm.miningSpeed || 0));
+  if (state.time - player.lastHarvest < harvestInterval) return false;
+  if (dist(player.x, player.y, x + 0.5, y + 0.5) > 4.2) return false;
   player.lastHarvest = state.time;
+  if (ore === 8) { // 鱼群：每次捕捞获得 5 条生鱼，鱼群消失
+    invAdd(player.inv, 'raw-fish', 5);
+    setOre(state, x, y, 0, 0, events);
+    events?.push({ type: 'harvest', x, y, item: 'raw-fish', n: 5 });
+    events?.push({ type: 'toast', text: '捕捞到 5 条生鱼（可用来制作蜘蛛机甲）', to: player.id });
+    return true;
+  }
   if (ore === 7) {
     invAdd(player.inv, 'wood', 4);
     setOre(state, x, y, 0, 0, events);
@@ -1047,6 +1166,10 @@ export function harvestTile(state, player, x, y, events) {
     return true;
   }
   if (ore === 6) { // 原油不能手挖
+    return false;
+  }
+  if (ore === 5) { // 官方：铀矿石必须由电动采矿机通入硫酸开采，不能手挖
+    events?.push({ type: 'toast', text: '铀矿石不能用镐手挖，需要电动采矿机并接入硫酸', to: player.id });
     return false;
   }
   const item = oreItem(ore);
@@ -1062,6 +1185,11 @@ export function harvestTile(state, player, x, y, events) {
 
 export function shoot(state, player, tx, ty, events) {
   if (player.dead || player.cooldown > 0) return;
+  const driven = player.vehicleId ? state.entities[player.vehicleId] : null;
+  if (driven && !driven.ghost && driven.driverId === player.id && BUILDINGS[driven.type]?.vehicle) {
+    shootVehicle(state, player, driven, tx, ty, events);
+    return;
+  }
   ensurePlayerMagazines(player);
   let weapon = player.equippedWeapon || 'pistol';
   if (invCount(player.inv, weapon) <= 0) {
@@ -1083,10 +1211,11 @@ export function shoot(state, player, tx, ty, events) {
     const next = player.magazines.find(m => m.ammo > 0 && magazineFitsWeapon(weapon, m.type));
     player.activeMagId = next?.id || null;
   }
-  const cd = wdef.cooldown || 0.25;
+  const cd = (wdef.cooldown || 0.25) / (1 + (getTechMods(state).gunSpeed[ammoDef.ammoCat || 'bullet'] || 0));
   player.cooldown = cd;
   player.firing = Math.max(0.06, Math.min(0.18, cd));
-  const dmgMult = wdef.damageModifier || 1;
+  const techM = getTechMods(state);
+  const dmgMult = (wdef.damageModifier || 1) * (1 + (techM.ammoDamage[ammoDef.ammoCat || 'bullet'] || 0));
   const dmg = (ammoDef.damage || 0) * dmgMult;
   const splash = ammoDef.splash || 0;
   const splashDmg = (ammoDef.splashDamage ?? ammoDef.damage ?? 0) * dmgMult;
@@ -1099,7 +1228,7 @@ export function shoot(state, player, tx, ty, events) {
   const cat = ammoDef.ammoCat || 'bullet';
   const isShotgun = cat === 'shotgun-shell';
   const isFlame = cat === 'flamethrower';
-  const isAtomic = cat === 'atomic-bomb';
+  const isAtomic = ammoKind === 'atomic-bomb' || cat === 'atomic-bomb';
   const heavy = isAtomic || cat === 'rocket' || cat === 'cannon-shell' || cat === 'artillery-shell';
   const color = isFlame ? '#ff8a3a' : (isShotgun ? '#ffd08a' : (splash ? '#ffb06a' : '#ffe28a'));
   let best = null, bestD = 1.15;
@@ -1345,10 +1474,10 @@ export function depositItem(state, target, item, n = 1) {
   if (target.ghost) return 0;
   const def = BUILDINGS[target.type];
   if (!def) return 0;
-  if (def.chest || target.type === 'train') {
-    const cap = target.type === 'train' ? 3000 : chestCap(target);
-    const room = cap - invTotal(target.inv);
-    const take = Math.min(n, Math.max(0, room));
+  if (def.chest || def.vehicle || target.type === 'train') {
+    const take = target.type === 'train'
+      ? Math.min(n, Math.max(0, 3000 - invTotal(target.inv)))
+      : Math.min(n, containerRoomFor(target, item));
     if (take <= 0) return 0;
     invAdd(target.inv, item, take);
     return take;
@@ -1484,8 +1613,8 @@ function destinationAcceptsItem(state, dst, item) {
   const def = BUILDINGS[dst.type];
   if (!def) return false;
   if (def.chest || dst.type === 'train') {
-    const cap = dst.type === 'train' ? 3000 : chestCap(dst);
-    return invTotal(dst.inv || {}) < cap;
+    if (dst.type === 'train') return invTotal(dst.inv || {}) < 3000;
+    return containerRoomFor(dst, item) > 0;
   }
   if (def.turret) {
     if (item !== def.turret.ammo && item !== def.turret.ammo2) return false;
@@ -1541,6 +1670,7 @@ function pickInserterItem(state, src, dst) {
 function updateInserter(state, e, dt, events) {
   const def = BUILDINGS[e.type];
   const ins = def.inserter;
+  if (!ins.fuel && (e.sat ?? 0) <= 0.02) { e.working = false; return; }
   if (def.inserter.fuel) {
     const src = containerAt(state, inserterTile(e, ins.reach, -1).x, inserterTile(e, ins.reach, -1).y);
     // 热能机械臂没燃料时从来源容器里找燃料
@@ -1569,7 +1699,9 @@ function updateInserter(state, e, dt, events) {
   if (!e.held) {
     const cand = pickInserterItem(state, src, dst);
     if (cand) {
-      const want = Math.min(ins.stack, cand.n);
+      const tm = getTechMods(state);
+      const capBonus = e.type === 'stack-inserter' ? (tm.bulkInserter || 0) + (tm.inserterStack || 0) : 0;
+      const want = Math.min(Math.max(1, (ins.stack || 1) + capBonus), cand.n);
       const got = takeFromContainer(src, cand.it, want);
       if (got > 0) { e.held = { it: cand.it, n: got }; e.timer = 0; active = true; }
     }
@@ -1592,7 +1724,8 @@ function updateInserter(state, e, dt, events) {
 // ── 电力网络 ────────────────────────────────────────────────
 export function daylightFactor(state) {
   const s = Math.sin(state.dayTime * Math.PI * 2);
-  return clamp(0.2 + 0.8 * s, 0.2, 1);
+  // 夜间太阳能输出为 0（官方太阳能板只在白天发电）
+  return clamp(0.2 + 0.8 * s, 0, 1);
 }
 export function entityWantsPower(state, e) {
   const def = BUILDINGS[e.type];
@@ -1604,10 +1737,11 @@ export function entityWantsPower(state, e) {
     return !!containerHasTakeable(containerAt(state, srcP.x, srcP.y));
   }
   if (def.miner) {
-    const ore = oreAt(state, e.x, e.y);
-    return ore.ore >= 1 && ore.ore <= 5 && ore.amt > 0 && invTotal(e.out || {}) < 60;
+    return !!minerOreTarget(state, e) && invTotal(e.out || {}) < 60;
   }
   if (def.pumpjack) return oreAt(state, e.x, e.y).ore === 6;
+  if (def.lamp) return !!e.lit;
+  if (def.rocketSilo && e.launching) return true;
   if (def.machine) {
     if (!e.recipe) return false;
     if (e.progress > 0) return true;
@@ -1639,6 +1773,7 @@ function updatePower(state, dt, events) {
     if (def.solar || def.steamEngine || def.accumulator) producers.push(e);
     if (def.powerSwitch && e.enabled === false) offSwitches.push(e);
   }
+  // 断开的电源开关会切断其连接的电杆网络（不是只关掉身边 1.5 格内的设备）。
   const nearOffSwitch = e => offSwitches.some(s => dist(e.x, e.y, s.x, s.y) <= 1.5);
   // 并查集
   const parent = new Map();
@@ -1663,6 +1798,23 @@ function updatePower(state, dt, events) {
   };
   const nets = new Map();
   const getNet = key => { if (!nets.has(key)) nets.set(key, { consumers: [], solar: [], steam: [], acc: [] }); return nets.get(key); };
+  // 每个断开的电源开关会切断它连接到的整张电杆网络
+  const offNetRoots = new Set();
+  if (offSwitches.length) {
+    for (const s of offSwitches) {
+      let best = null, bd = 1e9;
+      for (const p of poles) {
+        const reach = BUILDINGS[p.type].pole.wire + 1.5;
+        const d = dist(s.x + 0.5, s.y + 0.5, p.x + 0.5, p.y + 0.5);
+        if (d <= reach && d < bd) { bd = d; best = p; }
+      }
+      if (best) offNetRoots.add(find(best.id));
+      // 开关两侧若各有一根不相连的电杆，则两侧一起视为被开关分隔
+      for (const p of poles) {
+        if (dist(s.x + 0.5, s.y + 0.5, p.x + 0.5, p.y + 0.5) <= 2.4) offNetRoots.add(find(p.id));
+      }
+    }
+  }
   for (const e of consumers) {
     const k = netOf(e);
     e._net = k;
@@ -1718,7 +1870,8 @@ function updatePower(state, dt, events) {
       }
     }
     const sat = demand > 0 ? clamp((delivered + accOut) / demand, 0, 1) : (baseSupply > 0 ? 1 : 0);
-    for (const e of net.consumers) e.sat = nearOffSwitch(e) ? 0 : sat;
+    const netOff = offNetRoots.has(k);
+    for (const e of net.consumers) e.sat = (netOff || nearOffSwitch(e)) ? 0 : sat;
     for (const a of net.acc) if (a.charge === undefined) a.charge = 0;
     // 蒸汽机消耗蒸汽
     for (const e of net.steam) {
@@ -1731,15 +1884,21 @@ function updatePower(state, dt, events) {
 }
 function BUILDDINGS_usage(e) {
   const def = BUILDINGS[e.type];
+  if (def?.rocketSilo && e.launching) return 3990000; // 官方 active_energy_usage = 3990kW
   if (def?.turret?.laser) {
-    // 激光炮塔待机 24kW；开火期间按 1.2MW 峰值计，每次 0.6667 秒射击消耗约 800kJ
-    return (e.cd || 0) > 0 ? (def.turret.peakPower || 1200000) : (def.turret.idlePower || def.electric?.usage || 0);
+    // 激光炮塔：开火时 1.2MW 峰值，待机 24kW
+    return entityWantsPowerCache.get(e.id) === false ? (def.turret.idlePower || 0) : (def.turret.peakPower || 1200000);
+  }
+  if (def?.inserter && def.electric) {
+    if (entityWantsPowerCache.get(e.id) === false) return def.electric.drain || 0;
+    const cycle = Math.max(0.05, def.inserter.cycle || 1);
+    return (def.inserter.energy || 0) / cycle;
   }
   const u = def?.electric?.usage || 0;
   const m = e.type === 'beacon' ? 1 : getModuleStats(e._stateRef || null, e).power;
   const base = u * m;
-  // 未在工作的建筑按待机 10% 计
-  return entityWantsPowerCache.get(e.id) === false ? base * 0.1 : base;
+  // 官方只有具备待机耗电（drain）的建筑在停机时耗电，其余建筑停机不耗电。
+  return entityWantsPowerCache.get(e.id) === false ? (def?.electric?.drain || 0) : base;
 }
 // 模块与信标加成：2.0 信标覆盖 9×9 区域，单信标分布效率 1.5，
 // 多信标按 1/sqrt(n) 递减（n 台同类型信标共同影响同一机器）。
@@ -1747,6 +1906,9 @@ export function getModuleStats(state, e) {
   let speed = 0, power = 0, productivity = 0;
   const def = BUILDINGS[e?.type];
   if (!e || !def) return { speed: 1, power: 1, productivity: 0 };
+  // 官方规则：产能模块只能用于 allow_productivity = true 的配方。
+  const curRecipe = def.machine && e.recipe ? RECIPES[e.recipe] : null;
+  const prodAllowed = !def.machine || (curRecipe && curRecipe.allowProductivity === true);
   const addMods = (ids, factor, allowProductivity = true) => {
     for (const id of ids || []) {
       const mod = MODULES[id];
@@ -1756,8 +1918,8 @@ export function getModuleStats(state, e) {
       if (allowProductivity) productivity += mod.productivity * factor;
     }
   };
-  addMods(e.modules, 1, true);
-  if (!def.beacon && state) {
+  addMods(e.modules, 1, prodAllowed);
+  if (!def.beacon && state && def.moduleSlots > 0) {
     const affecting = [];
     for (const b of Object.values(state.entities)) {
       const bdef = BUILDINGS[b.type];
@@ -1832,7 +1994,7 @@ function produceRecipeResults(state, e, r, events, player, prodBonus = 0) {
       }
     } else {
       let count = g.count;
-      if (prodBonus > 0 && !r.hand) {
+      if (prodBonus > 0 && !r.hand && r.allowProductivity) {
         // 产能模块产生额外产出，使用确定性随机保证存档一致
         const bonus = count * prodBonus;
         count += Math.floor(bonus) + (nextRand(state) < (bonus - Math.floor(bonus)) ? 1 : 0);
@@ -1997,11 +2159,36 @@ function updatePumpjack(state, e, dt, events) {
   const mods = getModuleStats(state, e);
   if (def.pumpjack) {
     if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
+    const idx = IDX(e.x, e.y);
     if (oreAt(state, e.x, e.y).ore !== 6) { e.working = false; return; }
+    const key = String(idx);
+    state.oilInitialYield = state.oilInitialYield || {};
+    state.oilExtracted = state.oilExtracted || {};
+    if (state.oilInitialYield[key] === undefined) {
+      // 油田单格初始丰度 30%～100%，按地图种子与坐标确定性生成
+      const h = (((Math.imul(e.x + 1, 374761393) ^ Math.imul(e.y + 1, 668265263) ^ Math.imul((state.seed || 1) | 0, 2246822519)) >>> 0) / 4294967296);
+      state.oilInitialYield[key] = 0.3 + h * 0.7;
+    }
+    const initial = state.oilInitialYield[key];
+    const extracted = state.oilExtracted[key] || 0;
+    // 官方：每开采 300 原油，丰度下降 1%，最低不低于 20%；100% 丰度对应 10 原油/秒。
+    const yieldPct = Math.max(0.2, initial - 0.01 * Math.floor(extracted / 300));
+    const rate = 10 * yieldPct * (e.sat ?? 1) * mods.speed;
     const room = fluidNetworkRoom(state, e, 'crude-oil');
-    const add = Math.min(room, dt * (e.sat ?? 1) * mods.speed);
-    if (add > 0) { fluidNetworkAdd(state, e, 'crude-oil', add); recordMined(state, 'crude-oil', add, events); }
-    e.working = add > 0;
+    const baseAdd = Math.min(room, dt * rate);
+    if (baseAdd > 0) {
+      let out = baseAdd;
+      const prod = mods.productivity || 0;
+      if (prod > 0) {
+        const bonus = baseAdd * prod;
+        out += Math.floor(bonus) + (nextRand(state) < (bonus - Math.floor(bonus)) ? 1 : 0);
+        out = Math.min(out, room);
+      }
+      fluidNetworkAdd(state, e, 'crude-oil', out);
+      state.oilExtracted[key] = extracted + baseAdd;
+      recordMined(state, 'crude-oil', out, events);
+    }
+    e.working = baseAdd > 0;
   } else if (e.type === 'offshore-pump') {
     if (!hasAdjacentWater(state, e.x, e.y)) { e.working = false; return; }
     const room = fluidNetworkRoom(state, e, 'water');
@@ -2012,22 +2199,50 @@ function updatePumpjack(state, e, dt, events) {
   }
 }
 
+// 官方采矿机搜索范围：电动采矿机 2.49 格（约 5×5），热能采矿机 0.99 格（3×3）。
+// 铀矿石只能由通电并接入硫酸的电动采矿机开采，每挖 1 个消耗 1 硫酸。
+function minerOreTarget(state, e) {
+  const def = BUILDINGS[e.type];
+  if (!def?.miner) return null;
+  const r = def.miner.radius ?? (def.burner ? 0.99 : 2.49);
+  const span = Math.ceil(r);
+  const tech = getTechMods(state);
+  let best = null, bestD = 1e9, bestKey = 0;
+  for (let dy = -span; dy <= span; dy++) for (let dx = -span; dx <= span; dx++) {
+    const x = e.x + dx, y = e.y + dy;
+    if (!inMap(x, y)) continue;
+    const d = Math.hypot(dx, dy);
+    if (d > r + 0.001) continue;
+    const c = oreAt(state, x, y);
+    if (c.ore < 1 || c.ore > 5 || c.amt <= 0) continue;
+    if (c.ore === 5) {
+      if (def.burner || !def.electric) continue;
+      if (!tech.flags['mining-with-fluid']) continue;
+      if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) continue;
+    }
+    const key = y * W + x;
+    if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && key < bestKey)) {
+      best = { x, y, ore: c.ore, amt: c.amt }; bestD = d; bestKey = key;
+    }
+  }
+  return best;
+}
+
 function updateMiner(state, e, dt, events, player) {
   const def = BUILDINGS[e.type];
   if (!def.miner || e.ghost) return;
   const mods = getModuleStats(state, e);
-  const c = oreAt(state, e.x, e.y);
-  const mineable = c.ore >= 1 && c.ore <= 5 && c.amt > 0;
+  const target = minerOreTarget(state, e);
   // 自动向面前一格输出
   if (invTotal(e.out) > 0) {
     const d = DIRS[e.dir];
-    const target = containerAt(state, e.x + d.dx, e.y + d.dy);
-    if (target) for (const it of Object.keys(e.out)) {
-      const put = depositItem(state, target, it, e.out[it]);
+    const dst = containerAt(state, e.x + d.dx, e.y + d.dy);
+    if (dst) for (const it of Object.keys(e.out)) {
+      const put = depositItem(state, dst, it, e.out[it]);
       if (put > 0) { invRemove(e.out, it, put); if ((e.out[it] || 0) <= 0) delete e.out[it]; }
     }
   }
-  if (!mineable) { e.working = false; return; }
+  if (!target) { e.working = false; return; }
   if (def.burner) { if ((e.fuel || 0) <= 0 || !burnFuel(e, dt)) { e.working = false; return; } }
   else {
     if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
@@ -2036,15 +2251,24 @@ function updateMiner(state, e, dt, events, player) {
     e.working = true;
   }
   if (def.burner) { e.progress += dt * def.miner.speed * mods.speed; e.working = true; }
+  const tm = getTechMods(state);
+  const prodChance = (mods.productivity || 0) + (tm.minerProd || 0);
   while (e.progress >= 1) {
     e.progress -= 1;
-    const cur = oreAt(state, e.x, e.y);
-    if (cur.ore < 1 || cur.ore > 5 || cur.amt <= 0) break;
+    const cur = minerOreTarget(state, e);
+    if (!cur) break;
+    if (cur.ore === 5) {
+      if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) break;
+      fluidNetworkTake(state, e, 'sulfuric-acid', 1);
+    }
     const item = oreItem(cur.ore);
-    invAdd(e.out, item, 1);
-    if (item === 'uranium-ore') recordMined(state, 'uranium-ore', 1, events);
+    let extra = Math.floor(prodChance);
+    if (nextRand(state) < (prodChance - extra)) extra++;
+    const total = 1 + extra;
+    invAdd(e.out, item, total);
+    if (item === 'uranium-ore') recordMined(state, 'uranium-ore', total, events);
     const left = cur.amt - 1;
-    setOre(state, e.x, e.y, left <= 0 ? 0 : cur.ore, left, events);
+    setOre(state, cur.x, cur.y, left <= 0 ? 0 : cur.ore, left, events);
   }
 }
 
@@ -2064,12 +2288,13 @@ function updateLabs(state, e, dt, events) {
   if (!tech || !tech.unitCost || !Object.keys(tech.unitCost).length) { e.working = false; return; }
   const cycle = tech.cycleTime || 5;
   const mods = getModuleStats(state, e);
+  const labSpeedMult = 1 + (getTechMods(state).labSpeed || 0);
   if (e.progress <= 0) {
     if (!labHasPacks(e, techId)) { e.working = false; return; }
     for (const sc of Object.keys(tech.unitCost)) invRemove(e.inv, sc, tech.unitCost[sc]);
     e.progress = 0.0001;
   }
-  e.progress += dt * (e.sat ?? 1) * mods.speed;
+  e.progress += dt * (e.sat ?? 1) * mods.speed * labSpeedMult;
   e.working = true;
   if (e.progress >= cycle) {
     e.progress = 0;
@@ -2579,7 +2804,7 @@ export function applyAction(state, playerId, a, events) {
       const item = a.item;
       const want = clamp(Math.round(Number(a.count) || 1), 1, 5000);
       let got = 0;
-      if (def.chest || def.machine || def.reactor || def.rocketSilo) got = takeFromContainer(e, item, want);
+      if (def.chest || def.machine || def.reactor || def.rocketSilo || def.vehicle) got = takeFromContainer(e, item, want);
       if (got <= 0 && (def.reactor || def.rocketSilo || def.lab || def.turret) && e.inv?.[item] > 0) got = invRemove(e.inv, item, want);
       if (got > 0) { givePlayerItem(p, item, got); events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y }); }
       break;
@@ -2616,25 +2841,66 @@ export function applyAction(state, playerId, a, events) {
     }
     case 'equip-armor': {
       const item = a.item;
+      const returnGrid = () => {
+        const g = p.equipGrid;
+        if (g?.items?.length) for (const it of g.items) invAdd(p.inv, it.item, 1);
+        p.equipGrid = null;
+      };
       if (!item) {
-        if (p.armor) { invAdd(p.inv, p.armor, 1); p.armor = null; }
+        if (p.armor) { returnGrid(); invAdd(p.inv, p.armor, 1); p.armor = null; }
         break;
       }
       if (!ITEMS[item]?.armor) return;
       if (invCount(p.inv, item) <= 0) return;
+      if (p.armor) { returnGrid(); invAdd(p.inv, p.armor, 1); }
       invRemove(p.inv, item, 1);
-      if (p.armor) invAdd(p.inv, p.armor, 1);
       p.armor = item;
+      ensureEquipGrid(p, ARMOR_GRID[item] || null);
       events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
+    case 'equip-equipment':
+    case 'unequip-equipment': {
+      // 护甲/载具装备网格：自动放入第一个合法的连续空格，卸下时退回背包
+      let holder = p, dims = ARMOR_GRID[p.armor] || null, cat = 'armor';
+      if (a.id) {
+        const veh = state.entities[a.id];
+        const vdef = veh && !veh.ghost ? BUILDINGS[veh.type] : null;
+        if (!vdef?.vehicle) return;
+        if (p.vehicleId !== veh.id && dist(p.x, p.y, veh.x + 0.5, veh.y + 0.5) > 4.5) return;
+        holder = veh; dims = VEHICLE_GRID[vdef.vehicle.kind] || null; cat = vdef.vehicle.kind;
+      }
+      if (!dims) {
+        events.push({ type: 'toast', text: a.id ? '这辆载具没有装备网格' : '当前护甲没有装备网格，需要模块化护甲或动力装甲', to: playerId });
+        return;
+      }
+      const grid = ensureEquipGrid(holder, dims);
+      if (a.type === 'equip-equipment') {
+        const item = a.item;
+        const edef = EQUIPMENT[item];
+        if (!edef || !edef.cats.includes(cat)) { events.push({ type: 'toast', text: '这种装备不能装入当前网格', to: playerId }); return; }
+        if (invCount(p.inv, item) <= 0) return;
+        if (edef.unique && grid.items.some(it => it.item === item)) { events.push({ type: 'toast', text: '这种装备只能安装一件', to: playerId }); return; }
+        if (!equipAdd(grid, item)) { events.push({ type: 'toast', text: edef.unique ? '这种装备只能安装一件' : '装备网格空间不足', to: playerId }); return; }
+        invRemove(p.inv, item, 1);
+        events.push({ type: 'sfx', name: 'click' });
+      } else {
+        const rem = equipRemove(grid, Number(a.uid));
+        if (!rem) return;
+        invAdd(p.inv, rem.item, 1);
+        events.push({ type: 'sfx', name: 'click' });
+      }
       break;
     }
     case 'use-item': {
       const item = a.item;
       if (invCount(p.inv, item) <= 0) return;
       if (item === 'raw-fish') {
+        if (state.time < (p.fishCdTill || 0)) return;
+        p.fishCdTill = state.time + 1;
         invRemove(p.inv, item, 1);
-        p.hp = Math.min(p.maxHp, p.hp + 20);
-        events.push({ type: 'toast', text: '吃下生鱼，恢复 20 点生命', to: playerId });
+        p.hp = Math.min(p.maxHp, p.hp + 80); // 官方 2.0.77：每条生鱼恢复 80 点生命
+        events.push({ type: 'toast', text: '吃下生鱼，恢复 80 点生命', to: playerId });
       } else if (item === 'repair-pack') {
         const e = entityAt(state, a.x, a.y);
         if (!e || e.ghost || e.hp >= (e.maxHp || 200)) return;
@@ -2654,6 +2920,10 @@ export function applyAction(state, playerId, a, events) {
       const d = dist(p.x, p.y, tx, ty);
       if (d > 18) return;
       if (item === 'cliff-explosives') {
+        if (!getTechMods(state).flags['cliff-deconstruction-enabled']) {
+          events.push({ type: 'toast', text: '需要先完成「悬崖炸药」研究才能使用悬崖炸药', to: playerId });
+          return;
+        }
         invRemove(p.inv, item, 1);
         let broken = 0;
         for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -2667,10 +2937,19 @@ export function applyAction(state, playerId, a, events) {
         return;
       }
       if (['defender-capsule', 'destroyer-capsule', 'distractor-capsule'].includes(item)) {
+        const tm = getTechMods(state);
+        const cap = Math.max(0, tm.followers || 0);
+        const cur = (state.followers || []).filter(f => f.ownerId === playerId).length;
+        const want = item === 'destroyer-capsule' ? 3 : 2;
+        const n = Math.min(want, Math.max(0, cap - cur));
+        if (n <= 0) {
+          events.push({ type: 'toast', text: cap <= 0 ? '尚未研究「追随机器人数量」科技，无法放出无人机' : `追随机器人已达上限（${cur}/${cap}）`, to: playerId });
+          return;
+        }
         invRemove(p.inv, item, 1);
         const strong = item === 'destroyer-capsule';
         const kind = item === 'distractor-capsule' ? 'distractor' : (strong ? 'destroyer' : 'defender');
-        for (let i = 0; i < (strong ? 3 : 2); i++) {
+        for (let i = 0; i < n; i++) {
           state.followers.push({
             id: state.nextId++, kind, ownerId: playerId, ttl: strong ? 90 : 45,
             x: p.x + (Math.random() - 0.5) * 1.2, y: p.y + (Math.random() - 0.5) * 1.2, cd: 0
@@ -2679,17 +2958,56 @@ export function applyAction(state, playerId, a, events) {
         events.push({ type: 'sfx', name: 'place', x: p.x, y: p.y });
         return;
       }
+      if (item === 'artillery-targeting-remote') {
+        // 官方遥控器不消耗；放置一个火炮目标标记，射程内火炮炮塔会向标记开火
+        state.artilleryTargets = [{ id: state.nextId++, x: tx, y: ty, by: playerId }];
+        events.push({ type: 'ring', x: tx, y: ty, ttl: 0.6, color: '#ff6b6b' });
+        events.push({ type: 'sfx', name: 'beep' });
+        events.push({ type: 'toast', text: '已设置火炮瞄准点，射程内的火炮炮塔会自动开火', to: playerId });
+        return;
+      }
+      if (item === 'discharge-defense-remote') {
+        // 官方：需要先装备放电防御装备；每次消耗装备 2MJ 能量并冷却 2.5 秒，范围 8 格
+        const grid = p.equipGrid;
+        const hasDischarge = grid?.items?.some(it => it.item === 'discharge-defense-equipment');
+        if (!hasDischarge) { events.push({ type: 'toast', text: '需要先在护甲中装备「放电防御装备」', to: playerId }); return; }
+        if (state.time < (p.dischargeCdTill || 0)) { events.push({ type: 'toast', text: '放电防御正在冷却', to: playerId }); return; }
+        if ((grid.energy || 0) < 2e6) { events.push({ type: 'toast', text: '放电防御装备能量不足（需要 2 MJ）', to: playerId }); return; }
+        grid.energy -= 2e6;
+        p.dischargeCdTill = state.time + 2.5;
+        const radius = 8, dmg = 200;
+        for (const en of [...state.enemies]) if (dist(en.x, en.y, tx, ty) <= radius) { en.hp -= dmg; if (en.hp <= 0) killEnemy(state, en, playerId, events); }
+        for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= radius) nest.hp -= dmg;
+        events.push({ type: 'explosion', x: tx, y: ty, color: '#8fd0ff', ttl: 0.55 });
+        events.push({ type: 'ring', x: tx, y: ty, ttl: 0.4, color: '#8fd0ff' });
+        events.push({ type: 'sfx', name: 'explosion' });
+        return;
+      }
+      if (item === 'spidertron-remote') {
+        // 遥控器不消耗：命令最近的蜘蛛机甲移动到目标位置
+        let best = null, bd = 1e9;
+        for (const id in state.entities) {
+          const e = state.entities[id];
+          if (!e || e.ghost || e.type !== 'spidertron') continue;
+          const d = dist(p.x, p.y, e.x + 0.5, e.y + 0.5);
+          if (d < bd) { bd = d; best = e; }
+        }
+        if (!best) { events.push({ type: 'toast', text: '附近没有蜘蛛机甲', to: playerId }); return; }
+        best.remoteTarget = { x: tx, y: ty };
+        events.push({ type: 'ring', x: tx, y: ty, ttl: 0.4, color: '#7ed36b' });
+        events.push({ type: 'sfx', name: 'click' });
+        return;
+      }
       const specs = {
         'grenade': { radius: 3.2, dmg: 80, color: '#ffb04a' },
         'cluster-grenade': { radius: 4.6, dmg: 130, color: '#ff7a45' },
         'poison-capsule': { radius: 5.5, dmg: 35, color: '#8fe06a' },
         'slowdown-capsule': { radius: 5.5, dmg: 15, color: '#7fd0ff' },
-        'artillery-targeting-remote': null,
-        'discharge-defense-remote': { radius: 6.5, dmg: 200, color: '#8fd0ff' }
+        'discharge-defense-remote': { radius: 6.5, dmg: 200, color: '#8fd0ff', reusable: true }
       };
       if (!(item in specs) || !specs[item]) return;
       const sp = specs[item];
-      invRemove(p.inv, item, 1);
+      if (!sp.reusable) invRemove(p.inv, item, 1);
       for (const en of [...state.enemies]) if (dist(en.x, en.y, tx, ty) <= sp.radius) { en.hp -= sp.dmg; if (en.hp <= 0) killEnemy(state, en, playerId, events); }
       for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= sp.radius) nest.hp -= sp.dmg;
       events.push({ type: 'explosion', x: tx, y: ty, color: sp.color, ttl: 0.55 });
@@ -2745,25 +3063,207 @@ export function movePlayerOrVehicle(state, pid, x, y, dir) {
     veh.x = Math.max(0, Math.min(W - 1, nx - 0.5));
     veh.y = Math.max(0, Math.min(H - 1, ny - 0.5));
     if (Number.isFinite(dir)) veh.dir = ((Math.round(dir) % 4) + 4) % 4;
-    p.x = nx; p.y = ny;
+    p.x = nx; p.y = ny; p.lastMoveAt = state.time;
     if (Number.isFinite(dir)) p.dir = ((Math.round(dir) % 4) + 4) % 4;
+    // 蜘蛛机甲遥控器：到达目标点后清除指令
+    if (veh.remoteTarget && dist(nx, ny, veh.remoteTarget.x, veh.remoteTarget.y) < 0.6) veh.remoteTarget = null;
     return true;
   }
   if (dist(p.x, p.y, nx, ny) > 1.2) return false;
   if (!inMap(Math.floor(nx), Math.floor(ny))) return false;
   if (isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) return false;
-  p.x = nx; p.y = ny;
+  p.x = nx; p.y = ny; p.lastMoveAt = state.time;
   if (Number.isFinite(dir)) p.dir = ((Math.round(dir) % 4) + 4) % 4;
   return true;
 }
 function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }
+
+// ── 装备网格（护甲与载具通用）与车载武器 ──────────────────────
+function updateEquipmentGrid(state, holder, dt, dayF, events, isPlayer) {
+  const grid = holder.equipGrid;
+  if (!grid) {
+    if (isPlayer) { holder.speedBonus = 1; holder.nightVision = false; holder.beltImmunity = false; }
+    return;
+  }
+  const stats = equipmentStats(grid, dayF);
+  const capacity = Math.max(0, stats.capacity);
+  let energy = Number.isFinite(grid.energy) ? Math.max(0, grid.energy) : 0;
+  if (grid.shield > stats.maxShield) grid.shield = stats.maxShield;
+  if (!Number.isFinite(grid.shield)) grid.shield = 0;
+  let spend = Math.min(capacity, energy) + stats.power * dt;
+  const dark = dayF < 0.5;
+  const moving = isPlayer && (state.time - (holder.lastMoveAt ?? -99) < 0.3);
+  const baseNeed = stats.baseUsage * dt;
+  const nvNeed = stats.nightVision && dark ? 10000 * dt : 0;
+  const exoNeed = moving ? stats.exoUsage * dt : 0;
+  const payBase = Math.min(spend, baseNeed); spend -= payBase;
+  const baseOk = payBase >= baseNeed - 1e-6;
+  if (!baseOk) spend += payBase; // 电力不足时设备不启动，也不白白耗光电量
+  const payNv = Math.min(spend, nvNeed); spend -= payNv;
+  const nvOk = nvNeed <= 0 || payNv >= nvNeed - 1e-6;
+  if (!nvOk) spend += payNv;
+  const payExo = Math.min(spend, exoNeed); spend -= payExo;
+  const exoOk = exoNeed <= 0 || payExo >= exoNeed - 1e-6;
+  if (!exoOk) spend += payExo;
+  // 能量护盾：每点护盾消耗能量（官方 20kJ/50 护盾、30kJ/150 护盾，统一按约 25kJ/点近似），受输入功率上限约束
+  if (stats.maxShield > 0 && grid.shield < stats.maxShield - 1e-6) {
+    const maxPointsByPower = stats.shieldChargePower * dt / 25000;
+    const addPoints = Math.min(stats.maxShield - grid.shield, maxPointsByPower);
+    const needPower = addPoints * 25000;
+    const pay = Math.min(spend, needPower);
+    spend -= pay;
+    grid.shield = Math.min(stats.maxShield, grid.shield + pay / 25000);
+  }
+  // 护甲/载具上的个人激光防御装备：自动攻击 15 格内最近虫族，每发 50kJ
+  const hx = isPlayer ? holder.x : holder.x + 0.5, hy = isPlayer ? holder.y : holder.y + 0.5;
+  const tm = getTechMods(state);
+  for (const it of stats.lasers) {
+    it.cd = Math.max(0, (it.cd || 0) - dt);
+    if (it.cd > 0) continue;
+    const def = EQUIPMENT[it.item];
+    let best = null, bd = def.range;
+    for (const en of state.enemies || []) {
+      const d = dist(en.x, en.y, hx, hy);
+      if (d <= bd) { bd = d; best = en; }
+    }
+    if (!best || spend < def.energyPerShot) continue;
+    spend -= def.energyPerShot;
+    it.cd = def.cooldown / (1 + (tm.gunSpeed.laser || 0));
+    const dmg = def.damage * (1 + (tm.ammoDamage.laser || 0));
+    best.hp -= dmg;
+    events.push({ type: 'shot', x1: hx, y1: hy, x2: best.x, y2: best.y, color: '#66c8ff' });
+    events.push({ type: 'sfx', name: 'laser' });
+    if (best.hp <= 0) killEnemy(state, best, isPlayer ? holder.id : null, events);
+  }
+  grid.energy = capacity > 0 ? Math.min(capacity, Math.max(0, spend)) : 0;
+  if (isPlayer) {
+    holder.speedBonus = exoOk ? 1 + stats.movementBonus : 1;
+    holder.nightVision = nvOk && stats.nightVision && dark;
+    holder.beltImmunity = baseOk && stats.beltImmunity;
+    holder.equipInfo = {
+      energy: grid.energy, capacity, shield: grid.shield, maxShield: stats.maxShield,
+      movementBonus: holder.speedBonus - 1, nightVision: holder.nightVision,
+      robotLimit: stats.robotLimit, robotRadius: stats.robotRadius, power: stats.power
+    };
+  }
+}
+function updateVehicles(state, dt, events) {
+  const dayF = daylightFactor(state);
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || !BUILDINGS[e.type]?.vehicle) continue;
+    // 蜘蛛机甲遥控器自动移动
+    if (e.type === 'spidertron' && e.remoteTarget && !e.driverId) {
+      const tx = e.remoteTarget.x, ty = e.remoteTarget.y;
+      const dx = tx - (e.x + 0.5), dy = ty - (e.y + 0.5);
+      const d = Math.hypot(dx, dy);
+      if (d < 0.35) { e.remoteTarget = null; }
+      else {
+        const sp = Math.min(d, 1.3 * 2.2 * dt);
+        const nx = e.x + 0.5 + dx / d * sp, ny = e.y + 0.5 + dy / d * sp;
+        e.x = Math.max(0, Math.min(W - 1, nx - 0.5)); e.y = Math.max(0, Math.min(H - 1, ny - 0.5));
+        e.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+      }
+    }
+    if (e.equipGrid) updateEquipmentGrid(state, e, dt, dayF, events, false);
+  }
+}
+function shootVehicle(state, player, veh, tx, ty, events) {
+  ensurePlayerMagazines(player);
+  const kind = BUILDINGS[veh.type]?.vehicle?.kind;
+  const vx = veh.x + 0.5, vy = veh.y + 0.5;
+  let profiles;
+  if (kind === 'car') profiles = [{ cat: 'bullet', cd: 4 / 60, range: 20 }];
+  else if (kind === 'tank') profiles = [
+    { cat: 'cannon-shell', cd: 90 / 60, range: 30 },
+    { cat: 'bullet', cd: 4 / 60, range: 20 },
+    { cat: 'flamethrower', cd: 0.12, range: 9, minRange: 3 }
+  ];
+  else profiles = [{ cat: 'rocket', cd: 60 / 60, range: 36, shots: 4 }];
+  let picked = null;
+  const ammoTypesFor = prof => Object.keys(veh.inv || {}).filter(t => {
+    const ad = ITEMS[t]; if (!ad || !(ad.mag > 0)) return false;
+    if ((ad.ammoCat || 'bullet') !== prof.cat) return false;
+    return (veh.inv[t] || 0) * ad.mag - (veh.ammoUsed?.[t] || 0) > 0;
+  }).map(t => ({ type: t, rounds: (veh.inv[t] || 0) * ITEMS[t].mag - (veh.ammoUsed?.[t] || 0) }));
+  for (const prof of profiles) {
+    const types = ammoTypesFor(prof);
+    if (types.length) { picked = { prof, types }; break; }
+  }
+  if (!picked) {
+    events.push({ type: 'sfx', name: 'empty' });
+    events.push({ type: 'toast', text: kind === 'spidertron' ? '蜘蛛机甲需要火箭弹（请存入载具物品栏）' : (kind === 'tank' ? '坦克需要加农炮弹、子弹或喷火器燃料（请存入载具物品栏）' : '汽车机枪需要子弹弹匣（请存入载具物品栏）'), to: player.id });
+    player.cooldown = 0.3;
+    return;
+  }
+  const { prof, types } = picked;
+  if (!veh.ammoUsed) veh.ammoUsed = {};
+  const tm = getTechMods(state);
+  const totalAvailable = types.reduce((s, x) => s + x.rounds, 0);
+  const shots = Math.min(prof.shots || 1, totalAvailable);
+  let totalDirect = 0, totalSplash = 0, splashR = 0, flame = prof.cat === 'flamethrower';
+  for (let i = 0; i < shots; i++) {
+    let t = types.find(x => x.rounds > 0);
+    if (!t) break;
+    const type = t.type, cap = ITEMS[type].mag || 1;
+    const ad = ITEMS[type];
+    // 从载具物品栏逐发消耗：一盒满弹匣打完后才从物品栏扣除该弹匣
+    let used = (veh.ammoUsed[type] || 0) + 1;
+    t.rounds -= 1;
+    if (used >= cap) { invRemove(veh.inv, type, 1); used = 0; }
+    if (used > 0) veh.ammoUsed[type] = used; else delete veh.ammoUsed[type];
+    const dmgMult = 1 + (tm.ammoDamage[prof.cat] || 0);
+    totalDirect += (ad.damage || 0) * dmgMult;
+    if (ad.splash) {
+      splashR = Math.max(splashR, ad.splash);
+      totalSplash += (ad.splashDamage ?? ad.damage ?? 0) * dmgMult;
+    }
+  }
+  if (!Object.keys(veh.ammoUsed).length) delete veh.ammoUsed;
+  // 保持载具驾驶员冷却，不误改玩家手持武器状态
+  player.cooldown = prof.cd / (1 + (tm.gunSpeed[prof.cat] || 0));
+  player.firing = Math.max(0.06, Math.min(0.18, player.cooldown));
+  const dAim = dist(vx, vy, tx, ty);
+  const angle = Math.atan2(ty - vy, tx - vx);
+  const reach = Math.min(prof.range, Math.max(prof.minRange || 0, dAim));
+  const ix = vx + Math.cos(angle) * reach, iy = vy + Math.sin(angle) * reach;
+  let best = null, bestD = flame ? 2.5 : 1.3;
+  for (const en of state.enemies) {
+    const d = dist(en.x, en.y, tx, ty);
+    if (d < bestD && dist(en.x, en.y, vx, vy) <= prof.range) { bestD = d; best = en; }
+  }
+  let bestNest = null, nestD = 1.8;
+  for (const n of state.nests) {
+    const d = dist(n.x + 0.5, n.y + 0.5, tx, ty);
+    if (d < nestD && dist(n.x + 0.5, n.y + 0.5, vx, vy) <= prof.range) { nestD = d; bestNest = n; }
+  }
+  const cx = best ? best.x : (bestNest ? bestNest.x + 0.5 : ix), cy = best ? best.y : (bestNest ? bestNest.y + 0.5 : iy);
+  const hurt = (en, amount) => { if (amount <= 0) return; en.hp -= amount; en.alert = true; en.aggro = player.id; if (en.hp <= 0) killEnemy(state, en, player.id, events); };
+  if (flame) {
+    for (const en of [...state.enemies]) if (dist(en.x, en.y, cx, cy) <= 2.5) hurt(en, totalDirect);
+    for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, cx, cy) <= 3.1) nest.hp -= totalDirect;
+    events.push({ type: 'shot', x1: vx, y1: vy, x2: ix, y2: iy, color: '#ff8a3a' });
+    events.push({ type: 'explosion', x: cx, y: cy, color: '#ff7a2a', ttl: 0.2 });
+  } else {
+    if (splashR > 0) {
+      for (const en of [...state.enemies]) if (dist(en.x, en.y, cx, cy) <= splashR) hurt(en, totalSplash);
+      for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, cx, cy) <= splashR + 0.6) nest.hp -= totalSplash;
+    }
+    if (best) hurt(best, totalDirect);
+    if (bestNest) bestNest.hp -= totalDirect;
+    const color = prof.cat === 'rocket' ? '#ffb06a' : (prof.cat === 'cannon-shell' ? '#ffd08a' : '#ffe28a');
+    events.push({ type: 'shot', x1: vx, y1: vy, x2: cx, y2: cy, color });
+    if (splashR > 0) events.push({ type: 'explosion', x: cx, y: cy, color: '#ffb04a', ttl: 0.35 });
+  }
+  events.push({ type: 'sfx', name: splashR > 0 || prof.cat === 'cannon-shell' ? 'explosion' : 'shoot' });
+}
 
 // ── 主循环 ──────────────────────────────────────────────────
 export function tickGame(state, dt, events) {
   ensureStateCompat(state);
   if (!Array.isArray(events)) events = [];
   state.time += dt;
-  state.dayTime = (state.dayTime + dt / 480) % 1;
+  state.dayTime = (state.dayTime + dt / 420) % 1; // 官方 2.0.77 默认昼夜周期 420 秒（白天 250 + 黄昏 50 + 夜晚 70 + 黎明 50）
   if (!state._tileMap) rebuildTileMap(state);
   if (state.circuitTimer === undefined) state.circuitTimer = 0;
   if (!Array.isArray(state.effects)) state.effects = [];
@@ -2798,7 +3298,9 @@ export function tickGame(state, dt, events) {
       if (state.time - p.lastDamage > 5 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + 2 * dt);
     }
     updateCraftQueue(state, p, dt, events);
+    updateEquipmentGrid(state, p, dt, daylightFactor(state), events, true);
   }
+  updateVehicles(state, dt, events);
 
   // 实体
   for (const id in state.entities) {
@@ -3107,7 +3609,10 @@ function updateCircuits(state, dt, events = []) {
 function chestHasForLogistic(state, chest) { return chest && !chest.ghost && ['provider-chest', 'active-provider-chest', 'storage-chest', 'buffer-chest'].includes(chest.type); }
 function ensureRoboportState(e) {
   if (!e) return;
-  if (!e.robotCounts) e.robotCounts = { logistic: 4, construction: 4 };
+  // 官方 2.0.77：机器人指令中心出厂不附带机器人，需要玩家把物流/建设机器人装入
+  if (!e.robotCounts) e.robotCounts = { logistic: 0, construction: 0 };
+  if (typeof e.robotCounts.logistic !== 'number') e.robotCounts.logistic = 0;
+  if (typeof e.robotCounts.construction !== 'number') e.robotCounts.construction = 0;
   e.inv = e.inv || {};
 }
 function takeReserved(state, chests, item, qty) {
@@ -3131,6 +3636,9 @@ function updateRobots(state, dt, events) {
     const rd = BUILDINGS[rp.type]?.roboport || {};
     return { logistic: rd.logisticRange ?? 25, construction: rd.constructionRange ?? 55 };
   };
+  const tm = getTechMods(state);
+  const botSpeed = 1 + (tm.workerSpeed || 0);
+  const botCargo = 1 + Math.floor(tm.workerStorage || 0);
   const chests = Object.values(state.entities).filter(e => !e.ghost && chestHasForLogistic(e, e));
   const requesters = Object.values(state.entities).filter(e => !e.ghost && ['requester', 'buffer'].includes(BUILDINGS[e.type]?.logistic));
   const ghosts = Object.values(state.entities).filter(e => e.ghost);
@@ -3155,7 +3663,7 @@ function updateRobots(state, dt, events) {
     state.bots.push({
       id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'build', phase: 0, t: 0,
       from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: g.x + 0.5, y: g.y + 0.5 },
-      dur1: Math.max(0.15, d1 / 8), dur2: Math.max(0.15, d2 / 8), item, qty: 1, ghost: g.id,
+      dur1: Math.max(0.15, d1 / (8 * botSpeed)), dur2: Math.max(0.15, d2 / (8 * botSpeed)), item, qty: 1, ghost: g.id,
       px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#f1c45a'
     });
   }
@@ -3168,6 +3676,10 @@ function updateRobots(state, dt, events) {
       const inflight = state.bots.reduce((s, b) => s + (b.kind === 'logistic' && b.reqId === req.id && b.item === item ? b.qty : 0), 0);
       let deficit = needTotal - have - inflight;
       if (deficit <= 0) continue;
+      // 需求箱同样受官方栏位容量限制，扣除已在途数量后不能超装
+      const room = Math.max(0, containerRoomFor(req, item) - inflight);
+      deficit = Math.min(deficit, room);
+      if (deficit <= 0) continue;
       // 找机器人中心
       let bestRp = null, bd = 1e9;
       for (const rp of roboports) {
@@ -3177,7 +3689,7 @@ function updateRobots(state, dt, events) {
       }
       if (!bestRp) continue;
       const availChests = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= rpRanges(bestRp).logistic && (c.inv?.[item] || 0) > 0);
-      const got = takeReserved(state, availChests, item, Math.min(deficit, 50));
+      const got = takeReserved(state, availChests, item, Math.min(deficit, botCargo));
       if (!got) continue;
       const src = got.chest;
       const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
@@ -3185,7 +3697,7 @@ function updateRobots(state, dt, events) {
       state.bots.push({
         id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'logistic', phase: 0, t: 0,
         from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: req.x + 0.5, y: req.y + 0.5 },
-        dur1: Math.max(0.15, d1 / 8), dur2: Math.max(0.15, d2 / 8), item, qty: got.qty, reqId: req.id,
+        dur1: Math.max(0.15, d1 / (8 * botSpeed)), dur2: Math.max(0.15, d2 / (8 * botSpeed)), item, qty: got.qty, reqId: req.id,
         px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#69b7ff'
       });
       deficit -= got.qty;
@@ -3266,6 +3778,13 @@ function killEnemy(state, en, byPlayerId, events) {
 }
 function damagePlayer(state, p, dmg, events, kind = 'physical') {
   if (p.dead) return;
+  // 能量护盾先吸收伤害，每吸收 1 点伤害消耗 1 点护盾
+  if (p.equipGrid && p.equipGrid.shield > 0) {
+    const absorbed = Math.min(p.equipGrid.shield, dmg);
+    p.equipGrid.shield -= absorbed;
+    dmg -= absorbed;
+    if (dmg <= 0.01) { p.lastDamage = state.time; return; }
+  }
   const armor = p.armor ? ITEMS[p.armor]?.armor?.[kind] : null;
   if (armor) dmg = Math.max(1, (dmg - (armor.decrease || 0)) * (1 - (armor.percent || 0) / 100));
   dmg = Math.round(dmg);
@@ -3279,7 +3798,16 @@ function damagePlayer(state, p, dmg, events, kind = 'physical') {
 function destroyStructure(state, e, events) {
   if (!e || e.ghost) return;
   events.push({ type: 'explosion', x: e.x + 0.5, y: e.y + 0.5, color: '#ff9a4a', ttl: 0.4 });
+  const def = BUILDINGS[e.type];
+  const leaveGhost = !!def && !def.ruin && !def.vehicle && e.type !== 'train' &&
+    !!getTechMods(state).flags['create-ghost-on-entity-death'];
+  const copy = leaveGhost ? { x: e.x, y: e.y, dir: e.dir, type: e.type, recipe: e.recipe } : null;
   removeEntityById(state, e.id);
+  // 建设机器人科技「create-ghost-on-entity-death」：被虫族摧毁的建筑留下幽灵，机器人可自动重建
+  if (copy && !entityAt(state, copy.x, copy.y)) {
+    const g = addEntity(state, copy.type, copy.x, copy.y, copy.dir, { ghost: true, recipe: copy.recipe });
+    if (g) events.push({ type: 'ring', x: g.x + 0.5, y: g.y + 0.5, ttl: 0.4, color: '#f1c45a' });
+  }
 }
 function updateSpitter(state, en, players, dt, events) {
   const evo = state.evolution || 0;
@@ -3469,32 +3997,45 @@ function updateCombat(state, dt, events) {
 
   // 炮塔开火（按官方 2.0.77 参数：机枪 18 格/0.1 秒，激光 24 格/0.667 秒/20 伤害，
   // 喷火 30 格/0.2 秒/2.5 格范围/消耗 0.2 原油类流体，火炮 224 格/3.333 秒/半径 4 格 2000 伤害）
+  const turretTech = getTechMods(state);
+  state.artilleryTargets = Array.isArray(state.artilleryTargets) ? state.artilleryTargets : [];
   for (const id in state.entities) {
     const e = state.entities[id];
     if (!e || e.ghost || !BUILDINGS[e.type]?.turret) continue;
     const def = BUILDINGS[e.type];
     const t = def.turret;
     e.cd = Math.max(0, (e.cd || 0) - dt);
+    const isArtillery = e.type === 'artillery-turret';
+    const range = t.range * (isArtillery ? (1 + (turretTech.artilleryRange || 0)) : 1);
     const minR = t.minRange || 0;
-    let target = null, bd = t.range;
+    let target = null, bd = range;
     for (const en of state.enemies) {
       const d = dist(en.x, en.y, e.x + 0.5, e.y + 0.5);
       if (d >= minR && d <= bd) { bd = d; target = en; }
     }
     // 没有虫子时，火炮炮塔可以轰击射程内的虫巢；喷火炮塔也会烧射程内的虫巢
     let targetNest = null;
-    if (!target && (e.type === 'artillery-turret' || t.flame)) {
-      let nbd = t.range;
+    if (!target && (isArtillery || t.flame)) {
+      let nbd = range;
       for (const n of state.nests) {
         const d = dist(n.x + 0.5, n.y + 0.5, e.x + 0.5, e.y + 0.5);
         if (d >= minR && d <= nbd) { nbd = d; targetNest = n; }
       }
     }
-    if ((!target && !targetNest) || e.cd > 0) continue;
+    // 火炮瞄准遥控器放置的目标标记：射程内的火炮炮塔优先向标记开火
+    let remoteTarget = null;
+    if (isArtillery) {
+      for (const mk of state.artilleryTargets) {
+        const d = dist(mk.x, mk.y, e.x + 0.5, e.y + 0.5);
+        if (d >= minR && d <= range) { remoteTarget = mk; break; }
+      }
+    }
+    if ((!target && !targetNest && !remoteTarget) || e.cd > 0) continue;
     if (t.laser) {
       if (!target || (e.sat ?? 0) <= 0.05) continue;
-      e.cd = t.cooldown;
-      target.hp -= t.damage;
+      e.cd = t.cooldown / (1 + (turretTech.gunSpeed.laser || 0));
+      const laserDmg = t.damage * (1 + (turretTech.ammoDamage.laser || 0));
+      target.hp -= laserDmg;
       events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#66c8ff' });
       events.push({ type: 'sfx', name: 'laser' });
       if (target.hp <= 0) killEnemy(state, target, null, events);
@@ -3509,7 +4050,8 @@ function updateCombat(state, dt, events) {
       fluidNetworkTake(state, e, picked.fl, t.fluidUse ?? 0.2);
       e.cd = t.cooldown;
       const tx = target ? target.x : targetNest.x + 0.5, ty = target ? target.y : targetNest.y + 0.5;
-      const dmg = (t.damage || 3) * picked.mult;
+      const dmg = (t.damage || 3) * picked.mult
+        * (1 + (turretTech.ammoDamage.flamethrower || 0) + (turretTech.turretAttack['flamethrower-turret'] || 0));
       for (const en of [...state.enemies]) {
         if (dist(en.x, en.y, tx, ty) <= (t.splash || 2.5)) {
           en.hp -= dmg;
@@ -3534,13 +4076,16 @@ function updateCombat(state, dt, events) {
       }
       mag.ammo -= 1;
       if (mag.ammo <= 0) e.loadedMag = null;
-      e.cd = t.cooldown;
       const ad = ITEMS[mag.type] || {};
-      const tx = target ? target.x : targetNest.x + 0.5, ty = target ? target.y : targetNest.y + 0.5;
-      const direct = (ad.damage || t.damage || 5);
+      const ammoCat = ad.ammoCat || 'bullet';
+      const turretBonus = e.type === 'gun-turret' ? (turretTech.turretAttack['gun-turret'] || 0) : 0;
+      e.cd = t.cooldown / (1 + (turretTech.gunSpeed[ammoCat] || 0));
+      const tx = remoteTarget ? remoteTarget.x : (target ? target.x : targetNest.x + 0.5);
+      const ty = remoteTarget ? remoteTarget.y : (target ? target.y : targetNest.y + 0.5);
+      const direct = (ad.damage || t.damage || 5) * (1 + (turretTech.ammoDamage[ammoCat] || 0) + turretBonus);
       const splashR = ad.splash || 0;
       const splashD = ad.splashDamage || 0;
-      if (e.type === 'artillery-turret') {
+      if (isArtillery) {
         // 火炮弹药：落点半径 4 格内结算 1000 物理 + 1000 爆炸伤害
         for (const en of [...state.enemies]) {
           if (dist(en.x, en.y, tx, ty) <= splashR || dist(en.x, en.y, tx, ty) <= 4) {
@@ -3551,6 +4096,7 @@ function updateCombat(state, dt, events) {
         for (const nest of [...state.nests]) {
           if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= Math.max(splashR, 4) + 0.6) nest.hp -= direct;
         }
+        if (remoteTarget) state.artilleryTargets = state.artilleryTargets.filter(m => m.id !== remoteTarget.id);
         events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: tx, y2: ty, color: '#ffb06a' });
         events.push({ type: 'explosion', x: tx, y: ty, color: '#ffb04a', ttl: 0.55 });
         events.push({ type: 'sfx', name: 'explosion' });

@@ -2149,7 +2149,8 @@ export const F2_ITEMS = [
     "mag": 0,
     "damage": 0,
     "desc": "蜘蛛机甲遥控器：官方 2.0.77 基础版物品。",
-    "officialType": "spidertron-remote"
+    "officialType": "spidertron-remote",
+    "usable": true
   },
   {
     "id": "nuclear-reactor",
@@ -2568,9 +2569,10 @@ export const F2_ITEMS = [
     "splashDamage": 100,
     "pellets": 1,
     "weapons": [
-      "rocket-launcher"
+      "rocket-launcher",
+      "spidertron"
     ],
-    "ammoCat": "atomic-bomb",
+    "ammoCat": "rocket",
     "atomic": {
       "innerRadius": 7,
       "innerDamage": 100,
@@ -3636,7 +3638,7 @@ export const F2_ITEMS = [
     "official": "selector-combinator",
     "name": "选择运算器",
     "cat": "building",
-    "stack": 100,
+    "stack": 50,
     "fuel": 0,
     "fluid": false,
     "color": "#967a38",
@@ -3728,6 +3730,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3762,6 +3765,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3796,6 +3800,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3826,6 +3831,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3860,6 +3866,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3894,6 +3901,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3924,6 +3932,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3958,6 +3967,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -3992,6 +4002,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4030,6 +4041,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4057,6 +4069,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4099,6 +4112,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4147,6 +4161,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4179,6 +4194,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4211,6 +4227,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4246,6 +4263,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4276,6 +4294,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4302,6 +4321,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4328,6 +4348,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4354,6 +4375,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4385,6 +4407,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4412,6 +4435,7 @@ export const F2_RECIPES = [
         "fluid": true
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4438,6 +4462,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -4468,6 +4493,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4498,6 +4524,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4528,6 +4555,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4562,6 +4590,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4592,6 +4621,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4626,6 +4656,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4660,6 +4691,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4694,6 +4726,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4728,6 +4761,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4762,6 +4796,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4796,6 +4831,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4834,6 +4870,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4868,6 +4905,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4902,6 +4940,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4940,6 +4979,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -4978,6 +5018,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5012,6 +5053,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5038,6 +5080,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5068,6 +5111,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5094,6 +5138,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -5120,6 +5165,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5150,6 +5196,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5184,6 +5231,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5210,6 +5258,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": true
   },
   {
@@ -5240,6 +5289,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -5270,6 +5320,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5304,6 +5355,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5338,6 +5390,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5372,6 +5425,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5406,6 +5460,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5440,6 +5495,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5470,6 +5526,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5496,6 +5553,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5526,6 +5584,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5552,6 +5611,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -5582,6 +5642,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5616,6 +5677,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5642,6 +5704,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5668,6 +5731,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -5702,6 +5766,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5736,6 +5801,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5766,6 +5832,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5800,6 +5867,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5830,6 +5898,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5860,6 +5929,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -5890,6 +5960,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -5924,6 +5995,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5950,6 +6022,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -5988,6 +6061,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6022,6 +6096,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6052,6 +6127,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6086,19 +6162,19 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
     "id": "engine-unit",
     "official": "engine-unit",
     "name": "发动机",
-    "cat": "hand",
+    "cat": "crafting",
     "officialCategory": "advanced-crafting",
     "machineCats": [
-      "hand",
       "crafting"
     ],
-    "hand": true,
+    "hand": false,
     "time": 10,
     "ingredients": [
       {
@@ -6120,6 +6196,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -6146,6 +6223,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": true
   },
   {
@@ -6180,6 +6258,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6214,6 +6293,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6252,6 +6332,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6282,6 +6363,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6316,6 +6398,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6346,6 +6429,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6376,6 +6460,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6410,6 +6495,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6440,6 +6526,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6466,6 +6553,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6496,6 +6584,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6530,6 +6619,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6564,6 +6654,7 @@ export const F2_RECIPES = [
         "count": 10
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6590,6 +6681,7 @@ export const F2_RECIPES = [
         "count": 10
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6628,6 +6720,7 @@ export const F2_RECIPES = [
         "count": 10
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6654,6 +6747,7 @@ export const F2_RECIPES = [
         "count": 10
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6680,6 +6774,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6710,6 +6805,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6744,6 +6840,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6778,6 +6875,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6812,6 +6910,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6846,6 +6945,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6876,6 +6976,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6906,6 +7007,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6944,6 +7046,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -6969,6 +7072,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": true
   },
   {
@@ -6994,6 +7098,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": true
   },
   {
@@ -7019,6 +7124,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": true
   },
   {
@@ -7044,6 +7150,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -7074,6 +7181,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7104,6 +7212,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7134,6 +7243,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7164,6 +7274,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7198,6 +7309,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7236,6 +7348,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7270,6 +7383,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7304,6 +7418,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7338,6 +7453,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7372,6 +7488,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7402,6 +7519,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7432,6 +7550,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7466,6 +7585,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7496,6 +7616,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7526,6 +7647,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7556,6 +7678,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7590,6 +7713,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7624,6 +7748,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7658,6 +7783,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7692,6 +7818,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7722,6 +7849,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7752,6 +7880,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7786,6 +7915,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7816,6 +7946,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7850,6 +7981,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7880,6 +8012,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7918,6 +8051,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -7972,6 +8106,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8010,6 +8145,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8052,6 +8188,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8082,6 +8219,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8116,6 +8254,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8158,6 +8297,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8188,6 +8328,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8218,6 +8359,7 @@ export const F2_RECIPES = [
         "count": 4
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8252,6 +8394,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8290,6 +8433,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8324,6 +8468,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -8358,6 +8503,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -8392,6 +8538,7 @@ export const F2_RECIPES = [
         "count": 3
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -8426,6 +8573,7 @@ export const F2_RECIPES = [
         "count": 3
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -8460,6 +8608,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8498,6 +8647,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8532,6 +8682,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -8566,6 +8717,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -8596,6 +8748,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8626,6 +8779,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8660,6 +8814,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8694,6 +8849,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8728,6 +8884,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8762,6 +8919,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8796,6 +8954,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8838,6 +8997,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8872,6 +9032,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8906,6 +9067,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8940,6 +9102,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -8970,6 +9133,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9004,6 +9168,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9042,6 +9207,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9080,6 +9246,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9122,6 +9289,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9156,6 +9324,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9194,6 +9363,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9228,6 +9398,7 @@ export const F2_RECIPES = [
         "count": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9262,6 +9433,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9292,6 +9464,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9326,6 +9499,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9364,6 +9538,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9398,6 +9573,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9428,6 +9604,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9461,6 +9638,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9507,6 +9685,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9545,6 +9724,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9583,6 +9763,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9614,6 +9795,7 @@ export const F2_RECIPES = [
         "chance": 0.993
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9651,6 +9833,7 @@ export const F2_RECIPES = [
         "catalyst": 2
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9680,6 +9863,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9705,6 +9889,7 @@ export const F2_RECIPES = [
         "count": 3
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9739,6 +9924,7 @@ export const F2_RECIPES = [
         "count": 10
       }
     ],
+    "allowProductivity": true,
     "enabledAtStart": false
   },
   {
@@ -9773,6 +9959,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9803,6 +9990,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   },
   {
@@ -9837,6 +10025,7 @@ export const F2_RECIPES = [
         "count": 1
       }
     ],
+    "allowProductivity": false,
     "enabledAtStart": false
   }
 ];
