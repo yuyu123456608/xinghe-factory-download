@@ -633,7 +633,10 @@ body.mobile-ui .transfer-item .btn.xs { font-size: 8.5px; padding: 0 3px; }
   border-radius: 2px !important;
 }
 .btn, button, .tool-btn, input, select { box-shadow: inset 0 2px 0 rgba(255,255,255,.08), inset 0 -2px 0 rgba(0,0,0,.35); }
-.btn.primary, .btn.accent { background-image: none !important; }
+.btn.primary { background: #d99a32 !important; color: #1a1408 !important; border: 1px solid #ffd98c !important; font-weight: 700; }
+.btn.primary:hover { background: #efb54a !important; }
+.btn.accent { background: #2f86c7 !important; color: #ffffff !important; border: 1px solid #85d0ff !important; font-weight: 700; }
+.btn.accent:hover { background: #3b9be0 !important; }
 .btn:active, button:active, .tool-btn.active { transform: translateY(1px); }
 .tab.active, .btn.active, .build-item.selected, .slot.selected {
   outline: 2px solid #ffd36a; outline-offset: -2px;
