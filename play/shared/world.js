@@ -2530,6 +2530,7 @@ export function applyAction(state, playerId, a, events) {
       if (!def?.moduleSlots) { events.push({ type: 'toast', text: '这个建筑没有模块插槽', to: playerId }); return; }
       const mid = a.item || a.module;
       if (!MODULES[mid] || !ITEMS[mid]) return;
+      if (def.beacon && MODULES[mid].productivity > 0) { events.push({ type: 'toast', text: '信标不能安装产能模块', to: playerId }); return; }
       if (invCount(p.inv, mid) <= 0) return;
       if (!Array.isArray(e.modules)) e.modules = [];
       if (e.modules.length >= def.moduleSlots) { events.push({ type: 'toast', text: '模块插槽已满', to: playerId }); return; }

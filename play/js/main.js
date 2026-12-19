@@ -1059,7 +1059,7 @@ function modulesHTML(e, def) {
   if (!def.moduleSlots) return '';
   const mods = Array.isArray(e.modules) ? e.modules : [];
   const p = localPlayer();
-  const options = Object.entries(MODULES).filter(([id]) => (p?.inv?.[id] || 0) > 0).map(([id, m]) => `<option value="${id}">${escapeHTML(m.name)}（${escapeHTML(m.label)}）×${p.inv[id]}</option>`).join('');
+  const options = Object.entries(MODULES).filter(([id]) => (p?.inv?.[id] || 0) > 0 && !(def.beacon && MODULES[id].productivity > 0)).map(([id, m]) => `<option value="${id}">${escapeHTML(m.name)}（${escapeHTML(m.label)}）×${p.inv[id]}</option>`).join('');
   const listed = mods.map((mid, i) => { const m = MODULES[mid]; return `<div class="inv-chip">${itemIconHTML(mid, 20)}<span title="${escapeHTML(m?.label || '')}">${escapeHTML(m?.name || mid)}</span><button class="icon-btn" style="width:20px;height:20px;font-size:12px" data-act="remove-module" data-index="${i}" title="拆下模块">×</button></div>`; }).join('');
   return `<div class="insp-section"><div class="insp-section-title">模块插槽 ${mods.length} / ${def.moduleSlots}</div>
     <div class="inv-chips">${listed || '<span class="muted small">没有安装模块。速度/产能/节能模块会影响生产速度、产出与耗电。</span>'}</div>
