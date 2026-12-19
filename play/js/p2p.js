@@ -550,6 +550,7 @@ export class P2PTransport {
     if (!PeerCtor) { this._error('PeerJS 库加载失败，无法进行 P2P 联机'); return; }
     this.role = 'connecting';
     this._lastJoinMsg = { code, name: msg.name || '玩家' };
+    this._emit({ t: 'join-progress', text: `正在连接房间 ${code}…` });
     this._startClientAttempt(code, msg.name || '玩家', 0);
   }
   _startClientAttempt(code, name, attempt) {
@@ -582,6 +583,7 @@ export class P2PTransport {
       cleanup();
       if (allowRetry && attempt < 1) {
         this.role = 'connecting';
+        this._emit({ t: 'join-progress', text: '首次连接超时，正在自动重试连接…', toast: true });
         setTimeout(() => {
           if (token !== this._joinToken || this.role !== 'connecting') return;
           this._startClientAttempt(code, name, attempt + 1);
@@ -605,7 +607,7 @@ export class P2PTransport {
           ? '首次连接超时，正在重试…'
           : '连接超时：房号错误、房主不在线或信令服务器不可用', true);
       }
-    }, attempt < 1 ? 10000 : 12000);
+    }, attempt < 1 ? 8000 : 10000);
 
     peer.on('open', () => {
       if (!active()) return;

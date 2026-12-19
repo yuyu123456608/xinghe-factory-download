@@ -67,10 +67,24 @@ function wsSend(obj) {
 // 开房/加入请求做短时间防抖，避免双击或连点一次创建多个存档与残留房间
 function sendRoomRequest(obj) {
   const now = Date.now();
-  if (now - G.roomReqAt < 1500) return false;
+  if (now - G.roomReqAt < 1500) { toast('操作太快，请稍候再试一次', 'warn'); return false; }
   G.roomReqAt = now;
   if (!wsSend(obj)) { G.roomReqAt = 0; toast('正在连接服务器，请稍候再试', 'warn'); return false; }
   return true;
+}
+function setJoinStatus(text, bad = false) {
+  const st = $('joinStatus'); if (!st) return;
+  st.textContent = text || '';
+  st.classList.toggle('hidden', !text);
+  st.classList.toggle('bad', !!bad);
+}
+function setJoinBusy(busy, text = '') {
+  G.joinBusy = !!busy;
+  const btn = $('btnJoin'), inp = $('joinCode');
+  if (btn) { btn.disabled = !!busy; btn.textContent = busy ? '连接中…' : '进入房间'; }
+  if (inp) inp.disabled = !!busy;
+  if (busy) setJoinStatus(text || '正在连接房间…');
+  else setJoinStatus('');
 }
 function action(a) { wsSend({ t: 'action', action: a }); }
 function fmtTime(sec) {
@@ -175,13 +189,21 @@ function connectWS() {
 function handleMessage(msg) {
   switch (msg.t) {
     case 'saves': renderSaveList(msg.saves || []); break;
-    case 'joined': onJoined(msg); break;
+    case 'joined': setJoinBusy(false); setJoinStatus(''); onJoined(msg); break;
+    case 'join-progress': setJoinBusy(true, msg.text || '正在连接房间…'); if (msg.toast && msg.text) toast(msg.text, 'warn'); break;
     case 'state': onSnapshot(msg.state); break;
     case 'events': for (const e of msg.events || []) handleEvent(e); break;
-    case 'room-closed': onRoomClosed(msg.reason || '房间已关闭'); break;
-    case 'left': returnToLobby(); break;
+    case 'room-closed': setJoinBusy(false); onRoomClosed(msg.reason || '房间已关闭'); break;
+    case 'left': setJoinBusy(false); returnToLobby(); break;
     case 'toast': toast(msg.text || ''); break;
-    case 'error': G.roomReqAt = 0; toast(msg.message || '发生错误', 'bad'); if (msg.code === 'NO_ROOM') { /* 留在大厅 */ } break;
+    case 'error': {
+      G.roomReqAt = 0;
+      const joinFailed = !!G.joinBusy;
+      setJoinBusy(false);
+      if (joinFailed && !G.joined) setJoinStatus(msg.message || '加入房间失败，请检查房间号后重试', true);
+      toast(msg.message || '发生错误', 'bad');
+      break;
+    }
     case 'pong': break;
   }
 }
@@ -270,6 +292,7 @@ function onRoomClosed(reason) {
   returnToLobby();
 }
 function returnToLobby() {
+  setJoinBusy(false); setJoinStatus('');
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null;
   $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
@@ -447,9 +470,12 @@ function initLobby() {
   if (presetSelect) { presetSelect.addEventListener('change', syncPresetDesc); syncPresetDesc(); }
   $('btnJoin').addEventListener('click', () => {
     ensureAudio();
+    if (G.joinBusy) return;
     const code = $('joinCode').value.trim().toUpperCase();
-    if (!/^[A-Z0-9]{4}$/.test(code)) { toast('请输入 4 位房间号', 'warn'); return; }
-    sendRoomRequest({ t: 'join-room', code, name: currentName() });
+    if (!/^[A-Z0-9]{4}$/.test(code)) { toast('请输入 4 位房间号', 'warn'); setJoinStatus('请输入 4 位房间号', true); return; }
+    G.roomReqAt = 0;
+    setJoinBusy(true, `正在连接房间 ${code}…`);
+    if (!sendRoomRequest({ t: 'join-room', code, name: currentName() })) { setJoinBusy(false); setJoinStatus('加入请求没有发出，请检查网络后重试', true); }
   });
   $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoin').click(); });
   $('joinCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); });

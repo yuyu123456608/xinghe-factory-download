@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261220-fix10">
+  <link rel="stylesheet" href="style.css?v=20261220-fix11">
 </head>
 <body>
 <div id="app">
@@ -137,7 +137,6 @@
     </div>
 
     <div id="tooltip" class="hidden"></div>
-    <div id="toasts"></div>
     <div id="deathOverlay" class="hidden">
       <div class="death-card">
         <h2>你被虫族击倒了</h2>
@@ -153,6 +152,9 @@
       </div>
     </div>
   </div>
+
+  <!-- 全局提示：必须放在 HUD 外层，大厅里也能看到入房错误提示 -->
+  <div id="toasts"></div>
 
   <!-- 大厅 -->
   <div id="lobby">
@@ -205,6 +207,7 @@
             <input id="joinCode" maxlength="4" placeholder="4 位房间号" autocomplete="off" spellcheck="false">
             <button class="btn accent" id="btnJoin">进入房间</button>
           </div>
+          <div id="joinStatus" class="join-status hidden" role="status"></div>
           <div class="lan-box">
             <div class="lan-title">局域网访问地址</div>
             <div id="lanList" class="lan-list">正在获取…</div>
@@ -282,6 +285,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261220-fix10"></script>
+<script type="module" src="js/main.js?v=20261220-fix11"></script>
 </body>
 </html>
