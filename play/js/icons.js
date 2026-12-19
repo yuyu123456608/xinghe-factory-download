@@ -32,7 +32,7 @@ export function drawItemIcon(canvas, itemId, size = 36) {
   ctx.translate(s / 2, s / 2);
   ctx.scale(u, u);
   // 背景底板
-  const catBg = { raw: '#26303a', material: '#28323c', science: '#2a2f3e', ammo: '#332c25', building: '#272f38', fluid: '#222b34' }[item.cat] || '#28313a';
+  const catBg = { raw: '#26303a', material: '#28323c', science: '#2a2f3e', ammo: '#332c25', tool: '#2f3339', building: '#272f38', fluid: '#222b34' }[item.cat] || '#28313a';
   rr(ctx, -15, -15, 30, 30, 6); ctx.fillStyle = catBg; ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 1; ctx.stroke();
   const shape = item.shape;
@@ -84,6 +84,11 @@ export function drawItemIcon(canvas, itemId, size = 36) {
     ctx.save(); ctx.rotate(0.25);
     for (const x of [-6, 0, 6]) { rr(ctx, x - 2.6, -3, 5.2, 13, 1.5); ctx.fillStyle = shade(c, 0.8); ctx.fill(); ctx.beginPath(); ctx.moveTo(x - 2.6, -3); ctx.quadraticCurveTo(x, -13, x + 2.6, -3); ctx.fillStyle = '#e2b85f'; ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(x - 1.5, -7, 1.2, 5); }
     ctx.restore();
+  } else if (shape === 'pistol') {
+    rr(ctx, -12, -8, 21, 8, 2.2); const pg = ctx.createLinearGradient(0, -8, 0, 0); pg.addColorStop(0, shade(c, 1.25)); pg.addColorStop(1, shade(c, 0.62)); ctx.fillStyle = pg; ctx.fill(); ctx.strokeStyle = shade(c, 0.45); ctx.lineWidth = 1; ctx.stroke();
+    ctx.save(); ctx.translate(3, -1); ctx.rotate(0.22); rr(ctx, -3.5, 0, 7, 12, 2); ctx.fillStyle = '#4a3c32'; ctx.fill(); ctx.strokeStyle = '#241d18'; ctx.lineWidth = 0.9; ctx.stroke(); ctx.restore();
+    ctx.strokeStyle = shade(c, 0.5); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(-1, 2, 4.5, 0.1, 2.3); ctx.stroke();
+    rr(ctx, 7, -6.5, 6, 2.5, 1); ctx.fillStyle = '#d7e1e8'; ctx.fill();
   } else if (shape === 'belt') {
     rr(ctx, -13, -7, 26, 14, 4); ctx.fillStyle = '#2d333b'; ctx.fill(); ctx.strokeStyle = '#5f6a72'; ctx.lineWidth = 1.2; ctx.stroke();
     ctx.strokeStyle = c; ctx.lineWidth = 2; for (const x of [-7, 0, 7]) { ctx.beginPath(); ctx.moveTo(x - 3, -3.5); ctx.lineTo(x, 0); ctx.lineTo(x - 3, 3.5); ctx.stroke(); }

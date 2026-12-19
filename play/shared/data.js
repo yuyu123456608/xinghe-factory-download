@@ -146,6 +146,8 @@ function I(id, name, cat, o = {}) {
     color: o.color ?? '#8ea0ae',
     icon: o.icon ?? id,
     shape: o.shape ?? 'part',
+    mag: o.mag ?? 0,
+    damage: o.damage ?? 0,
     desc: o.desc ?? ''
   };
 }
@@ -195,8 +197,9 @@ I('science-blue', '蓝瓶·化工科技包', 'science', { color: '#4b8fe8', shap
 I('science-military', '灰瓶·军事科技包', 'science', { color: '#a8adb5', shape: 'flask', desc: '军事科研消耗品。' });
 I('science-production', '紫瓶·生产科技包', 'science', { color: '#b36ae0', shape: 'flask', desc: '生产科研消耗品。' });
 I('science-utility', '黄瓶·效用科技包', 'science', { color: '#e3c344', shape: 'flask', desc: '效用科研消耗品。' });
-I('firearm-magazine', '普通弹匣', 'ammo', { color: '#c9a45d', shape: 'ammo', stack: 200, desc: '供玩家与机枪炮塔使用。' });
-I('piercing-rounds-magazine', '穿甲弹匣', 'ammo', { color: '#d97a4a', shape: 'ammo', stack: 200, desc: '伤害更高的穿甲弹。' });
+I('firearm-magazine', '普通弹匣', 'ammo', { color: '#c9a45d', shape: 'ammo', stack: 200, mag: 10, damage: 12, desc: '弹匣容量 10 发，每发伤害 12，供手枪与机枪炮塔使用。' });
+I('piercing-rounds-magazine', '穿甲弹匣', 'ammo', { color: '#d97a4a', shape: 'ammo', stack: 200, mag: 8, damage: 22, desc: '弹匣容量 8 发，每发伤害 22；穿甲能力更强但弹匣更小。' });
+I('pistol', '手枪', 'tool', { color: '#b8c2cb', shape: 'pistol', stack: 1, desc: '基础枪械。必须携带手枪才能射击，每次射击消耗当前弹匣 1 发子弹。' });
 
 // ── 建筑物品 ────────────────────────────────────────────────
 const B = (id, name, o = {}) => I(id, name, 'building', { stack: o.stack ?? 50, color: o.color ?? '#7b8b99', shape: o.shape ?? 'building', desc: o.desc ?? '' });

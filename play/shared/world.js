@@ -444,18 +444,21 @@ export function hasAdjacentWater(state, x, y) {
 
 // ── 玩家 ────────────────────────────────────────────────────
 export const STARTER_KIT = {
-  'burner-mining-drill': 2, 'stone-furnace': 2, 'transport-belt': 40, 'burner-inserter': 10, inserter: 10,
-  'wooden-pole': 24, pipe: 12, 'wooden-chest': 4, lab: 1, 'science-red': 20,
-  'iron-plate': 120, 'iron-gear-wheel': 60, 'copper-plate': 60, 'copper-cable': 40, 'electronic-circuit': 25,
-  coal: 200, stone: 80, wood: 30, 'firearm-magazine': 60
+  'burner-mining-drill': 1, 'stone-furnace': 1, 'iron-plate': 8, pistol: 1
 };
+export const STARTER_MAGAZINE_COUNTS = { 'firearm-magazine': 10 };
 export function addPlayer(state, id, name, colorIdx = 0) {
   const p = {
     id, name: String(name || '工程师').slice(0, 16), color: PLAYER_COLORS[colorIdx % PLAYER_COLORS.length],
     x: state.spawn.x, y: state.spawn.y, dir: 1, hp: 100, maxHp: 100,
-    inv: { ...STARTER_KIT }, craftQueue: [], dead: false, respawn: 0,
+    inv: { ...STARTER_KIT }, magazines: [], activeMagId: null, nextMagId: 1, ammoVersion: 2,
+    craftQueue: [], dead: false, respawn: 0,
     cooldown: 0, lastHarvest: -10, lastDamage: -10, lastMsg: 0, kills: 0, joinedAt: state.time, online: true
   };
+  for (const [type, count] of Object.entries(STARTER_MAGAZINE_COUNTS)) {
+    for (let i = 0; i < count; i++) addFullMagazine(p, type);
+  }
+  p.activeMagId = p.magazines[0]?.id || null;
   state.players[id] = p;
   return p;
 }
@@ -477,6 +480,119 @@ export function invRemove(inv, item, n) {
   if (have - take <= 0) delete inv[item]; else inv[item] = have - take;
   return take;
 }
+// ── 弹匣系统：每个弹匣独立记录剩余子弹 ──────────────────────
+export const MAGAZINE_ITEM_IDS = Object.keys(ITEMS).filter(k => (ITEMS[k].mag || 0) > 0);
+export function isMagazineItem(item) { return (ITEMS[item]?.mag || 0) > 0; }
+export function magazineCapacity(item) { return ITEMS[item]?.mag || 0; }
+export function magazineDamage(item) { return ITEMS[item]?.damage || 0; }
+export function ensurePlayerMagazines(player) {
+  if (!player) return;
+  if (!Array.isArray(player.magazines)) player.magazines = [];
+  if (!Number.isFinite(player.nextMagId) || player.nextMagId < 1) player.nextMagId = 1;
+  if (player.ammoVersion !== 2) {
+    player.inv = player.inv || {};
+    if ((player.inv.pistol || 0) <= 0) player.inv.pistol = 1;
+    player.ammoVersion = 2;
+  }
+  const seen = new Set();
+  const clean = [];
+  for (const raw of player.magazines) {
+    if (!raw || !isMagazineItem(raw.type)) continue;
+    const cap = magazineCapacity(raw.type);
+    let ammo = Number(raw.ammo);
+    if (!Number.isFinite(ammo)) ammo = cap;
+    ammo = clamp(Math.floor(ammo), 0, cap);
+    if (ammo <= 0) continue;
+    let id = raw.id;
+    if (!id || seen.has(id)) {
+      do { id = 'm' + (player.nextMagId++); } while (seen.has(id));
+    }
+    seen.add(id);
+    const m = /^m(\d+)$/.exec(id);
+    if (m) player.nextMagId = Math.max(player.nextMagId, Number(m[1]) + 1);
+    clean.push({ id, type: raw.type, ammo });
+  }
+  player.magazines = clean;
+  if (player.inv) {
+    for (const type of MAGAZINE_ITEM_IDS) {
+      const n = player.inv[type] || 0;
+      if (n > 0) { delete player.inv[type]; for (let i = 0; i < n; i++) addFullMagazine(player, type); }
+      else delete player.inv[type];
+    }
+  }
+  if (!player.activeMagId || !player.magazines.some(m => m.id === player.activeMagId && m.ammo > 0)) {
+    player.activeMagId = player.magazines[0]?.id || null;
+  }
+}
+export function addFullMagazine(player, type, ammo = null) {
+  if (!player) return null;
+  if (!Array.isArray(player.magazines)) player.magazines = [];
+  const cap = magazineCapacity(type);
+  if (!cap) return null;
+  const amount = ammo == null ? cap : clamp(Math.floor(ammo), 0, cap);
+  if (amount <= 0) return null;
+  if (!Number.isFinite(player.nextMagId) || player.nextMagId < 1) player.nextMagId = 1;
+  let id;
+  do { id = 'm' + (player.nextMagId++); } while (player.magazines.some(m => m.id === id));
+  const mag = { id, type, ammo: amount };
+  player.magazines.push(mag);
+  if (!player.activeMagId || !player.magazines.some(m => m.id === player.activeMagId)) player.activeMagId = id;
+  return mag;
+}
+export function getActiveMagazine(player) {
+  if (!player || !Array.isArray(player.magazines)) return null;
+  let mag = player.magazines.find(m => m.id === player.activeMagId && m.ammo > 0);
+  if (!mag) {
+    mag = player.magazines.find(m => m.ammo > 0) || null;
+    player.activeMagId = mag?.id || null;
+  }
+  return mag;
+}
+export function selectPlayerMagazine(player, id) {
+  const mag = (player?.magazines || []).find(m => m.id === id && m.ammo > 0);
+  if (!mag) return false;
+  player.activeMagId = mag.id;
+  return true;
+}
+export function countPlayerMagazines(player, type = null) {
+  return (player?.magazines || []).filter(m => m.ammo > 0 && (!type || m.type === type)).length;
+}
+export function playerTotalRounds(player) {
+  return (player?.magazines || []).reduce((s, m) => s + (m.ammo || 0), 0);
+}
+export function consumePlayerMagazines(player, type, count = 1) {
+  let need = count;
+  while (need > 0) {
+    const candidates = (player.magazines || []).filter(m => m.type === type && m.ammo > 0).sort((a, b) => a.ammo - b.ammo);
+    const mag = candidates[0];
+    if (!mag) return false;
+    player.magazines = player.magazines.filter(m => m.id !== mag.id);
+    if (player.activeMagId === mag.id) player.activeMagId = player.magazines[0]?.id || null;
+    need--;
+  }
+  return true;
+}
+export function givePlayerItem(player, item, n = 1) {
+  if (!player || n <= 0) return;
+  if (isMagazineItem(item)) { for (let i = 0; i < n; i++) addFullMagazine(player, item); }
+  else invAdd(player.inv, item, n);
+}
+export function playerHasIngredients(player, ingredients, mult = 1) {
+  for (const g of ingredients) {
+    if (ITEMS[g.item]?.fluid) continue;
+    const need = g.count * mult;
+    const have = isMagazineItem(g.item) ? countPlayerMagazines(player, g.item) : (player.inv?.[g.item] || 0);
+    if (have < need) return false;
+  }
+  return true;
+}
+export function playerConsumeIngredients(player, ingredients, mult = 1) {
+  for (const g of ingredients) {
+    if (ITEMS[g.item]?.fluid) continue;
+    if (isMagazineItem(g.item)) consumePlayerMagazines(player, g.item, g.count * mult);
+    else invRemove(player.inv, g.item, g.count * mult);
+  }
+}
 export function invTotal(inv) { let s = 0; for (const k in inv) s += inv[k]; return s; }
 export function invHasAll(inv, ingredients, mult = 1) {
   return ingredients.every(g => ITEMS[g.item]?.fluid || (inv[g.item] || 0) >= g.count * mult);
@@ -486,7 +602,7 @@ export function invConsumeAll(inv, ingredients, mult = 1) {
 }
 export function invGiveItems(state, player, items) {
   if (!player) return;
-  for (const [k, v] of Object.entries(items)) if (v > 0) invAdd(player.inv, k, v);
+  for (const [k, v] of Object.entries(items)) if (v > 0) givePlayerItem(player, k, v);
 }
 
 // ── 建筑与库存容器 ──────────────────────────────────────────
@@ -527,7 +643,7 @@ export function initEntityState(state, e, opts = {}) {
   if (def.accumulator) { e.energy = e.energy ?? 0; e.energyMax = 5e6; e.produced = 0; e.charge = 0; }
   if (def.pole) { e.sat = 1; }
   if (def.lab) { e.inv = e.inv || {}; e.progress = e.progress || 0; e.working = false; e.sat = 1; }
-  if (def.turret) { e.inv = e.inv || {}; e.cd = e.cd || 0; e.targetId = null; e.sat = 1; }
+  if (def.turret) { e.inv = e.inv || {}; e.cd = e.cd || 0; e.targetId = null; e.sat = 1; e.loadedMag = e.loadedMag || null; }
   if (def.roboport) { e.sat = 1; }
   if (def.radar) { e.sat = 1; e.fogTimer = 0; }
   if (def.circuitOut) {
@@ -593,12 +709,14 @@ export function removeEntityById(state, id) {
 
 export function refundEntityToPlayer(e, player) {
   if (!player || !e || e.ghost) return;
+  ensurePlayerMagazines(player);
   const def = BUILDINGS[e.type];
-  const addInv = inv => { for (const [k, v] of Object.entries(inv || {})) invAdd(player.inv, k, v); };
-  if (e.items) for (const it of e.items) invAdd(player.inv, it.it, it.n);
+  const addInv = inv => { for (const [k, v] of Object.entries(inv || {})) givePlayerItem(player, k, v); };
+  if (e.items) for (const it of e.items) givePlayerItem(player, it.it, it.n);
   if (e.inv) addInv(e.inv);
   if (e.out) addInv(e.out);
   if (e.cars) for (const c of e.cars) addInv(c.inv);
+  if (e.loadedMag && isMagazineItem(e.loadedMag.type) && e.loadedMag.ammo > 0) addFullMagazine(player, e.loadedMag.type, e.loadedMag.ammo);
   if (def.item) invAdd(player.inv, def.item, 1);
   if (def.machine?.cats?.includes('smelting') && e.recipe) {
     // 不返还配方本身
@@ -763,12 +881,24 @@ export function harvestTile(state, player, x, y, events) {
 
 export function shoot(state, player, tx, ty, events) {
   if (player.dead || player.cooldown > 0) return;
-  const ammoKind = invCount(player.inv, 'piercing-rounds-magazine') > 0 ? 'piercing-rounds-magazine'
-    : invCount(player.inv, 'firearm-magazine') > 0 ? 'firearm-magazine' : null;
-  if (!ammoKind) { events.push({ type: 'sfx', name: 'empty', x: player.x, y: player.y }); player.cooldown = 0.25; return; }
-  invRemove(player.inv, ammoKind, 1);
+  ensurePlayerMagazines(player);
+  if (invCount(player.inv, 'pistol') <= 0) {
+    events.push({ type: 'sfx', name: 'empty', x: player.x, y: player.y });
+    player.cooldown = 0.25; return;
+  }
+  const mag = getActiveMagazine(player);
+  if (!mag) {
+    events.push({ type: 'sfx', name: 'empty', x: player.x, y: player.y });
+    player.cooldown = 0.25; return;
+  }
+  const ammoKind = mag.type;
+  mag.ammo -= 1;
+  if (mag.ammo <= 0) {
+    player.magazines = player.magazines.filter(m => m.id !== mag.id);
+    player.activeMagId = player.magazines[0]?.id || null;
+  }
   player.cooldown = 0.22;
-  const dmg = ammoKind === 'piercing-rounds-magazine' ? 22 : 12;
+  const dmg = magazineDamage(ammoKind) || 12;
   const angle = Math.atan2(ty - player.y, tx - player.x);
   const range = 10;
   let best = null, bestD = 1.15;
@@ -802,27 +932,35 @@ export function startHandCraft(state, player, recipeId, count = 1) {
   const r = RECIPES[recipeId];
   if (!r || !state.unlockedRecipes.includes(recipeId)) return false;
   if (!(r.machineCats || [r.cat]).includes('hand')) return false;
-  if (!invHasAll(player.inv, r.ingredients, 1)) return false;
-  invConsumeAll(player.inv, r.ingredients, 1);
+  ensurePlayerMagazines(player);
+  if (!playerHasIngredients(player, r.ingredients, 1)) return false;
+  playerConsumeIngredients(player, r.ingredients, 1);
   const last = player.craftQueue[player.craftQueue.length - 1];
   if (last && last.recipe === recipeId && last.count < 99) last.count += count;
   else player.craftQueue.push({ recipe: recipeId, count, progress: 0 });
   return true;
 }
+function addCraftResults(player, r) {
+  for (const g of r.results) {
+    if (isMagazineItem(g.item)) { for (let i = 0; i < g.count; i++) addFullMagazine(player, g.item); }
+    else invAdd(player.inv, g.item, g.count);
+  }
+}
 function updateCraftQueue(state, p, dt) {
   if (!p.craftQueue.length) return;
+  ensurePlayerMagazines(p);
   const job = p.craftQueue[0];
   const r = RECIPES[job.recipe];
   if (!r) { p.craftQueue.shift(); return; }
   job.progress += dt;
   while (job.progress >= r.time) {
     job.progress -= r.time;
-    for (const g of r.results) invAdd(p.inv, g.item, g.count * 1);
+    addCraftResults(p, r);
     state.stats.itemsProduced += 1;
     job.count--;
     if (job.count <= 0) { p.craftQueue.shift(); break; }
-    if (!invHasAll(p.inv, r.ingredients, 1)) { p.craftQueue.shift(); break; }
-    invConsumeAll(p.inv, r.ingredients, 1);
+    if (!playerHasIngredients(p, r.ingredients, 1)) { p.craftQueue.shift(); break; }
+    playerConsumeIngredients(p, r.ingredients, 1);
   }
 }
 
@@ -1573,6 +1711,7 @@ function taskRewardText(reward) {
 export function applyAction(state, playerId, a, events) {
   const p = state.players[playerId];
   if (!p || !a) return;
+  ensurePlayerMagazines(p);
   switch (a.type) {
     case 'place': {
       if (p.dead) return;
@@ -1762,7 +1901,7 @@ export function applyAction(state, playerId, a, events) {
         entry.status = 'claimable'; entry.progress = ev.progress; entry.target = ev.target; entry.parts = ev.parts;
       }
       if (entry.status !== 'claimable') { events.push({ type: 'toast', text: '任务目标还没有完成，不能领取奖励', to: playerId }); return; }
-      for (const [item, count] of Object.entries(task.reward || {})) invAdd(p.inv, item, count);
+      for (const [item, count] of Object.entries(task.reward || {})) givePlayerItem(p, item, count);
       entry.status = 'completed'; entry.progress = entry.target; entry.claimedAt = state.time; entry.claimedBy = p.name;
       if (tk.tracked === a.taskId) tk.tracked = pickTrackedTask(tk);
       events.push({ type: 'sfx', name: 'tech' });
@@ -1774,6 +1913,10 @@ export function applyAction(state, playerId, a, events) {
       break;
     }
     case 'shoot': shoot(state, p, a.tx, a.ty, events); break;
+    case 'select-magazine': {
+      if (selectPlayerMagazine(p, a.id)) events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
     case 'harvest': harvestTile(state, p, a.x, a.y, events); break;
     case 'wire': {
       const ea = state.entities[a.a], eb = state.entities[a.b];
@@ -2476,11 +2619,18 @@ function updateCombat(state, dt, events) {
       events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#66c8ff' });
       events.push({ type: 'sfx', name: 'laser' });
     } else {
-      const ammo = (e.inv?.[t.ammo2] || 0) > 0 ? t.ammo2 : ((e.inv?.[t.ammo] || 0) > 0 ? t.ammo : null);
-      if (!ammo) continue;
-      invRemove(e.inv, ammo, 1);
+      let mag = e.loadedMag;
+      if (!mag || !isMagazineItem(mag.type) || (mag.ammo || 0) <= 0) {
+        const ammo = (e.inv?.[t.ammo2] || 0) > 0 ? t.ammo2 : ((e.inv?.[t.ammo] || 0) > 0 ? t.ammo : null);
+        if (!ammo) continue;
+        invRemove(e.inv, ammo, 1);
+        mag = { type: ammo, ammo: magazineCapacity(ammo) };
+        e.loadedMag = mag;
+      }
+      mag.ammo -= 1;
+      if (mag.ammo <= 0) e.loadedMag = null;
       e.cd = t.cooldown;
-      target.hp -= ammo === t.ammo2 ? 22 : t.damage;
+      target.hp -= magazineDamage(mag.type) || t.damage;
       events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#ffe28a' });
       events.push({ type: 'sfx', name: 'shoot' });
     }

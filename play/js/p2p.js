@@ -3,7 +3,8 @@
 // 对上层 main.js 暴露与 WebSocket 相同的 send / onmessage 接口。
 import {
   createGame, addPlayer, applyAction, tickGame,
-  exportFullState, exportLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain
+  exportFullState, exportLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
+  ensurePlayerMagazines
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
 
@@ -160,7 +161,7 @@ async function loadLocalSave(id) {
   data._tileMap = new Map();
   data.bots = []; data.effects = []; data.signals = {};
   data.players = data.players || {};
-  for (const pid in data.players) data.players[pid].online = false;
+  for (const pid in data.players) { data.players[pid].online = false; ensurePlayerMagazines(data.players[pid]); }
   data.saveId = id;
   rebuildTileMap(data);
   return data;
@@ -194,6 +195,7 @@ function claimPlayer(room, clientId, name) {
   if (p) {
     delete state.players[p.id];
     p.id = clientId; p.online = true; p.dead = false; p.hp = p.maxHp; p.respawn = 0;
+    ensurePlayerMagazines(p);
     state.players[clientId] = p;
     return p;
   }

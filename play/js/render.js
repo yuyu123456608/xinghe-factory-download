@@ -825,7 +825,15 @@ export class Renderer {
     ctx.fillStyle = '#4d5a64'; roundRect(ctx, 0.12, -0.08, 0.46, 0.07, 0.03); ctx.fill(); roundRect(ctx, 0.12, 0.01, 0.46, 0.07, 0.03); ctx.fill();
     if (def.turret.laser) { ctx.fillStyle = `rgba(100,205,255,${0.7 + Math.sin(o.now * 6) * 0.3})`; ctx.beginPath(); ctx.arc(0.5, 0, 0.07, 0, 6.28); ctx.fill(); }
     ctx.restore();
-    if (!def.turret.laser) { const ammo = (e.inv?.[def.turret.ammo2] || 0) + (e.inv?.[def.turret.ammo] || 0); ctx.fillStyle = '#1b2228'; ctx.fillRect(-0.3, -0.44, 0.6, 0.06); ctx.fillStyle = ammo > 0 ? '#ffd166' : '#6f4a3a'; ctx.fillRect(-0.3, -0.44, 0.6 * Math.min(1, ammo / 50), 0.06); }
+    if (!def.turret.laser) {
+      const invRounds = (e.inv?.[def.turret.ammo2] || 0) * (ITEMS[def.turret.ammo2]?.mag || 0) + (e.inv?.[def.turret.ammo] || 0) * (ITEMS[def.turret.ammo]?.mag || 0);
+      const loadedRounds = e.loadedMag ? Math.max(0, e.loadedMag.ammo || 0) : 0;
+      const totalRounds = invRounds + loadedRounds;
+      ctx.fillStyle = '#1b2228'; ctx.fillRect(-0.3, -0.44, 0.6, 0.06);
+      ctx.fillStyle = totalRounds > 0 ? '#ffd166' : '#6f4a3a';
+      ctx.fillRect(-0.3, -0.44, 0.6 * Math.min(1, totalRounds / 50), 0.06);
+      if (loadedRounds > 0) { ctx.fillStyle = '#fff1b8'; ctx.fillRect(-0.3, -0.44, 0.6 * Math.min(1, loadedRounds / 50), 0.06); }
+    }
     ctx.fillStyle = e.targetId ? '#ff7760' : ((e.sat ?? 1) > 0.05 ? '#7ce38a' : '#66584a'); ctx.beginPath(); ctx.arc(-0.28, -0.28, 0.05, 0, 6.28); ctx.fill();
     ctx.restore();
   }

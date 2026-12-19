@@ -508,7 +508,21 @@ function updateHud(force = false) {
   const hpPct = clamp(p.hp / p.maxHp * 100, 0, 100);
   const fill = $('hpFill'); fill.style.width = hpPct + '%'; fill.classList.toggle('low', hpPct < 35);
   $('hpText').textContent = Math.ceil(p.hp);
-  $('ammoText').textContent = `${(p.inv['piercing-rounds-magazine'] || 0) + (p.inv['firearm-magazine'] || 0)} 发`;
+  const mags = Array.isArray(p.magazines) ? p.magazines.filter(m => m.ammo > 0) : [];
+  const activeMag = mags.find(m => m.id === p.activeMagId) || mags[0] || null;
+  const hasPistol = (p.inv?.pistol || 0) > 0;
+  $('ammoText').textContent = !hasPistol ? '未携带手枪'
+    : activeMag ? `${activeMag.ammo}/${ITEMS[activeMag.type]?.mag || 0} 发 · ${mags.length} 个弹匣` : '无弹匣';
+  const strip = $('magStrip');
+  if (strip) {
+    const sig = (hasPistol ? 'p' : 'n') + '|' + (activeMag?.id || '') + '|' + mags.map(m => `${m.id}:${m.type}:${m.ammo}`).join(',');
+    if (G._magStripSig !== sig) {
+      G._magStripSig = sig;
+      if (!hasPistol) strip.innerHTML = '<span class="mag-empty">需要手枪才能射击</span>';
+      else if (!mags.length) strip.innerHTML = '<span class="mag-empty">没有弹匣，按 E 打开背包手搓普通弹匣</span>';
+      else strip.innerHTML = mags.map(m => { const it = ITEMS[m.type]; const cap = it?.mag || 0; const pct = clamp(m.ammo / cap * 100, 0, 100); return `<span class="mag-chip ${m.id === activeMag?.id ? 'active' : ''} ${m.type === 'piercing-rounds-magazine' ? 'piercing' : ''}" title="${escapeHTML(it?.name || m.type)} ${m.ammo}/${cap} 发${m.id === activeMag?.id ? '（当前）' : ''}"><b>${m.ammo}</b>/${cap}<i style="width:${pct}%"></i></span>`; }).join('');
+    }
+  }
   $('killText').textContent = p.kills || 0;
   $('onlineCount').textContent = Object.values(st.players).filter(q => q.online !== false).length;
   $('btnSave').style.display = G.host ? '' : 'none';
@@ -1121,7 +1135,8 @@ function renderInspector() {
   // 炮塔
   else if (def.turret) {
     const t = def.turret;
-    html += `<div class="insp-section"><div class="insp-row"><span>射程 / 伤害</span><b>${t.range} 格 · ${t.damage}${t.laser ? '（耗电 800 kW）' : ''}</b></div><div class="insp-row"><span>开火间隔</span><b>${t.cooldown} 秒</b></div>${t.laser ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : `<div class="insp-section-title">弹匣</div>${invChips(e.inv, '没有弹药，用机械臂把弹匣送进来。')}`}<div class="muted small">自动攻击射程内最近的虫族；右键可拆除回收。</div></div>`;
+    const loaded = e.loadedMag && e.loadedMag.ammo > 0 ? `${escapeHTML(ITEMS[e.loadedMag.type]?.name || e.loadedMag.type)} ${e.loadedMag.ammo}/${ITEMS[e.loadedMag.type]?.mag || 0} 发` : '未装填';
+    html += `<div class="insp-section"><div class="insp-row"><span>射程 / 伤害</span><b>${t.range} 格 · ${t.damage}${t.laser ? '（耗电 800 kW）' : ''}</b></div><div class="insp-row"><span>开火间隔</span><b>${t.cooldown} 秒</b></div>${t.laser ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : `<div class="insp-row"><span>当前弹匣</span><b>${loaded}</b></div><div class="inv-section-title">备用弹匣</div>${invChips(e.inv, '没有备用弹匣，用机械臂把弹匣送进来。')}`}<div class="muted small">自动攻击射程内最近的虫族；每发消耗当前弹匣 1 发子弹，打空后自动装填备用弹匣；右键可拆除回收。</div></div>`;
   }
   // 电路组合器
   else if (def.circuitOut) {
@@ -1398,32 +1413,50 @@ function renderModal(type) {
   if (type === 'blueprints') drawAllBlueprintPreviews();
 }
 function invFilterValue() { return G.invFilter || 'all'; }
-const INV_FILTERS = [['all', '全部'], ['raw', '原料'], ['material', '材料'], ['building', '建筑'], ['science', '科技包'], ['ammo', '弹药']];
+const INV_FILTERS = [['all', '全部'], ['raw', '原料'], ['material', '材料'], ['building', '建筑'], ['science', '科技包'], ['ammo', '弹药'], ['tool', '装备']];
+function ingredientCountOf(p, item) {
+  if ((ITEMS[item]?.mag || 0) > 0) return (p?.magazines || []).filter(m => m.type === item && m.ammo > 0).length;
+  return p?.inv?.[item] || 0;
+}
 function renderInventoryModal(body) {
   const p = localPlayer(); if (!p) return;
   const f = invFilterValue();
-  const invList = Object.entries(p.inv || {}).filter(([k, v]) => v > 0 && (f === 'all' || ITEMS[k]?.cat === f)).sort((a, b) => (ITEMS[a[0]]?.cat || '').localeCompare(ITEMS[b[0]]?.cat || '') || (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || ''));
+  const mags = Array.isArray(p.magazines) ? p.magazines.filter(m => m.ammo > 0) : [];
+  const activeMag = mags.find(m => m.id === p.activeMagId) || mags[0] || null;
+  const invList = Object.entries(p.inv || {}).filter(([k, v]) => v > 0 && f !== 'ammo' && (f === 'all' || ITEMS[k]?.cat === f)).sort((a, b) => (ITEMS[a[0]]?.cat || '').localeCompare(ITEMS[b[0]]?.cat || '') || (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || ''));
+  const totalItems = Object.values(p.inv || {}).reduce((a, b) => a + b, 0) + mags.length;
+  const magHTML = mags.length
+    ? `<div class="mag-grid">${mags.map(m => {
+        const it = ITEMS[m.type]; const cap = it?.mag || 0; const pct = clamp(m.ammo / cap * 100, 0, 100);
+        const isActive = m.id === activeMag?.id;
+        return `<button class="mag-cell ${isActive ? 'active' : ''} ${m.type === 'piercing-rounds-magazine' ? 'piercing' : ''}" data-select-mag="${m.id}" title="每个弹匣独立记录子弹，点击切换为当前弹匣">
+          <span class="mag-ic">${itemIconHTML(m.type, 22)}</span>
+          <span class="mag-info"><span class="mg-name">${escapeHTML(it?.name || m.type)}${isActive ? ' · 当前' : ''}</span><span class="mg-num">${m.ammo} / ${cap} 发</span><span class="mg-bar"><i style="width:${pct}%"></i></span></span>
+        </button>`;
+      }).join('')}</div>`
+    : '<div class="empty-note">没有弹匣。用铁板在右侧手搓普通弹匣；穿甲弹匣需要先研究军事学。</div>';
   const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
   handRecipes.sort((a, b) => (canCraft(a) ? 0 : 1) - (canCraft(b) ? 0 : 1) || a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
-  function canCraft(r) { return r.ingredients.every(g => (p.inv[g.item] || 0) >= g.count); }
+  function canCraft(r) { return r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count); }
   const queueHTML = (p.craftQueue || []).length ? `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${p.craftQueue.map(j => { const r = RECIPES[j.recipe]; return `<div class="queue-row">${itemIconHTML(r.results[0].item, 24)}<span>${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${clamp(j.progress / r.time * 100, 0, 100)}%"></div></div></div>`; }).join('')}</div>` : '';
   body.innerHTML = `<div class="inv-layout">
     <div class="inv-panel">
-      <h4>背包 · 共 ${Object.values(p.inv).reduce((a, b) => a + b, 0)} 件</h4>
+      <h4>背包 · 共 ${totalItems} 件 <span class="muted small">（${mags.length} 个弹匣）</span></h4>
       <div class="modal-tabs">${INV_FILTERS.map(([k, n]) => `<button class="modal-tab ${f === k ? 'active' : ''}" data-inv-filter="${k}">${n}</button>`).join('')}</div>
-      <div class="inv-grid">${invList.length ? invList.map(([k, v]) => { const it = ITEMS[k]; return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${v}</div></div></div>`; }).join('') : '<div class="empty-note">这个分类下没有物品</div>'}</div>
+      <div class="inv-subhead"><span>弹匣</span><span class="muted small">每个弹匣独立显示子弹，点击切换当前弹匣</span></div>
+      ${magHTML}
+      ${f === 'ammo' ? '' : `<div class="inv-grid">${invList.length ? invList.map(([k, v]) => { const it = ITEMS[k]; return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${v}</div></div></div>`; }).join('') : '<div class="empty-note">这个分类下没有物品</div>'}</div>`}
     </div>
     <div class="inv-panel">
       <h4>手搓制作 <span class="muted small">（手搓速度为基础速度，组装机可按机器速度批量生产）</span></h4>
       <div class="craft-list">${handRecipes.map(r => {
         const ok = canCraft(r);
-        const ings = r.ingredients.map(g => { const have = p.inv[g.item] || 0; const lack = have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${have}/${g.count}</span>`; }).join(' · ');
+        const ings = r.ingredients.map(g => { const have = ingredientCountOf(p, g.item); const lack = have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${have}/${g.count}</span>`; }).join(' · ');
         return `<div class="craft-row">${itemIconHTML(r.results[0].item, 32)}<div class="craft-info"><strong>${escapeHTML(r.name)} <span class="muted small">×${r.results[0].count} · ${r.time}秒</span></strong><div class="craft-ing">${ings}</div></div><div class="craft-btns"><button class="btn sm ${ok ? 'primary' : ''}" data-craft="${r.id}" data-count="1" ${ok ? '' : 'disabled'}>制造</button><button class="btn sm" data-craft="${r.id}" data-count="5" ${ok ? '' : 'disabled'}>×5</button></div></div>`;
       }).join('')}</div>
       ${queueHTML}
     </div>
   </div>`;
-  // 修正 invList 的声明（覆盖上面示意变量，保证逻辑正确）
 }
 function renderTechModal(body) {
   const st = G.state, completed = st.research.completed || [], current = st.research.current, queue = st.research.queue || [];
@@ -1486,7 +1519,7 @@ function renderHelpModal(body) {
       <li><kbd>R</kbd> 旋转待放置建筑；<kbd>Q</kbd> 拾取鼠标下的建筑类型。</li>
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
-      <li><kbd>空格</kbd> 或 <kbd>F</kbd>：朝鼠标方向连续射击（消耗弹匣）。</li>
+      <li><kbd>空格</kbd> 或 <kbd>F</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
       <li>滚轮缩放；<kbd>M</kbd> 开关小地图；点击小地图可把镜头移过去，按 WASD 回到角色。</li>
       <li><kbd>E</kbd> 背包与手搓，<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
@@ -1503,7 +1536,7 @@ function renderHelpModal(body) {
       <li><b>铁路：</b>铺连续铁轨 → 铁轨旁放火车站 → 用“列车”物品点到铁轨上。列车加燃料后在所有车站间循环，停站 6 秒；机械臂可对准车头/货厢装卸。</li>
       <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
       <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
-      <li><b>战斗：</b>污染积累到 120 后会引来虫族进攻。机枪炮塔需要机械臂喂弹匣，激光炮塔耗电；石墙可以阻挡虫子。虫潮会混编红褐色近战虫和黄绿色喷吐虫。</li>
+      <li><b>战斗：</b>手枪必须携带弹匣才能射击。普通弹匣容量 10 发、单发伤害 12；穿甲弹匣容量 8 发、单发伤害 22。每个弹匣的剩余子弹独立显示，按 <kbd>E</kbd> 打开背包可点击切换当前弹匣。机枪炮塔同样先装填一个弹匣，再逐发消耗。污染积累到 120 后会引来虫族进攻，石墙可以阻挡虫子，虫潮会混编红褐色近战虫和黄绿色喷吐虫。</li>
       <li><b>通关：</b>科技树一路研究到“火箭发射井”，在发射井里生产 100 个火箭部件即可发射火箭。</li>
     </ul></div>
     <div class="help-card"><h4>地形、敌人与遗址</h4><ul>
@@ -1535,6 +1568,12 @@ function initModalEvents() {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.taskAct) { handleTaskAction(b.dataset.taskAct, b.dataset.taskId); return; }
     if (b.dataset.invFilter) { G.invFilter = b.dataset.invFilter; renderModal('inventory'); hydrateIcons(body); return; }
+    if (b.dataset.selectMag) {
+      action({ type: 'select-magazine', id: b.dataset.selectMag });
+      playSound('click');
+      setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 90);
+      return;
+    }
     if (b.dataset.craft) {
       const rid = b.dataset.craft, count = Number(b.dataset.count) || 1;
       action({ type: 'craft', recipe: rid, count });

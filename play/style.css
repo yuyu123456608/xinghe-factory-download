@@ -131,6 +131,14 @@ select { padding: 5px 6px; }
 #hpFill.low { background: linear-gradient(90deg, #e25745, #ff9274); }
 .ammo-row { color: var(--muted); flex-wrap: wrap; gap: 6px; }
 #ammoText { color: #ffd98c; font-weight: 700; }
+.mag-strip { display: flex; flex-wrap: wrap; gap: 3px; max-height: 62px; overflow-y: auto; margin: 0 0 5px; padding-right: 2px; }
+.mag-chip { position: relative; display: inline-flex; align-items: baseline; gap: 1px; padding: 2px 5px 4px; border-radius: 5px; background: rgba(42, 34, 24, .84); border: 1px solid rgba(201, 164, 93, .35); color: #d8c79f; font-size: 10px; line-height: 1; overflow: hidden; }
+.mag-chip b { color: #ffe2a1; font-size: 11px; }
+.mag-chip.piercing { background: rgba(58, 32, 24, .88); border-color: rgba(217, 122, 74, .45); color: #f0b692; }
+.mag-chip.piercing b { color: #ffc49e; }
+.mag-chip.active { border-color: #ffd166; box-shadow: 0 0 0 1px rgba(255, 209, 102, .45), 0 0 8px rgba(255, 180, 80, .25); color: #fff3cf; }
+.mag-chip i { position: absolute; left: 0; bottom: 0; height: 2px; background: #ffd166; opacity: .9; }
+.mag-empty { font-size: 11px; color: #c89a7b; }
 #chatLog { margin-top: 8px; max-height: 105px; overflow: hidden; display: flex; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.45; }
 .chat-line { word-break: break-word; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
 .chat-line b { font-weight: 700; }
@@ -265,6 +273,19 @@ body.touch-mode #rightDock { bottom: 132px; }
 .inv-layout { display: grid; grid-template-columns: 1.05fr 1fr; gap: 16px; }
 .inv-panel { background: rgba(10, 17, 25, .62); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .inv-panel h4 { margin: 0 0 9px; font-size: 13px; color: #dcebf8; }
+.inv-subhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 10px 0 5px; font-size: 12px; font-weight: 700; color: #e7d6b0; }
+.mag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 5px; max-height: 196px; overflow: auto; padding-right: 3px; margin-bottom: 10px; }
+.mag-cell { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 8px; background: rgba(38, 31, 23, .72); border: 1px solid rgba(201, 164, 93, .28); color: #e7dcc2; text-align: left; cursor: pointer; min-width: 0; }
+.mag-cell:hover { border-color: rgba(255, 209, 102, .65); }
+.mag-cell.active { border-color: #ffd166; background: rgba(74, 55, 27, .82); box-shadow: 0 0 0 1px rgba(255, 209, 102, .28) inset; }
+.mag-cell.piercing { border-color: rgba(217, 122, 74, .4); }
+.mag-cell canvas { width: 22px; height: 22px; flex: 0 0 auto; }
+.mag-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.mg-name { font-size: 10px; color: #c6b995; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-num { font-size: 12px; font-weight: 700; color: #ffe4aa; line-height: 1.1; }
+.mg-bar { display: block; height: 3px; border-radius: 2px; background: rgba(0, 0, 0, .4); overflow: hidden; }
+.mg-bar i { display: block; height: 100%; background: #ffd166; border-radius: 2px; }
+.mag-cell.piercing .mg-bar i { background: #ff9c63; }
 .inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; max-height: 420px; overflow: auto; padding-right: 3px; }
 .inv-cell { display: flex; align-items: center; gap: 7px; padding: 5px 7px 5px 5px; border-radius: 8px; background: rgba(24, 35, 47, .7); border: 1px solid var(--line); min-width: 0; }
 .inv-cell canvas { width: 30px; height: 30px; flex: 0 0 auto; }
