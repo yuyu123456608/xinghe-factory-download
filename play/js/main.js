@@ -36,13 +36,13 @@ const G = {
   mode: 'normal', wireFrom: null, wireColor: 'red',
   inspectorId: null, modal: null, invFilter: 'all', techSelected: null, techSearch: '', techFilter: 'all', invSearch: '',
   buildCapture: false, captureStart: null,
-  effects: [], chatLog: [], minimapOn: true,
+  effects: [], chatLog: [], minimapOn: true, bigMapOpen: false, bigMap: { zoom: 1, cx: W / 2, cy: H / 2 }, lastBigMap: 0,
   fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
   mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0,
   touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
   audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '',
-  blueprintInstant: false, hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · E 背包 · T 科技 · B 蓝图'
+  blueprintInstant: false, hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
 };
 
 // ── 小工具 ──────────────────────────────────────────────────
@@ -196,7 +196,7 @@ function onJoined(msg) {
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.cameraLocked = false; G.zoom = 1.05;
   G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
   G.effects = [];
-  $('lobby').classList.add('hidden'); $('hud').classList.remove('hidden'); $('modal').classList.add('hidden');
+  $('lobby').classList.add('hidden'); $('hud').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
   $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden');
   if (!G.renderer) { G.renderer = new Renderer($('game'), G); } else { G.renderer.mapBuilt = false; }
   G.renderer._miniSeed = null;
@@ -272,7 +272,7 @@ function onRoomClosed(reason) {
 function returnToLobby() {
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null;
-  $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden');
+  $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
   $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden'); $('inspector').classList.remove('storage-ui');
   document.body.classList.remove('storage-panel-open', 'transfer-dragging'); $('rightDock')?.classList.remove('storage-wide');
   $('questTracker')?.classList.add('hidden'); G._trackerSig = '';
@@ -755,6 +755,14 @@ function initInput() {
   window.addEventListener('keydown', e => {
     if (!G.joined) return;
     if (e.target?.id === 'chatInput') return;
+    if (e.code === 'KeyM' && !isTyping()) {
+      if (G.bigMapOpen) closeBigMap(); else openBigMap();
+      e.preventDefault(); return;
+    }
+    if (G.bigMapOpen) {
+      if (e.code === 'Escape') { closeBigMap(); e.preventDefault(); }
+      return;
+    }
     if (e.code === 'Escape') {
       if (G.modal) { closeModal(); e.preventDefault(); return; }
       if (G.inspectorId) { G.inspectorId = null; $('inspector').classList.add('hidden'); e.preventDefault(); return; }
@@ -779,7 +787,6 @@ function initInput() {
     if (k === 'KeyB') { toggleModal('blueprints'); e.preventDefault(); return; }
     if (k === 'KeyH') { toggleModal('help'); e.preventDefault(); return; }
     if (k === 'KeyJ') { toggleModal('tasks'); e.preventDefault(); return; }
-    if (k === 'KeyM') { G.minimapOn = !G.minimapOn; $('minimapWrap').classList.toggle('hidden', !G.minimapOn); e.preventDefault(); return; }
     if (k === 'Space' || k === 'KeyF') { G.shooting = true; e.preventDefault(); return; }
     if (k === 'Enter') { openChatInput(); e.preventDefault(); return; }
   });
@@ -871,6 +878,61 @@ function initInput() {
     toast('镜头已移到地图位置，按 WASD 移动会回到角色', '');
   });
 
+  // 放大的星球地图（M 键或小地图标题按钮打开）
+  $('minimapExpand').addEventListener('click', e => { e.stopPropagation(); openBigMap(); });
+  $('bigMapClose').addEventListener('click', closeBigMap);
+  $('bigMapZoomIn').addEventListener('click', () => setBigMapZoom(G.bigMap.zoom * 1.25));
+  $('bigMapZoomOut').addEventListener('click', () => setBigMapZoom(G.bigMap.zoom / 1.25));
+  $('bigMapCenter').addEventListener('click', () => {
+    const p = G.localPos || localPlayer(); if (!p) return;
+    G.bigMap.zoom = Math.max(2, G.bigMap.zoom); G.bigMap.cx = p.x; G.bigMap.cy = p.y;
+    clampBigMapCenter(); drawBigMapNow(); playSound('click');
+  });
+  let bigMapDrag = null;
+  const bigMapCanvas = $('bigMapCanvas');
+  const bigMapPos = (e) => {
+    const r = bigMapCanvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * bigMapCanvas.width / r.width, y: (e.clientY - r.top) * bigMapCanvas.height / r.height };
+  };
+  bigMapCanvas.addEventListener('wheel', e => {
+    if (!G.bigMapOpen) return;
+    e.preventDefault();
+    setBigMapZoom(G.bigMap.zoom * (e.deltaY < 0 ? 1.25 : 0.8), bigMapPos(e));
+  }, { passive: false });
+  bigMapCanvas.addEventListener('pointerdown', e => {
+    if (!G.bigMapOpen) return;
+    e.preventDefault();
+    bigMapDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, cx: G.bigMap.cx, cy: G.bigMap.cy, moved: false };
+    try { bigMapCanvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    bigMapCanvas.style.cursor = 'grabbing';
+  });
+  bigMapCanvas.addEventListener('pointermove', e => {
+    if (!bigMapDrag || bigMapDrag.id !== e.pointerId) return;
+    const dx = e.clientX - bigMapDrag.sx, dy = e.clientY - bigMapDrag.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 4) bigMapDrag.moved = true;
+    if (!bigMapDrag.moved) return;
+    const geom = bigMapGeom(bigMapCanvas), r = bigMapCanvas.getBoundingClientRect();
+    G.bigMap.cx = bigMapDrag.cx - dx * (bigMapCanvas.width / r.width) / geom.scale;
+    G.bigMap.cy = bigMapDrag.cy - dy * (bigMapCanvas.height / r.height) / geom.scale;
+    clampBigMapCenter(); drawBigMapNow();
+  });
+  const finishBigMapPointer = (e) => {
+    if (!bigMapDrag || bigMapDrag.id !== e.pointerId) return;
+    const drag = bigMapDrag; bigMapDrag = null;
+    bigMapCanvas.style.cursor = 'grab';
+    try { bigMapCanvas.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (e.type === 'pointerup' && !drag.moved) {
+      const r = bigMapCanvas.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+      const geom = bigMapGeom(bigMapCanvas), pos = bigMapPos(e);
+      const wx = (pos.x - geom.ox) / geom.scale, wy = (pos.y - geom.oy) / geom.scale;
+      if (wx < 0 || wy < 0 || wx > W || wy > H) return;
+      G.camera.x = clamp(wx, 0.5, W - 0.5); G.camera.y = clamp(wy, 0.5, H - 0.5); G.cameraLocked = true;
+      drawBigMapNow(); playSound('click');
+    }
+  };
+  bigMapCanvas.addEventListener('pointerup', finishBigMapPointer);
+  bigMapCanvas.addEventListener('pointercancel', finishBigMapPointer);
   // 聊天
   $('chatInput').addEventListener('keydown', e => {
     if (e.key === 'Enter') {
@@ -879,6 +941,70 @@ function initInput() {
     } else if (e.key === 'Escape') { e.target.value = ''; closeChatInput(); e.preventDefault(); }
     e.stopPropagation();
   });
+}
+// ── 放大的星球地图（M 键） ──────────────────────────────────
+function resizeBigMap() {
+  const c = $('bigMapCanvas'); if (!c) return false;
+  const size = Math.max(200, Math.floor(Math.min(880, window.innerWidth - 64, window.innerHeight - 108)));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const px = Math.round(size * dpr);
+  let changed = false;
+  if (c._cssSize !== size) { c.style.width = size + 'px'; c.style.height = size + 'px'; c._cssSize = size; changed = true; }
+  if (c.width !== px || c.height !== px) { c.width = px; c.height = px; changed = true; }
+  return changed;
+}
+function bigMapGeom(canvas) {
+  const zoom = clamp(G.bigMap.zoom, 1, 6);
+  const scale = Math.min(canvas.width, canvas.height) / W * zoom;
+  return {
+    zoom, scale,
+    ox: canvas.width / 2 - G.bigMap.cx * scale,
+    oy: canvas.height / 2 - G.bigMap.cy * scale
+  };
+}
+function clampBigMapCenter() {
+  const c = $('bigMapCanvas'); if (!c) return;
+  const geom = bigMapGeom(c);
+  const halfX = (c.width / 2) / geom.scale, halfY = (c.height / 2) / geom.scale;
+  G.bigMap.cx = halfX >= W / 2 ? W / 2 : clamp(G.bigMap.cx, halfX, W - halfX);
+  G.bigMap.cy = halfY >= H / 2 ? H / 2 : clamp(G.bigMap.cy, halfY, H - halfY);
+  G.bigMap.zoom = geom.zoom;
+}
+function drawBigMapNow() {
+  if (!G.bigMapOpen || !G.renderer || !G.state) return;
+  resizeBigMap();
+  clampBigMapCenter();
+  G.renderer.drawBigMap($('bigMapCanvas'), G.bigMap);
+  const zt = $('bigMapZoomText'); if (zt) zt.textContent = G.bigMap.zoom.toFixed(1) + '×';
+}
+function openBigMap() {
+  if (!G.joined || !G.state) return;
+  if (G.modal) closeModal();
+  G.bigMapOpen = true; G.bigMap = { zoom: 1, cx: W / 2, cy: H / 2 }; G.lastBigMap = 0;
+  G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  $('bigMapOverlay').classList.remove('hidden');
+  resizeBigMap(); clampBigMapCenter(); drawBigMapNow(); playSound('click');
+}
+function closeBigMap() {
+  if (!G.bigMapOpen) return;
+  G.bigMapOpen = false;
+  $('bigMapOverlay').classList.add('hidden');
+  const ae = document.activeElement;
+  if (ae && $('bigMapOverlay').contains(ae) && typeof ae.blur === 'function') ae.blur();
+}
+function setBigMapZoom(newZoom, anchor) {
+  const c = $('bigMapCanvas'); if (!c) return;
+  const nz = clamp(newZoom, 1, 6);
+  if (Math.abs(nz - G.bigMap.zoom) < 0.001) return;
+  if (anchor) {
+    const geom = bigMapGeom(c);
+    const wx = (anchor.x - geom.ox) / geom.scale, wy = (anchor.y - geom.oy) / geom.scale;
+    const ns = Math.min(c.width, c.height) / W * nz;
+    G.bigMap.cx = wx - (anchor.x - c.width / 2) / ns;
+    G.bigMap.cy = wy - (anchor.y - c.height / 2) / ns;
+  }
+  G.bigMap.zoom = nz;
+  clampBigMapCenter(); drawBigMapNow();
 }
 function startWire(color) {
   if (G.mode === 'wire' && G.wireColor === color) { clearWire(); return; }
@@ -1033,6 +1159,8 @@ function update(dt, now) {
   }
   // 小地图 4Hz
   if (G.minimapOn && now - G.lastMinimap > 0.25 && G.renderer) { G.lastMinimap = now; G.renderer.drawMinimap($('minimap')); }
+  // 放大的星球地图 5Hz 刷新
+  if (G.bigMapOpen && now - G.lastBigMap > 0.2) { G.lastBigMap = now; drawBigMapNow(); }
   updateTooltip();
   // FPS
   G.frames++;
@@ -1848,6 +1976,7 @@ function handleTaskAction(act, id) {
 function toggleModal(type) { if (G.modal === type) closeModal(); else openModal(type); }
 function openModal(type) {
   if (!G.joined) return;
+  if (G.bigMapOpen) closeBigMap();
   G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
   $('modal').classList.remove('hidden');
   renderModal(type); playSound('click');
@@ -2022,7 +2151,7 @@ function renderHelpModal(body) {
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
       <li><kbd>空格</kbd> 或 <kbd>F</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
-      <li>滚轮缩放；<kbd>M</kbd> 开关小地图；点击小地图可把镜头移过去，按 WASD 回到角色。</li>
+      <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、拖动平移，点击地图可把镜头移过去；点击右下角小地图可把镜头移过去，按 WASD 回到角色。</li>
       <li><kbd>E</kbd> 背包与手搓，<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
@@ -2182,7 +2311,7 @@ function initMobileUI() {
     document.body.classList.toggle('landscape', !portrait);
   };
   update();
-  window.addEventListener('resize', update);
+  window.addEventListener('resize', () => { update(); if (G.bigMapOpen) drawBigMapNow(); });
   window.addEventListener('orientationchange', () => setTimeout(update, 160));
   window.visualViewport?.addEventListener('resize', update);
   document.addEventListener('fullscreenchange', update);

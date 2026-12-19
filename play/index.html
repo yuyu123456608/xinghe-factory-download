@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261220-fix4">
+  <link rel="stylesheet" href="style.css?v=20261220-fix5">
 </head>
 <body>
 <div id="app">
@@ -108,7 +108,7 @@
 
     <div id="minimapWrap">
       <canvas id="minimap" width="196" height="196"></canvas>
-      <div class="minimap-label"><span>地图</span><span class="muted"><kbd>M</kbd> 开关</span></div>
+      <div class="minimap-label"><span>地图</span><button id="minimapExpand" type="button" class="minimap-expand" title="放大地图 (M)">放大地图 <kbd>M</kbd></button></div>
       <div class="minimap-legend" aria-label="小地图图例">
         <span><i style="background:#ff9a5c"></i>近战虫</span>
         <span><i style="background:#b6e85c"></i>喷吐虫</span>
@@ -243,6 +243,36 @@
     </div>
   </div>
 
+  <div id="bigMapOverlay" class="hidden" role="dialog" aria-label="放大的星球地图">
+    <div class="bigmap-panel">
+      <div class="bigmap-head">
+        <div class="bigmap-title">
+          <strong>星球地图</strong>
+          <span id="bigMapInfo" class="muted">384×384 · 滚轮缩放 · 拖动平移 · 点击地图移动镜头</span>
+        </div>
+        <div class="bigmap-actions">
+          <button id="bigMapZoomOut" type="button" title="缩小地图">−</button>
+          <span id="bigMapZoomText" class="bigmap-zoom">1.0×</span>
+          <button id="bigMapZoomIn" type="button" title="放大地图">+</button>
+          <button id="bigMapCenter" type="button" title="把地图移到玩家位置">回到玩家</button>
+          <button id="bigMapClose" type="button">关闭 <kbd>M</kbd></button>
+        </div>
+      </div>
+      <div class="bigmap-stage" id="bigMapStage">
+        <canvas id="bigMapCanvas" width="700" height="700"></canvas>
+      </div>
+      <div class="bigmap-legend">
+        <span><i style="background:#4fa3ff"></i>玩家</span>
+        <span><i style="background:#ff5d7a"></i>虫巢</span>
+        <span><i style="background:#ff9a5c"></i>近战虫</span>
+        <span><i style="background:#b6e85c"></i>喷吐虫</span>
+        <span><i style="background:#c8b678"></i>遗址</span>
+        <span><i style="background:#6f6555"></i>悬崖</span>
+        <span><i style="background:#ff2d2d"></i>死亡地点</span>
+      </div>
+    </div>
+  </div>
+
   <div id="fatal" class="hidden"></div>
 </div>
 <div id="rotateOverlay">
@@ -252,6 +282,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261220-fix4"></script>
+<script type="module" src="js/main.js?v=20261220-fix5"></script>
 </body>
 </html>

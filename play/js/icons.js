@@ -17,16 +17,29 @@ function shade(hex, f) {
   return `rgb(${r},${g},${b})`;
 }
 
+let _iconScratch = null;
+// 像素风物品图标：先画到 24×24 低分辨率缓冲，再用最近邻放大，得到硬边像素块
 export function drawItemIcon(canvas, itemId, size = 36) {
   if (!canvas) return;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const px = Math.round(size * dpr);
-  if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, size, size);
   const item = ITEMS[itemId];
   if (!item) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const px = Math.round(size * dpr);
+  if (canvas.width !== px || canvas.height !== px) { canvas.width = px; canvas.height = px; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, px, px);
+  const ICON_PIX = 24;
+  if (!_iconScratch) _iconScratch = document.createElement('canvas');
+  const sc = _iconScratch;
+  if (sc.width !== ICON_PIX || sc.height !== ICON_PIX) { sc.width = ICON_PIX; sc.height = ICON_PIX; }
+  const sctx = sc.getContext('2d');
+  sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.imageSmoothingEnabled = false;
+  sctx.clearRect(0, 0, ICON_PIX, ICON_PIX);
+  paintItemVector(sctx, item, itemId, ICON_PIX);
+  ctx.drawImage(sc, 0, 0, ICON_PIX, ICON_PIX, 0, 0, px, px);
+}
+function paintItemVector(ctx, item, itemId, size) {
   const c = item.color, s = size, u = s / 32;
   ctx.save();
   ctx.translate(s / 2, s / 2);
@@ -251,6 +264,7 @@ export function drawItemIcon(canvas, itemId, size = 36) {
   }
   ctx.restore();
 }
+
 
 export function itemIconHTML(itemId, size = 36, extra = '') {
   const item = ITEMS[itemId];

@@ -109,162 +109,118 @@ export class Renderer {
     if (x1 >= x0 && y1 >= y0) this.fogCtx.putImageData(this.fogImg, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
   }
   drawMapTile(ctx, x, y) {
-    const st = this.game.state;
-    const i = y * W + x, t = st.map.terrain[i], ore = st.map.ore[i], amt = st.map.oreAmt[i];
+    const st = this.game.state, i = y * W + x, t = st.map.terrain[i], ore = st.map.ore[i], amt = st.map.oreAmt[i];
     const px = x * MAP_PX, py = y * MAP_PX;
-    const h = hashTile(x, y, st.seed % 97);
-    // 基础地形
-    let col = TERRAIN_COLORS[t] || TERRAIN_COLORS[0];
-    ctx.fillStyle = col; ctx.fillRect(px, py, MAP_PX, MAP_PX);
+    const h = (k) => hashTile(x, y, k);
+    const B = 2; // 地图原生像素块 2px；主画面再按 2 CSS px 像素块最近邻放大
+    const block = (bx, by, bw, bh, col) => { ctx.fillStyle = col; ctx.fillRect(px + bx * B, py + by * B, bw * B, bh * B); };
+    const cAt = (xx, yy) => (xx < 0 || yy < 0 || xx >= W || yy >= H) ? -1 : st.map.terrain[yy * W + xx];
     if (t === 0) {
-      const g = ctx.createLinearGradient(px, py, px + MAP_PX, py + MAP_PX);
-      g.addColorStop(0, h > 0.5 ? '#46633f' : '#3e5939'); g.addColorStop(1, h > 0.5 ? '#3b5637' : '#45613f');
-      ctx.fillStyle = g; ctx.fillRect(px, py, MAP_PX, MAP_PX);
-      // 草叶
-      ctx.strokeStyle = 'rgba(125,165,95,.28)'; ctx.lineWidth = 1;
+      // 像素草地：硬边色块 + 少量草叶，不用渐变和曲线
+      block(0, 0, 16, 16, h(1) < 0.5 ? '#3d5837' : '#3a5435');
+      for (let gy = 0; gy < 16; gy += 4) for (let gx = 0; gx < 16; gx += 4) {
+        const r = h(gx * 5 + gy * 11 + 7);
+        if (r < 0.34) block(gx, gy, 2, 2, '#46663f');
+        else if (r > 0.74) block(gx, gy, 2, 2, '#355033');
+      }
       for (let k = 0; k < 4; k++) {
-        const gx = px + hashTile(x, y, k + 5) * MAP_PX, gy = py + hashTile(x, y, k + 11) * MAP_PX;
-        ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + (k % 2 ? 2 : -2), gy - 4); ctx.stroke();
+        const gx = 1 + Math.floor(h(21 + k) * 13), gy = 2 + Math.floor(h(41 + k) * 12);
+        block(gx, gy, 1, 2, k % 2 ? '#6a9057' : '#5d814d');
+        if (k === 0) block(gx + 1, gy, 1, 1, '#779c5e');
       }
     } else if (t === 1) {
-      const g = ctx.createLinearGradient(px, py, px, py + MAP_PX);
-      g.addColorStop(0, '#1b3f67'); g.addColorStop(1, '#163558');
-      ctx.fillStyle = g; ctx.fillRect(px, py, MAP_PX, MAP_PX);
-      ctx.strokeStyle = `rgba(130,190,240,${0.10 + h * 0.12})`; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(px + 4 + h * 8, py + 9); ctx.quadraticCurveTo(px + 12, py + 6, px + 23, py + 10); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(px + 8, py + 22); ctx.quadraticCurveTo(px + 17, py + 19 + h * 3, px + 27, py + 23); ctx.stroke();
-      // 岸边泡沫
-      const nbs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-      for (const [dx, dy] of nbs) {
-        const nx = x + dx, ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-        if (st.map.terrain[ny * W + nx] !== 1) {
-          ctx.fillStyle = 'rgba(205,232,245,.35)';
-          if (dy === -1) ctx.fillRect(px, py, MAP_PX, 2.5); else if (dy === 1) ctx.fillRect(px, py + MAP_PX - 2.5, MAP_PX, 2.5);
-          else if (dx === -1) ctx.fillRect(px, py, 2.5, MAP_PX); else ctx.fillRect(px + MAP_PX - 2.5, py, 2.5, MAP_PX);
-        }
+      // 像素水面：深蓝底 + 阶梯波纹，岸边画浅色水线
+      block(0, 0, 16, 16, '#17395f');
+      for (let gy = 2; gy < 16; gy += 4) for (let gx = 0; gx < 16; gx += 4) {
+        const r = h(gx * 3 + gy * 7 + 13);
+        if (r < 0.5) { block(gx + Math.floor(r * 3), gy, 3, 1, '#21507e'); block(gx + 1, gy + 2, 2, 1, '#2b5f8c'); }
+        else block(gx + 1, gy + 1, 2, 1, '#1e476f');
       }
+      if (cAt(x, y - 1) >= 0 && cAt(x, y - 1) !== 1) block(0, 0, 16, 1, '#6fa3c2');
+      if (cAt(x - 1, y) >= 0 && cAt(x - 1, y) !== 1) block(0, 0, 1, 16, '#6fa3c2');
     } else if (t === 2) {
-      ctx.fillStyle = h > 0.5 ? '#8b7e60' : '#7f7357'; ctx.fillRect(px, py, MAP_PX, MAP_PX);
-      ctx.fillStyle = 'rgba(240,225,180,.14)'; for (let k = 0; k < 5; k++) ctx.fillRect(px + hashTile(x, y, k) * 28, py + hashTile(x, y, k + 20) * 28, 2, 2);
+      // 像素沙滩：两条纹交错 + 碎石
+      block(0, 0, 16, 16, '#85795b');
+      for (let gy = 0; gy < 16; gy += 3) for (let gx = (gy % 2) * 2; gx < 16; gx += 6) block(gx, gy, 3, 1, h(gx + gy * 9 + 3) < 0.5 ? '#998c6b' : '#766b51');
+      for (let k = 0; k < 3; k++) block(1 + Math.floor(h(61 + k) * 13), 1 + Math.floor(h(71 + k) * 13), 1, 1, '#5f5641');
     } else if (t === 3) {
-      ctx.fillStyle = h > 0.5 ? '#50493b' : '#474134'; ctx.fillRect(px, py, MAP_PX, MAP_PX);
-      ctx.fillStyle = 'rgba(30,26,20,.28)'; for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.ellipse(px + hashTile(x, y, k) * 28, py + hashTile(x, y, k + 8) * 28, 3.5, 2, h * 3, 0, 6.28); ctx.fill(); }
-    } else if (t === 4) {
-      // 自然山崖：暖灰褐岩体、受光面与背光面、斜向裂隙、岩顶植被与底部碎石
-      const cAt = (xx, yy) => (xx < 0 || yy < 0 || xx >= W || yy >= H) ? -1 : st.map.terrain[yy * W + xx];
+      // 像素泥地：深浅土块和硬边裂纹
+      block(0, 0, 16, 16, '#494336');
+      for (let gy = 1; gy < 16; gy += 4) for (let gx = 1; gx < 16; gx += 4) {
+        const r = h(gx * 9 + gy * 5 + 17);
+        if (r < 0.42) block(gx, gy, 3, 2, '#554e3f');
+        else if (r > 0.68) block(gx + 1, gy + 1, 2, 2, '#3d372d');
+      }
+      block(3 + Math.floor(h(81) * 8), 4 + Math.floor(h(83) * 7), 1, 2, '#2e2922');
+    } else {
+      // 像素悬崖：阶梯状暖灰岩层，中心保持低饱和暖灰
+      block(0, 0, 16, 16, '#6f6555');
       const upC = cAt(x, y - 1) === 4, downC = cAt(x, y + 1) === 4, leftC = cAt(x - 1, y) === 4, rightC = cAt(x + 1, y) === 4;
-      const g = ctx.createLinearGradient(px, py, px + MAP_PX * 0.8, py + MAP_PX);
-      g.addColorStop(0, h > 0.5 ? '#857763' : '#786c5a');
-      g.addColorStop(0.45, h > 0.5 ? '#625849' : '#594f42');
-      g.addColorStop(1, h > 0.5 ? '#3f382f' : '#38322a');
-      ctx.fillStyle = g; ctx.fillRect(px, py, MAP_PX, MAP_PX);
-      // 大块岩面：每个岩面分受光面与背光面，形成山石体积感
-      const rockFaces = [
-        { x: px + 2 + hashTile(x, y, 201) * 6, y: py + 3 + hashTile(x, y, 211) * 6, w: 12 + hashTile(x, y, 221) * 7, hh: 11 + hashTile(x, y, 231) * 8 },
-        { x: px + 14 + hashTile(x, y, 241) * 7, y: py + 11 + hashTile(x, y, 251) * 7, w: 9 + hashTile(x, y, 261) * 6, hh: 8 + hashTile(x, y, 271) * 6 }
-      ];
-      for (let k = 0; k < rockFaces.length; k++) {
-        const f = rockFaces[k], rx = f.x, ry = f.y, rw = f.w, rh = f.hh;
-        const tipX = rx + rw * (0.45 + hashTile(x, y, 281 + k) * 0.2), tipY = ry;
-        ctx.beginPath(); ctx.moveTo(rx, ry + rh * 0.75); ctx.lineTo(rx + rw * 0.22, ry + rh * 0.12); ctx.lineTo(tipX, tipY); ctx.lineTo(rx + rw, ry + rh * 0.42); ctx.lineTo(rx + rw * 0.78, ry + rh); ctx.lineTo(rx + rw * 0.18, ry + rh * 0.95); ctx.closePath();
-        ctx.fillStyle = k === 0 ? 'rgba(190,177,152,.20)' : 'rgba(205,194,170,.16)'; ctx.fill();
-        ctx.beginPath(); ctx.moveTo(tipX, tipY); ctx.lineTo(rx + rw, ry + rh * 0.42); ctx.lineTo(rx + rw * 0.78, ry + rh); ctx.lineTo(rx + rw * 0.5, ry + rh * 0.62); ctx.closePath();
-        ctx.fillStyle = 'rgba(24,20,16,.26)'; ctx.fill();
-        ctx.strokeStyle = 'rgba(28,24,20,.4)'; ctx.lineWidth = 0.9; ctx.stroke();
+      for (let gy = 1; gy < 15; gy += 3) {
+        const off = (gy / 3 + Math.floor(h(91 + gy) * 2)) % 2 ? 0 : 2;
+        for (let gx = off; gx < 16; gx += 5) block(gx, gy, 2 + Math.floor(h(gx + gy * 3 + 95) * 2), 1, h(gx * 3 + gy + 101) < 0.5 ? '#7c715f' : '#5f5648');
       }
-      // 斜向裂隙与短岩纹，避免整齐平行线
-      ctx.strokeStyle = 'rgba(20,16,12,.38)'; ctx.lineWidth = 1.1;
-      const crackX = px + 6 + hashTile(x, y, 301) * 14, crackY = py + 5 + hashTile(x, y, 311) * 12;
-      ctx.beginPath(); ctx.moveTo(crackX, crackY); ctx.lineTo(crackX + 5 + hashTile(x, y, 321) * 5, crackY + 6 + hashTile(x, y, 331) * 5); ctx.lineTo(crackX + 3 + hashTile(x, y, 341) * 6, crackY + 13 + hashTile(x, y, 351) * 4); ctx.stroke();
-      ctx.strokeStyle = 'rgba(225,214,190,.18)'; ctx.lineWidth = 0.9;
-      for (let k = 0; k < 3; k++) {
-        const sx = px + 3 + hashTile(x, y, 361 + k) * 18, sy = py + 6 + hashTile(x, y, 371 + k) * 19;
-        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 4 + hashTile(x, y, 381 + k) * 4, sy + 2.5); ctx.stroke();
+      for (let k = 0; k < 4; k++) {
+        const gx = 1 + Math.floor(h(111 + k) * 13), gy = 3 + Math.floor(h(121 + k) * 10);
+        block(gx, gy, 1, 2 + Math.floor(h(131 + k) * 3), '#463e34');
+        block(gx + 1, gy, 1, 1, '#7c715f');
       }
-      // 岩顶植被：上方不是悬崖时，长出草丛与苔藓
       if (!upC) {
-        ctx.fillStyle = 'rgba(74,96,52,.55)';
-        ctx.beginPath(); ctx.ellipse(px + 9 + h * 8, py + 3.5, 8 + h * 3, 3.2, 0, 0, 6.28); ctx.fill();
-        ctx.strokeStyle = '#6b8a4a'; ctx.lineWidth = 1;
-        for (let k = 0; k < 5; k++) {
-          const gx = px + 4 + hashTile(x, y, 401 + k) * 24, gh = 3 + hashTile(x, y, 411 + k) * 4;
-          ctx.beginPath(); ctx.moveTo(gx, py + 5); ctx.lineTo(gx + (k % 2 ? 1.5 : -1.5), py + 5 - gh); ctx.stroke();
-        }
+        block(0, 0, 16, 2, '#7c715f');
+        if (h(141) < 0.7) block(1 + Math.floor(h(143) * 11), 0, 4, 1, '#506b42');
       }
-      // 崖底：下方不是悬崖时用阴影与碎石收边
-      if (!downC) {
-        const sg = ctx.createLinearGradient(px, py + MAP_PX - 7, px, py + MAP_PX);
-        sg.addColorStop(0, 'rgba(15,12,9,0)'); sg.addColorStop(1, 'rgba(15,12,9,.45)');
-        ctx.fillStyle = sg; ctx.fillRect(px, py + MAP_PX - 7, MAP_PX, 7);
-        for (let k = 0; k < 4; k++) {
-          const sx = px + 2 + hashTile(x, y, 421 + k) * 27, sy = py + MAP_PX - 1 - hashTile(x, y, 431 + k) * 2;
-          ctx.fillStyle = k % 2 ? '#5b5144' : '#463e34';
-          ctx.beginPath(); ctx.arc(sx, sy, 1.6 + hashTile(x, y, 441 + k) * 1.5, 0, 6.28); ctx.fill();
-        }
-      }
-      // 侧边不规则咬合：用邻格地面颜色切出小锯齿，打破整齐的方格边界
+      if (!downC) { block(0, 13, 16, 3, '#4b4338'); block(0, 15, 16, 1, '#352f28'); }
       const nbL = cAt(x - 1, y), nbR = cAt(x + 1, y);
       if (!leftC && nbL >= 0) {
-        ctx.fillStyle = TERRAIN_COLORS[nbL] || TERRAIN_COLORS[0];
-        ctx.beginPath(); ctx.moveTo(px, py + h * 8); ctx.lineTo(px + 3.5 + h * 2, py + 6 + hashTile(x, y, 451) * 8); ctx.lineTo(px + 1.2, py + 16 + hashTile(x, y, 461) * 6); ctx.lineTo(px, py + 24); ctx.closePath(); ctx.fill();
+        block(0, 4 + Math.floor(h(151) * 5), 1, 4, ['#3d5837', '#17395f', '#85795b', '#494336', '#6f6555'][nbL] || '#4f6a45');
       }
       if (!rightC && nbR >= 0) {
-        ctx.fillStyle = TERRAIN_COLORS[nbR] || TERRAIN_COLORS[0];
-        ctx.beginPath(); ctx.moveTo(px + MAP_PX, py + 5 + h * 6); ctx.lineTo(px + MAP_PX - 3 - h * 2, py + 11 + hashTile(x, y, 471) * 7); ctx.lineTo(px + MAP_PX - 1, py + 21 + hashTile(x, y, 481) * 5); ctx.lineTo(px + MAP_PX, py + 27); ctx.closePath(); ctx.fill();
+        block(15, 5 + Math.floor(h(161) * 5), 1, 4, ['#3d5837', '#17395f', '#85795b', '#494336', '#6f6555'][nbR] || '#4f6a45');
       }
-      // 苔藓斑点
-      if (hashTile(x, y, 491) < 0.45) {
-        ctx.fillStyle = 'rgba(82,104,56,.45)';
-        ctx.beginPath(); ctx.ellipse(px + 6 + hashTile(x, y, 501) * 18, py + 8 + hashTile(x, y, 511) * 16, 3 + hashTile(x, y, 521) * 3, 1.8, h * 2, 0, 6.28); ctx.fill();
-      }
-    }
-    // 普通地形保留很淡的网格辅助线；山崖不画方格线，避免看起来像人造砖墙
-    if (t !== 4) {
-      ctx.strokeStyle = 'rgba(0,0,0,.06)'; ctx.lineWidth = 1; ctx.strokeRect(px + 0.5, py + 0.5, MAP_PX - 1, MAP_PX - 1);
     }
 
     if (!ore || amt <= 0) return;
-    if (ore === 7) { // 树
-      const cx = px + 16 + (hashTile(x, y, 3) - 0.5) * 6, cy = py + 16 + (hashTile(x, y, 4) - 0.5) * 6;
-      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(cx + 3, cy + 9, 10, 5, 0, 0, 6.28); ctx.fill();
-      ctx.fillStyle = '#5d4228'; ctx.fillRect(cx - 2, cy, 4, 11);
-      const greens = ['#2e5a33', '#3a6e3c', '#4f8445'];
-      for (let k = 0; k < 3; k++) {
-        ctx.beginPath(); ctx.arc(cx + (k - 1) * 5, cy - 4 - (k === 1 ? 5 : 0), 8 - k * 0.8, 0, 6.28);
-        ctx.fillStyle = greens[(k + Math.floor(h * 3)) % 3]; ctx.fill();
-      }
-      ctx.fillStyle = 'rgba(190,230,150,.22)'; ctx.beginPath(); ctx.arc(cx - 3, cy - 8, 3.5, 0, 6.28); ctx.fill();
+    if (ore === 7) {
+      // 像素树：硬边树冠分三档绿色 + 树干
+      const bx = 2 + Math.floor(h(3) * 3) * 2, by = 2 + Math.floor(h(4) * 3) * 2;
+      block(bx + 2, by + 9, 3, 3, '#3d2c1b');
+      block(bx + 3, by + 9, 1, 3, '#5d442b');
+      block(bx, by + 2, 10, 8, '#1d3a26');
+      block(bx + 1, by + 1, 8, 9, '#27502f');
+      block(bx + 2, by + 2, 6, 6, '#3a6b3e');
+      block(bx + 3, by + 1, 4, 4, '#4f884a');
+      block(bx + 3, by + 2, 2, 2, '#74a95a');
+      block(bx + 1, by + 7, 8, 2, '#1b3523');
       return;
     }
-    if (ore === 8) { // 鱼群：水面下移动的深色鱼影
+    if (ore === 8) {
+      // 像素鱼群：深蓝鱼身和尾鳍
       for (let k = 0; k < 2; k++) {
-        const cx = px + 8 + hashTile(x, y, k + 401) * 16, cy = py + 9 + hashTile(x, y, k + 431) * 14;
-        ctx.fillStyle = 'rgba(6,18,34,.72)';
-        ctx.beginPath(); ctx.ellipse(cx, cy, 4.2, 2.1, hashTile(x, y, k + 461) * 1.2 - 0.6, 0, 6.28); ctx.fill();
-        ctx.beginPath(); ctx.moveTo(cx + 3.2, cy); ctx.lineTo(cx + 6.6, cy - 2.4); ctx.lineTo(cx + 6.6, cy + 2.4); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(150,205,235,.28)'; ctx.beginPath(); ctx.ellipse(cx - 1, cy - 0.7, 1.8, 0.6, 0, 0, 6.28); ctx.fill();
+        const bx = 2 + Math.floor(h(k + 401) * 5) * 2, by = 3 + Math.floor(h(k + 431) * 4) * 2;
+        block(bx, by, 4, 2, '#0a2238');
+        block(bx + 4, by - 1, 1, 2, '#0a2238');
+        block(bx + 4, by + 2, 1, 1, '#0a2238');
+        block(bx + 1, by, 2, 1, '#3b7eaa');
       }
       return;
     }
-    // 矿脉 / 油田
-    const c = ORE_COLORS[ore] || '#aaa';
+    const c = ORE_COLORS[ore] || '#999999';
     const dense = Math.min(1, amt / 12000);
-    const count = ore === 6 ? 3 : Math.round(4 + dense * 6);
+    const count = ore === 6 ? 3 : Math.round(3 + dense * 4);
     for (let k = 0; k < count; k++) {
-      const rx = px + 4 + hashTile(x, y, k + 31) * 24, ry = py + 4 + hashTile(x, y, k + 61) * 24, r = 2 + hashTile(x, y, k + 91) * 3.5;
+      const bx = 1 + Math.floor(h(k + 31) * 6) * 2, by = 1 + Math.floor(h(k + 61) * 6) * 2;
       if (ore === 6) {
-        ctx.fillStyle = 'rgba(15,14,14,.85)'; ctx.beginPath(); ctx.ellipse(rx, ry, r * 1.6, r, 0.5, 0, 6.28); ctx.fill();
-        ctx.fillStyle = 'rgba(140,120,220,.35)'; ctx.beginPath(); ctx.ellipse(rx - 1, ry - 1, r * 0.6, r * 0.35, 0.5, 0, 6.28); ctx.fill();
+        block(bx, by, 4, 3, '#111011');
+        block(bx + 1, by + 1, 2, 1, '#4d447f');
+        block(bx + 2, by + 1, 1, 1, '#9a86dd');
       } else {
-        ctx.beginPath();
-        for (let j = 0; j < 5; j++) { const a = j / 5 * 6.283 + k; ctx.lineTo(rx + Math.cos(a) * r * 1.15, ry + Math.sin(a) * r); }
-        ctx.closePath(); ctx.fillStyle = shade(c.startsWith('#') ? c : '#999999', 0.8 + (k % 3) * 0.17); ctx.fill();
-        ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 0.8; ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.beginPath(); ctx.arc(rx - r * 0.25, ry - r * 0.3, r * 0.25, 0, 6.28); ctx.fill();
+        block(bx, by, 3, 3, shade(c, 0.45));
+        block(bx + 1, by, 2, 2, shade(c, 0.95));
+        block(bx + 1, by + 1, 1, 1, shade(c, 1.3));
       }
     }
   }
+
 
   // ── 坐标换算 ─────────────────────────────────────────────
   worldToScreen(wx, wy) {
@@ -278,12 +234,21 @@ export class Renderer {
 
   // ── 主渲染 ──────────────────────────────────────────────
   draw(now, dt) {
-    const g = this.game, st = g.state, ctx = this.ctx;
+    const g = this.game, st = g.state;
     if (!st) return;
     if (!this.mapBuilt) this.buildMap();
     const dpr = this.dpr, Wpx = window.innerWidth, Hpx = window.innerHeight;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0a0f15'; ctx.fillRect(0, 0, Wpx, Hpx);
+    // 像素风：先在 1/2 分辨率的离屏画布上画完整场景，再用最近邻放大成 2 CSS px 的硬边像素块
+    const PIXEL = 2;
+    const pw = Math.max(1, Math.ceil(Wpx / PIXEL)), ph = Math.max(1, Math.ceil(Hpx / PIXEL));
+    let pc = this.pixelCanvas;
+    if (!pc) { pc = document.createElement('canvas'); this.pixelCanvas = pc; this.pixelCtx = pc.getContext('2d'); }
+    if (pc.width !== pw || pc.height !== ph) { pc.width = pw; pc.height = ph; }
+    const ctx = this.pixelCtx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0a0f15'; ctx.fillRect(0, 0, pw, ph);
+    const unit = 1 / PIXEL;
+    ctx.setTransform(unit, 0, 0, unit, 0, 0);
 
     ctx.save();
     ctx.translate(Wpx / 2, Hpx / 2);
@@ -317,7 +282,7 @@ export class Renderer {
 
     // 实体列表
     const ents = Object.values(st.entities || {});
-    const ctxObj = { g, st, now, dt, visible };
+    const ctxObj = { g, st, now, dt, visible, lowRes: true };
     // 酸液弹落点预警：画在地面层，让玩家能看清落点并提前走开
     for (const s of st.acidShots || []) if (visible(s.tx, s.ty, 1)) this.drawAcidWarning(ctx, s, ctxObj);
 
@@ -394,10 +359,41 @@ export class Renderer {
 
     ctx.restore();
 
-    // 昼夜遮罩与灯光
-    this.drawNight(ctxObj, Wpx, Hpx, dpr);
+    // 昼夜遮罩与灯光也画在像素画布上
+    this.drawNight(ctxObj, Wpx, Hpx, unit, ctx);
 
-    // 屏幕边缘受伤红色脉冲/低血量效果可以留给 HTML 覆盖层
+    // 最近邻放大到主画布
+    const mctx = this.ctx;
+    mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.imageSmoothingEnabled = false;
+    mctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    mctx.drawImage(pc, 0, 0, pw, ph, 0, 0, this.canvas.width, this.canvas.height);
+    // 玩家名字与血条用清晰文字叠在像素场景上，保证可读
+    mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.drawPlayerLabels(mctx, ctxObj, Wpx, Hpx);
+  }
+
+  drawPlayerLabels(ctx, o, Wpx, Hpx) {
+    const g = o.g, st = o.st;
+    ctx.save();
+    ctx.translate(Wpx / 2, Hpx / 2); ctx.scale(TILE * g.zoom, TILE * g.zoom); ctx.translate(-g.camera.x, -g.camera.y);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    for (const pid in st.players) {
+      const p = st.players[pid];
+      if (p.online === false || p.dead) continue;
+      const pos = pid === g.playerId ? (g.localPos || p) : p;
+      if (!o.visible(pos.x, pos.y, 2)) continue;
+      ctx.font = 'bold 0.32px "Microsoft YaHei", sans-serif';
+      ctx.lineJoin = 'round'; ctx.lineWidth = 0.1; ctx.strokeStyle = 'rgba(8,12,18,.88)';
+      ctx.strokeText(p.name, pos.x, pos.y - 0.56);
+      ctx.fillStyle = pid === g.playerId ? '#aef0ff' : '#ffffff';
+      ctx.fillText(p.name, pos.x, pos.y - 0.56);
+      if (p.hp < p.maxHp) {
+        ctx.fillStyle = '#161d24'; ctx.fillRect(pos.x - 0.3, pos.y - 0.48, 0.6, 0.065);
+        ctx.fillStyle = p.hp / p.maxHp < 0.35 ? '#ff6b5a' : '#71dc88';
+        ctx.fillRect(pos.x - 0.3, pos.y - 0.48, 0.6 * Math.max(0, p.hp / p.maxHp), 0.065);
+      }
+    }
+    ctx.restore();
   }
 
   drawGrid(ctx, minX, maxX, minY, maxY) {
@@ -1348,9 +1344,11 @@ export class Renderer {
     ctx.fillStyle = '#1e2b36'; const a = (p.dir || 0) * Math.PI / 2; ctx.save(); ctx.rotate(a); roundRect(ctx, 0.08, -0.09, 0.11, 0.18, 0.04); ctx.fill(); ctx.restore();
     // 枪
     ctx.save(); ctx.rotate((p.dir || 0) * Math.PI / 2); ctx.fillStyle = '#303941'; roundRect(ctx, 0.05, -0.07, 0.42, 0.1, 0.03); ctx.fill(); ctx.fillStyle = '#c9a55e'; roundRect(ctx, 0.05, -0.02, 0.16, 0.05, 0.02); ctx.fill(); ctx.restore();
-    // 名字与血条
-    ctx.font = 'bold 0.32px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 0.1; ctx.strokeStyle = 'rgba(8,12,18,.85)'; ctx.strokeText(p.name, 0, -0.56); ctx.fillStyle = isLocal ? '#aef0ff' : '#ffffff'; ctx.fillText(p.name, 0, -0.56);
-    if (p.hp < p.maxHp) { ctx.fillStyle = '#161d24'; ctx.fillRect(-0.3, -0.48, 0.6, 0.065); ctx.fillStyle = p.hp / p.maxHp < 0.35 ? '#ff6b5a' : '#71dc88'; ctx.fillRect(-0.3, -0.48, 0.6 * Math.max(0, p.hp / p.maxHp), 0.065); }
+    // 名字与血条：像素小画布上跳过，放大后由 drawPlayerLabels 清晰绘制
+    if (!o.lowRes) {
+      ctx.font = 'bold 0.32px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 0.1; ctx.strokeStyle = 'rgba(8,12,18,.85)'; ctx.strokeText(p.name, 0, -0.56); ctx.fillStyle = isLocal ? '#aef0ff' : '#ffffff'; ctx.fillText(p.name, 0, -0.56);
+      if (p.hp < p.maxHp) { ctx.fillStyle = '#161d24'; ctx.fillRect(-0.3, -0.48, 0.6, 0.065); ctx.fillStyle = p.hp / p.maxHp < 0.35 ? '#ff6b5a' : '#71dc88'; ctx.fillRect(-0.3, -0.48, 0.6 * Math.max(0, p.hp / p.maxHp), 0.065); }
+    }
     ctx.restore();
   }
   drawEffects(ctx, o) {
@@ -1476,8 +1474,8 @@ export class Renderer {
       ctx.fillStyle = 'rgba(90,180,255,.12)'; ctx.strokeStyle = '#7bc8ff'; ctx.lineWidth = 0.07; ctx.setLineDash([0.25, 0.15]); ctx.fillRect(x0, y0, w, h); ctx.strokeRect(x0, y0, w, h); ctx.setLineDash([]);
     }
   }
-  drawNight(o, Wpx, Hpx, dpr) {
-    const st = o.st, ctx = this.ctx, g = this.game;
+  drawNight(o, Wpx, Hpx, dpr, targetCtx = this.ctx) {
+    const st = o.st, ctx = targetCtx, g = this.game;
     const dayF = Math.max(0, Math.min(1, 0.2 + 0.8 * Math.sin(st.dayTime * Math.PI * 2)));
     const me = g.playerId ? st.players?.[g.playerId] : null;
     const dark = (1 - dayF) * 0.62 * (me?.nightVision ? 0.12 : 1);
@@ -1509,64 +1507,93 @@ export class Renderer {
     const vg = ctx.createRadialGradient(Wpx / 2, Hpx / 2, Math.min(Wpx, Hpx) * 0.35, Wpx / 2, Hpx / 2, Math.max(Wpx, Hpx) * 0.72);
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.32)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, Wpx, Hpx); ctx.restore();
   }
-  drawMinimap(canvas) {
+  ensureMiniMap(st) {
+    const miniKey = st.seed + ':' + (st.preset || 'standard') + ':' + W + 'x' + H;
+    if (this._miniMap && this._miniSeed === miniKey) return;
+    this._miniMap = document.createElement('canvas'); this._miniMap.width = W; this._miniMap.height = H;
+    const mc = this._miniMap.getContext('2d'); const img = mc.createImageData(W, H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x; let rgb = [44, 66, 44];
+      const t = st.map.terrain[i];
+      if (t === 1) rgb = [23, 57, 95]; else if (t === 2) rgb = [133, 121, 91]; else if (t === 3) rgb = [73, 67, 54]; else if (t === 4) rgb = [111, 101, 85];
+      const ore = st.map.ore[i], amt = st.map.oreAmt[i];
+      if (ore && amt > 0) {
+        const c = ORE_COLORS[ore]; const n = parseInt(c.slice(1), 16);
+        rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; if (ore === 7) rgb = [39, 80, 47];
+      }
+      const o = i * 4; img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = 255;
+    }
+    mc.putImageData(img, 0, 0); this._miniSeed = miniKey;
+  }
+  // 通用地图绘制：小地图（big=false）与 M 键放大的星球地图（big=true）共用同一套图层
+  drawMapCanvas(canvas, opts = {}) {
     const st = this.game.state; if (!st || !st.map) return;
     const ctx = canvas.getContext('2d'); const w = canvas.width, h = canvas.height;
-    const sx = w / W, sy = h / H;
-    // 地形用低分辨率离屏生成一次（按 seed+preset 区分不同地图）
-    const miniKey = st.seed + ':' + (st.preset || 'standard') + ':' + W + 'x' + H;
-    if (!this._miniMap || this._miniSeed !== miniKey) {
-      this._miniMap = document.createElement('canvas'); this._miniMap.width = W; this._miniMap.height = H;
-      const mc = this._miniMap.getContext('2d'); const img = mc.createImageData(W, H);
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = y * W + x; let rgb = [40, 52, 40];
-        const t = st.map.terrain[i];
-        if (t === 1) rgb = [24, 60, 100]; else if (t === 2) rgb = [125, 115, 88]; else if (t === 3) rgb = [72, 66, 54]; else if (t === 4) rgb = [116, 104, 86];
-        const ore = st.map.ore[i], amt = st.map.oreAmt[i];
-        if (ore && amt > 0) {
-          const c = ORE_COLORS[ore]; const n = parseInt(c.slice(1), 16);
-          rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; if (ore === 7) rgb = [52, 92, 52];
-        }
-        const o = i * 4; img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = 255;
-      }
-      mc.putImageData(img, 0, 0); this._miniSeed = miniKey;
+    const big = !!opts.big, zoom = Math.max(1, opts.zoom || 1), fit = Math.min(w, h);
+    const scale = fit / W * zoom;
+    const cx = opts.cx ?? W / 2, cy = opts.cy ?? H / 2;
+    const ox = w / 2 - cx * scale, oy = h / 2 - cy * scale;
+    const px = (x) => ox + x * scale, py = (y) => oy + y * scale;
+    this.ensureMiniMap(st);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0b1118'; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(this._miniMap, ox, oy, W * scale, H * scale);
+    if (big && scale >= 3) {
+      // 放大后显示 16 格区块参考线
+      ctx.save(); ctx.strokeStyle = 'rgba(0,0,0,.22)'; ctx.lineWidth = 1; ctx.beginPath();
+      for (let t = 0; t <= W; t += 16) { const x = Math.round(px(t)) + 0.5; ctx.moveTo(x, py(0)); ctx.lineTo(x, py(H)); const y = Math.round(py(t)) + 0.5; ctx.moveTo(px(0), y); ctx.lineTo(px(W), y); }
+      ctx.stroke(); ctx.restore();
     }
-    ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#0b1118'; ctx.fillRect(0, 0, w, h);
-    ctx.imageSmoothingEnabled = false; ctx.drawImage(this._miniMap, 0, 0, w, h);
-    // 资源变化过多时重建小地图
-    this._miniTilesLeft = (this._miniTilesLeft ?? 0) - 1;
-    // 实体
     const colors = { belt: '#c9a53d', underground: '#c9a53d', splitter: '#d2b14c', inserter: '#e0bd59', chest: '#d6a15a', pipe: '#7da4c4', boiler: '#ffb05a', 'steam-engine': '#c5d0d8', 'solar-panel': '#4f8fe0', lab: '#7fb7ff', roboport: '#ffd166', 'assembling-machine-1': '#6fbf9a', 'assembling-machine-2': '#5fa8d8', 'assembling-machine-3': '#9a8cff', 'stone-furnace': '#c59a6a', 'steel-furnace': '#9fb3c5', 'electric-furnace': '#7cc2ff', 'ruin-camp': '#c8b678', 'ruin-workshop': '#b79b70', 'ruin-lab': '#8fc7cf', 'tombstone': '#e2e7ec' };
+    const mw = Math.max(big ? 2.4 : 2, scale * 0.85);
     for (const id in st.entities) {
       const e = st.entities[id]; if (e.ghost) continue;
-      if (e.type === 'rail') { ctx.fillStyle = '#9da8b2'; ctx.fillRect(e.x * sx, e.y * sy, Math.ceil(sx), Math.ceil(sy)); }
-      else if (e.type === 'train') { if (e.carPos) for (const cp of e.carPos) { ctx.fillStyle = '#ffd166'; ctx.fillRect(cp.x * sx - 2, cp.y * sy - 2, 5, 5); } }
-      else { ctx.fillStyle = colors[e.type] || (BUILDINGS[e.type]?.machine ? '#7dd3a0' : '#adc0d0'); ctx.fillRect(e.x * sx, e.y * sy, Math.max(2, sx), Math.max(2, sy)); }
+      if (e.type === 'rail') { ctx.fillStyle = '#9da8b2'; ctx.fillRect(px(e.x), py(e.y), Math.max(1, scale), Math.max(1, scale)); }
+      else if (e.type === 'train') { if (e.carPos) for (const cp of e.carPos) { ctx.fillStyle = '#ffd166'; ctx.fillRect(px(cp.x) - mw * 0.7, py(cp.y) - mw * 0.7, mw * 1.4, mw * 1.4); } }
+      else {
+        ctx.fillStyle = colors[e.type] || (BUILDINGS[e.type]?.machine ? '#7dd3a0' : '#adc0d0');
+        ctx.fillRect(px(e.x), py(e.y), mw, mw);
+      }
     }
-    for (const pid in st.players) { const p = st.players[pid]; if (p.online === false) continue; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x * sx, p.y * sy, 3.2, 0, 6.28); ctx.fill(); ctx.strokeStyle = pid === this.game.playerId ? '#fff' : '#111'; ctx.stroke(); }
-    for (const n of st.nests || []) { ctx.fillStyle = '#ff5d7a'; ctx.beginPath(); ctx.arc(n.x * sx, n.y * sy, 3, 0, 6.28); ctx.fill(); }
-    for (const en of st.enemies || []) { ctx.fillStyle = en.kind === 'spitter' ? '#b6e85c' : '#ff9a5c'; ctx.fillRect(en.x * sx - 1.5, en.y * sy - 1.5, 3, 3); }
-    // 小地图同步迷雾：未探索格完全遮黑
+    const prad = big ? Math.max(4.5, fit * 0.009) : 3.2;
+    for (const pid in st.players) {
+      const p = st.players[pid]; if (p.online === false || p.dead) continue;
+      const x = px(p.x), y = py(p.y);
+      ctx.fillStyle = '#0b1118'; ctx.fillRect(x - prad - 1, y - prad - 1, prad * 2 + 2, prad * 2 + 2);
+      ctx.fillStyle = p.color || '#4fa3ff'; ctx.fillRect(x - prad, y - prad, prad * 2, prad * 2);
+      ctx.fillStyle = pid === this.game.playerId ? '#ffffff' : '#1a222b'; ctx.fillRect(x - prad, y - prad, prad * 2, prad * 2);
+      ctx.fillStyle = p.color || '#4fa3ff'; ctx.fillRect(x - prad + 1.5, y - prad + 1.5, prad * 2 - 3, prad * 2 - 3);
+    }
+    const nrad = big ? Math.max(3.6, fit * 0.007) : 3;
+    for (const n of st.nests || []) {
+      const x = px(n.x), y = py(n.y);
+      ctx.fillStyle = '#3a1018'; ctx.fillRect(x - nrad - 1, y - nrad - 1, nrad * 2 + 2, nrad * 2 + 2);
+      ctx.fillStyle = '#ff5d7a'; ctx.fillRect(x - nrad, y - nrad, nrad * 2, nrad * 2);
+    }
+    const erad = Math.max(1.5, mw * 0.55);
+    for (const en of st.enemies || []) { ctx.fillStyle = en.kind === 'spitter' ? '#b6e85c' : '#ff9a5c'; ctx.fillRect(px(en.x) - erad, py(en.y) - erad, erad * 2, erad * 2); }
+    // 迷雾
     if (!this.fogReady) this.buildFog();
-    if (this.fogReady && this.fogCanvas) {
-      ctx.save(); ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.fogCanvas, 0, 0, w, h);
-      ctx.restore();
-    }
-    // 视野框
+    if (this.fogReady && this.fogCanvas) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(this.fogCanvas, ox, oy, W * scale, H * scale); ctx.restore(); }
+    // 当前视野框
     const cam = this.game.camera, z = this.game.zoom;
-    const vw = window.innerWidth / (TILE * z) * sx, vh = window.innerHeight / (TILE * z) * sy;
-    ctx.strokeStyle = 'rgba(170,225,255,.8)'; ctx.lineWidth = 1.2; ctx.strokeRect(cam.x * sx - vw / 2, cam.y * sy - vh / 2, vw, vh);
+    const vw = window.innerWidth / (TILE * z) * scale, vh = window.innerHeight / (TILE * z) * scale;
+    ctx.fillStyle = 'rgba(170,225,255,.08)'; ctx.fillRect(px(cam.x) - vw / 2, py(cam.y) - vh / 2, vw, vh);
+    ctx.strokeStyle = big ? 'rgba(190,235,255,.95)' : 'rgba(170,225,255,.8)'; ctx.lineWidth = big ? 2 : 1.2;
+    ctx.strokeRect(px(cam.x) - vw / 2, py(cam.y) - vh / 2, vw, vh);
     // 死亡地点红叉（点击对应墓碑后消除）
     for (const m of st.deathMarkers || []) {
-      const mx = (m.x + 0.5) * sx, my = (m.y + 0.5) * sy;
-      const r = Math.max(4.5, Math.min(w, h) * 0.04);
-      ctx.save(); ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = Math.max(3.6, r * 0.62);
+      const mx = px(m.x + 0.5), my = py(m.y + 0.5);
+      const r = big ? Math.max(8, fit * 0.018) : Math.max(4.5, fit * 0.04);
+      ctx.save(); ctx.lineCap = 'square';
+      ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.lineWidth = Math.max(3.6, r * 0.62);
       ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
       ctx.strokeStyle = '#ff2d2d'; ctx.lineWidth = Math.max(2.2, r * 0.36);
       ctx.beginPath(); ctx.moveTo(mx - r, my - r); ctx.lineTo(mx + r, my + r); ctx.moveTo(mx + r, my - r); ctx.lineTo(mx - r, my + r); ctx.stroke();
       ctx.restore();
     }
+    ctx.strokeStyle = big ? '#3b5063' : 'rgba(120,160,190,.45)'; ctx.lineWidth = big ? 2 : 1; ctx.strokeRect(ox + 0.5, oy + 0.5, W * scale - 1, H * scale - 1);
   }
+  drawMinimap(canvas) { this.drawMapCanvas(canvas, { big: false }); }
+  drawBigMap(canvas, view = {}) { this.drawMapCanvas(canvas, { big: true, zoom: view.zoom, cx: view.cx, cy: view.cy }); }
 }
