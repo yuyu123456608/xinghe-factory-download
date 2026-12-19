@@ -3,7 +3,7 @@ import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUI
 import { drawItemIcon, roundRect, shade } from './icons.js';
 
 const MAP_PX = 32;
-// 192×192 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
+// 384×384 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
 const CHUNK_TILES = 16;
 const CHUNK_PX = CHUNK_TILES * MAP_PX;
 const MAX_CHUNKS = 48;

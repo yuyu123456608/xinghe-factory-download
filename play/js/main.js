@@ -382,13 +382,14 @@ function renderSaveList(saves) {
   list.innerHTML = saves.map(s => {
     const date = s.updatedAt ? new Date(s.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const day = Math.floor((s.time || 0) / 420) + 1;
-    const legacy = s.w !== W || s.h !== H;
+    const migratable = s.w === 192 && s.h === 192;
+    const legacy = !migratable && (s.w !== W || s.h !== H);
     const presetName = MAP_PRESETS[s.preset]?.name || '标准';
     return `<div class="save-item">
       <div class="save-icon">${s.victory ? '🚀' : '🏭'}</div>
       <div class="save-info">
-        <strong>${escapeHTML(s.name)}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}</strong>
-        <div class="save-meta">${legacy ? '旧版 96×96 存档，无法读取 · ' : ''}${s.w || '?'}×${s.h || '?'} · ${presetName} · 第 ${day} 天 · 建筑 ${s.buildings} 座 · 科技 ${s.researches} 项 ${s.players?.length ? '· 角色：' + s.players.map(escapeHTML).join('、') : ''} · ${date}</div>
+        <strong>${escapeHTML(s.name)}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}${migratable ? ' · 旧版地图（打开后自动扩展）' : ''}</strong>
+        <div class="save-meta">${migratable ? '旧版 192×192 存档，打开时自动扩展并保留基地 · ' : legacy ? '旧版地图存档，无法读取 · ' : ''}${s.w || '?'}×${s.h || '?'} · ${presetName} · 第 ${day} 天 · 建筑 ${s.buildings} 座 · 科技 ${s.researches} 项 ${s.players?.length ? '· 角色：' + s.players.map(escapeHTML).join('、') : ''} · ${date}</div>
       </div>
       <div class="save-actions">
         <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>开房</button>

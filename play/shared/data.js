@@ -4,8 +4,8 @@
 import { F2_ITEMS, F2_RECIPES, F2_TECHS, F2_START_RECIPES } from './factorio2-data.js';
 // 星核工厂 —— 共享游戏数据（浏览器与服务端共用）
 export const TILE = 32;
-export const WORLD_W = 192;
-export const WORLD_H = 192;
+export const WORLD_W = 384;
+export const WORLD_H = 384;
 export const TICK_RATE = 20;
 
 // 新存档地图预设（只影响地图生成：水域比例、矿脉规模、虫巢数量与压力）

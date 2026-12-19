@@ -4,7 +4,7 @@
 import {
   createGame, addPlayer, applyAction, tickGame,
   exportFullState, exportLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
-  ensurePlayerMagazines, movePlayerOrVehicle
+  ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
 
@@ -161,11 +161,15 @@ async function writeLocalSave(state) {
 async function loadLocalSave(id) {
   const text = await idbGet(id);
   if (!text) return null;
-  const data = JSON.parse(text);
+  let data = JSON.parse(text);
   const n = WORLD_W * WORLD_H;
   if (data.w !== WORLD_W || data.h !== WORLD_H || !data.map ||
       data.map.terrain?.length !== n || data.map.ore?.length !== n || data.map.oreAmt?.length !== n) {
-    return null;
+    const migrated = migrateLegacySave(data);
+    if (!migrated) return null;
+    data = migrated;
+    data.saveId = id;
+    await writeLocalSave(data);
   }
   data.preset = MAP_PRESETS[data.preset] ? data.preset : 'standard';
   data._tileMap = new Map();

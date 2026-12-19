@@ -8,6 +8,7 @@ import {
 } from './equipment.js';
 
 const W = WORLD_W, H = WORLD_H;
+const MAP_SCALE = W / 192; // 地图由 192×192 扩展到更大尺寸时，外围资源/虫巢/遗址半径按比例外扩
 const SPACING = 0.125; // 官方 2.0.77 传送带每格最多 8 件（黄带 15/秒、红带 30/秒、蓝带 45/秒）
 const IDX = (x, y) => y * W + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
@@ -229,7 +230,7 @@ function fbm(x, y, seed) {
 // ── 新世界生成 ──────────────────────────────────────────────
 export const PLAYER_REVEAL_RADIUS = 9;
 // 官方 2.0.77 雷达持续揭示 7×7 区块（224×224 格），即中心外 3 个区块 = 96 格半径的方形区域，约每秒脉冲一次。
-// 192×192 地图短于 29×29 区块的远程扫描范围（14 区块 = 448 格），因此远程扫描在本图内不会超出持续覆盖区。
+// 当前 384×384 地图仍短于 29×29 区块的远程扫描范围（14 区块 = 448 格），因此远程扫描在本图内不会超出持续覆盖区。
 export const RADAR_REVEAL_RADIUS = 96;
 export const RADAR_SCAN_INTERVAL = 1.0;
 // 记录每个玩家上一次揭雾时所在的格子（运行期临时数据，不写入存档）
@@ -367,7 +368,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   const patchMult = preset.patchMult ?? 1;
   const oreMult = preset.oreMult ?? 1;
 
-  // 地形：湖面、沙滩、草地、泥地（192×192 使用更大范围的区域噪声）
+  // 地形：湖面、沙滩、草地、泥地（384×384 使用更大范围的区域噪声）
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const n = fbm(x * 0.055, y * 0.055, seed);
@@ -498,11 +499,11 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     let placed = false;
     for (let tries = 0; tries < spec.tries && !placed; tries++) {
       const ang = layoutRng() * TAU;
-      const rad = spec.min + layoutRng() * (spec.max - spec.min);
+      const rad = (spec.min + layoutRng() * (spec.max - spec.min)) * MAP_SCALE;
       const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
       const rr = spec.r * patchMult;
       if (cx < 10 || cy < 10 || cx >= W - 10 || cy >= H - 10) continue;
-      if (dist(cx, cy, S.x, S.y) < 22) continue;
+      if (dist(cx, cy, S.x, S.y) < 22 * MAP_SCALE) continue;
       if (outerSites.some(p => dist(p.x, p.y, cx, cy) < (p.r + rr) * 0.62)) continue;
       if (!isLandish(cx, cy, rr)) continue;
       outerSites.push({ x: cx, y: cy, r: rr });
@@ -513,7 +514,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
       // 极端地形下的兜底：围绕出生点找一个方向再试，避免外围资源缺失
       for (let k = 0; k < 16 && !placed; k++) {
         const ang = (k / 16) * TAU + layoutRng() * 0.2;
-        const rad = (spec.min + spec.max) / 2;
+        const rad = (spec.min + spec.max) / 2 * MAP_SCALE;
         const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
         if (cx < 8 || cy < 8 || cx >= W - 8 || cy >= H - 8) continue;
         if (terrain[IDX(cx, cy)] === 1) continue;
@@ -574,30 +575,30 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     const baseAng = nestBaseAng + (i / nestCount) * TAU + (layoutRng() - 0.5) * 0.34;
     for (let tries = 0; tries < 90 && !placed; tries++) {
       const ang = baseAng + (tries % 2 ? 1 : -1) * (Math.floor(tries / 2) + 1) * 0.06 + (layoutRng() - 0.5) * 0.12;
-      const rad = 48 + layoutRng() * 28; // 48–76 格
+      const rad = (48 + layoutRng() * 28) * MAP_SCALE; // 原 48–76 格，按地图尺寸比例外扩
       const tx = Math.round(S.x + Math.cos(ang) * rad), ty = Math.round(S.y + Math.sin(ang) * rad);
       if (tx < 6 || ty < 6 || tx >= W - 6 || ty >= H - 6) continue;
       const tidx = IDX(tx, ty);
       if (terrain[tidx] === 1 || terrain[tidx] === 4) continue;
-      if (dist(tx, ty, S.x, S.y) <= 46) continue;
+      if (dist(tx, ty, S.x, S.y) <= 46 * MAP_SCALE) continue;
       if (state.nests.some(nt => dist(nt.x, nt.y, tx, ty) < 15)) continue;
       if (outerSites.some(p => dist(p.x, p.y, tx, ty) < p.r + 4)) continue;
       px = tx; py = ty; placed = true;
     }
     if (!placed) {
       const ang = nestBaseAng + (i / nestCount) * TAU;
-      px = clamp(Math.round(S.x + Math.cos(ang) * 52), 4, W - 5);
-      py = clamp(Math.round(S.y + Math.sin(ang) * 52), 4, H - 5);
+      px = clamp(Math.round(S.x + Math.cos(ang) * 52 * MAP_SCALE), 4, W - 5);
+      py = clamp(Math.round(S.y + Math.sin(ang) * 52 * MAP_SCALE), 4, H - 5);
     }
     state.nests.push({ id: state.nextId++, x: px, y: py, hp: nestHp, maxHp: nestHp, cooldown: 6 + rng() * 8 });
   }
-  // 遗址：分散在出生点 16–52 格的中近距离陆地上，共 10 处，拆除后回收里面的物资
+  // 遗址：分散在出生点 16–52 格的中近距离陆地上（半径随地图尺寸比例外扩），共 10 处，拆除后回收里面的物资
   const ruinTypes = ['ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-lab', 'ruin-lab'];
   const ruinRng = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
   const ruinPositions = [];
   let ruinAttempts = 0;
   while (ruinPositions.length < ruinTypes.length && ruinAttempts++ < 8000) {
-    const ang = ruinRng() * Math.PI * 2, rad = 16 + ruinRng() * 36;
+    const ang = ruinRng() * Math.PI * 2, rad = (16 + ruinRng() * 36) * MAP_SCALE;
     const x = Math.round(S.x + Math.cos(ang) * rad), y = Math.round(S.y + Math.sin(ang) * rad);
     if (x < 6 || y < 6 || x >= W - 6 || y >= H - 6) continue;
     const i = IDX(x, y);
@@ -636,6 +637,88 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   // 新存档初始只揭开出生点周围一小圈，其余区域保持未探索
   revealFogCircle(state, S.x + 0.5, S.y + 0.5, PLAYER_REVEAL_RADIUS);
   return state;
+}
+
+// 旧版 192×192 存档迁移：把旧地图与全部实体整体平移到新地图中央，外围保留新生成的外圈资源、虫巢与遗址。
+export function migrateLegacySave(data) {
+  if (!data || data.w !== 192 || data.h !== 192 || !data.map) return null;
+  const oldW = 192, oldH = 192, oldN = oldW * oldH;
+  if (data.map.terrain?.length !== oldN || data.map.ore?.length !== oldN || data.map.oreAmt?.length !== oldN) return null;
+  if (W === oldW && H === oldH) return null;
+  const presetId = MAP_PRESETS[data.preset] ? data.preset : 'standard';
+  const fresh = createGame(Number.isFinite(data.seed) ? data.seed : 20261219, data.name || '未命名存档', presetId);
+  const dx = Math.floor((W - oldW) / 2), dy = Math.floor((H - oldH) / 2);
+  const insideOld = (x, y) => x >= dx && x < dx + oldW && y >= dy && y < dy + oldH;
+  const oldFogOk = Array.isArray(data.fog) && data.fog.length === oldN;
+  for (let y = 0; y < oldH; y++) {
+    for (let x = 0; x < oldW; x++) {
+      const oi = y * oldW + x, ni = (y + dy) * W + (x + dx);
+      fresh.map.terrain[ni] = data.map.terrain[oi];
+      fresh.map.ore[ni] = data.map.ore[oi];
+      fresh.map.oreAmt[ni] = data.map.oreAmt[oi];
+      if (oldFogOk) fresh.fog[ni] = data.fog[oi];
+    }
+  }
+  const extRuins = Object.values(fresh.entities).filter(e => !insideOld(e.x, e.y)).map(e => ({ ...e }));
+  const extNests = fresh.nests.filter(nt => !insideOld(nt.x, nt.y)).map(nt => ({ ...nt }));
+  fresh.entities = {};
+  fresh.nests = [];
+  const oldPlayers = data.players || {};
+  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'acidShots', 'followers', 'deathMarkers', 'nextId']);
+  for (const key of Object.keys(data)) {
+    if (!skip.has(key)) fresh[key] = data[key];
+  }
+  fresh.w = W; fresh.h = H;
+  fresh.spawn = { x: (Number(data.spawn?.x) || 0) + dx, y: (Number(data.spawn?.y) || 0) + dy };
+  fresh.nextId = Math.max(Number(data.nextId) || 1, 1);
+  const oldEntities = data.entities || {};
+  for (const id in oldEntities) {
+    const e = { ...oldEntities[id] };
+    e.x = (Number(e.x) || 0) + dx; e.y = (Number(e.y) || 0) + dy;
+    fresh.entities[id] = e;
+  }
+  for (const e of extRuins) {
+    e.id = fresh.nextId++;
+    fresh.entities[e.id] = e;
+  }
+  const oldNests = Array.isArray(data.nests) ? data.nests : [];
+  for (const nt of oldNests) {
+    const copy = { ...nt };
+    copy.x = (Number(copy.x) || 0) + dx; copy.y = (Number(copy.y) || 0) + dy;
+    fresh.nests.push(copy);
+  }
+  for (const nt of extNests) {
+    nt.id = fresh.nextId++;
+    fresh.nests.push(nt);
+  }
+  fresh.players = oldPlayers;
+  for (const pid in fresh.players) {
+    const p = fresh.players[pid];
+    p.x = (Number(p.x) || 0) + dx; p.y = (Number(p.y) || 0) + dy;
+  }
+  fresh.enemies = Array.isArray(data.enemies) ? data.enemies : [];
+  for (const en of fresh.enemies) {
+    en.x = (Number(en.x) || 0) + dx; en.y = (Number(en.y) || 0) + dy;
+    if (Number.isFinite(en.nestX)) en.nestX += dx;
+    if (Number.isFinite(en.nestY)) en.nestY += dy;
+  }
+  fresh.acidShots = Array.isArray(data.acidShots) ? data.acidShots : [];
+  for (const s of fresh.acidShots) {
+    for (const k of ['x', 'y', 'sx', 'sy', 'tx', 'ty']) if (Number.isFinite(s[k])) s[k] += k[0] === 'x' || k === 'sx' || k === 'tx' ? dx : dy;
+  }
+  fresh.followers = Array.isArray(data.followers) ? data.followers : [];
+  for (const f of fresh.followers) {
+    if (Number.isFinite(f.x)) f.x += dx;
+    if (Number.isFinite(f.y)) f.y += dy;
+  }
+  fresh.deathMarkers = Array.isArray(data.deathMarkers) ? data.deathMarkers : [];
+  for (const m of fresh.deathMarkers) {
+    if (Number.isFinite(m.x)) m.x += dx;
+    if (Number.isFinite(m.y)) m.y += dy;
+  }
+  fresh._tileMap = new Map();
+  rebuildTileMap(fresh);
+  return fresh;
 }
 
 export function rebuildTileMap(state) {
