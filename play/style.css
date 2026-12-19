@@ -674,3 +674,60 @@ body.mobile-ui .transfer-item .btn.xs { font-size: 8.5px; padding: 0 3px; }
 }
 body.mobile-ui #bigMapCanvas { max-width: 88vw; max-height: 74vh; }
 body.mobile-ui .bigmap-panel { max-height: 98vh; }
+
+/* ── 科技树：原版分流式布局 ─────────────────────────────── */
+.modal-card.tech-modal-wide { width: min(1500px, calc(100vw - 36px)) !important; height: min(860px, calc(100vh - 56px)); max-height: min(900px, calc(100vh - 50px)) !important; }
+.modal-card.tech-modal-wide #modalBody { display: flex; flex-direction: column; overflow: hidden; flex: 1 1 auto; min-height: 0; }
+.modal-card.tech-modal-wide .tech-toolbar { flex: 0 0 auto; }
+.modal-card.tech-modal-wide .tech-toolbar .modal-tabs { margin-bottom: 0; }
+.tech-zoom-row { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.tech-layout { display: flex; gap: 12px; flex: 1 1 auto; min-height: 0; }
+.tech-tree-wrap { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; border: 2px solid #2e4356; background-color: #0a1219; background-image: linear-gradient(rgba(120,160,190,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(120,160,190,.05) 1px, transparent 1px); background-size: 24px 24px; cursor: grab; touch-action: pan-x pan-y; }
+.tech-tree-wrap.dragging { cursor: grabbing; }
+.tech-tree-stage { position: relative; }
+.tech-tree-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.tech-wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.tech-wire { fill: none; stroke: #30475a; stroke-width: 2.2; stroke-linecap: round; opacity: .9; }
+.tech-wire.done { stroke: #4fae74; }
+.tech-wire.available { stroke: #3f83b3; }
+.tech-wire.current { stroke: #d9a43e; stroke-width: 2.8; }
+.tech-wire.hot { stroke: #ffd36a; stroke-width: 3; filter: drop-shadow(0 0 3px rgba(255,211,106,.45)); }
+.tech-wire.tech-dim { opacity: .1; }
+.tech-card.tech-node { position: absolute; width: 172px; height: 58px; box-sizing: border-box; padding: 5px 7px; gap: 2px; display: flex; flex-direction: column; justify-content: center; cursor: pointer; user-select: none; overflow: hidden; background: rgba(15, 25, 35, .97); border: 2px solid #344b5f; border-radius: 2px !important; box-shadow: 0 2px 0 rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.06) !important; transition: border-color .1s, filter .1s, opacity .1s; }
+.tech-card.tech-node:hover { border-color: #7fb7e0; z-index: 3; }
+.tech-card.tech-node.selected { border-color: #ffd36a; box-shadow: 0 0 0 2px rgba(255,211,106,.28), 0 2px 0 #000 !important; z-index: 4; }
+.tech-card.tech-node.done { background: #173226; border-color: #3f8c5d; }
+.tech-card.tech-node.current { background: #3a2d17; border-color: #d99a32; box-shadow: 0 0 10px rgba(240,182,74,.25), 0 2px 0 #000 !important; }
+.tech-card.tech-node.queued { border-color: #4f9ccc; background: #142a3a; }
+.tech-card.tech-node.triggered { background: #211b35; border-color: #5f4f9b; }
+.tech-card.tech-node.locked { opacity: .58; }
+.tech-card.tech-node.tech-dim { opacity: .16; filter: grayscale(.65); }
+.tech-card.tech-node.selected.tech-dim { opacity: .95; filter: none; }
+.tech-node-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tech-node-name { flex: 1 1 auto; min-width: 0; font-size: 11.5px; font-weight: 700; color: #eef6fd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+.tech-node .tech-badge { flex: 0 0 auto; font-size: 9px; padding: 1px 4px; white-space: nowrap; border-radius: 1px; }
+.tech-node-prereq { font-size: 9px; color: #88a1b6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.tech-quick-btn { display: none !important; }
+.tech-detail { flex: 0 0 310px; width: 310px; overflow: auto; border: 2px solid #31465a; background: #0e1822; padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+.tech-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tech-detail-head h3 { margin: 0; font-size: 16px; color: #ffe0a3; }
+.tech-detail .tech-desc { min-height: 0; font-size: 12.5px; line-height: 1.6; color: #b8c8d7; }
+.tech-detail-block { border-top: 1px solid #243747; padding-top: 8px; }
+.tech-detail-label { font-size: 11px; color: #7f9bb2; margin-bottom: 5px; letter-spacing: 1px; }
+.tech-prereq-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tech-prereq-tag { font-size: 11px; padding: 2px 6px; border: 1px solid #3d556a; color: #b4c8d9; background: #13212d; }
+.tech-prereq-tag.done { border-color: #3f8c5d; color: #9deab4; background: #12261d; }
+.tech-detail .tech-cost { gap: 6px; }
+.tech-detail .tech-btn-row { margin-top: auto; flex-wrap: wrap; }
+@media (max-width: 820px), (max-height: 540px) {
+  .modal-card.tech-modal-wide { width: calc(100vw - 12px) !important; height: 94vh !important; max-height: 94vh !important; }
+  .tech-layout { flex-direction: column; }
+  .tech-tree-wrap { flex: 1 1 55%; min-height: 150px; }
+  .tech-detail { flex: 0 0 32%; width: auto; max-height: 32%; padding: 7px 9px; gap: 5px; }
+  .tech-detail-head h3 { font-size: 13px; }
+  .tech-detail .tech-desc { font-size: 11px; }
+  .tech-detail-block { padding-top: 5px; }
+  .tech-zoom-row { margin-left: 0; }
+  .tech-toolbar { gap: 4px; }
+}
+body.mobile-ui .modal-card.tech-modal-wide { width: 98vw !important; height: 94vh !important; max-height: 94vh !important; }

@@ -34,7 +34,7 @@ const G = {
   keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null,
   selected: null, buildDir: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
-  inspectorId: null, modal: null, invFilter: 'all', techSelected: null, techSearch: '', techFilter: 'all', invSearch: '',
+  inspectorId: null, modal: null, invFilter: 'all', techSelected: null, techSearch: '', techFilter: 'all', techZoom: 0.85, invSearch: '',
   buildCapture: false, captureStart: null,
   effects: [], chatLog: [], minimapOn: true, bigMapOpen: false, bigMap: { zoom: 1, cx: W / 2, cy: H / 2 }, lastBigMap: 0,
   fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
@@ -1978,18 +1978,22 @@ function openModal(type) {
   if (!G.joined) return;
   if (G.bigMapOpen) closeBigMap();
   G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  if (type === 'tech') { G._techScroll = null; G._techCenterTo = G.techSelected || G.state?.research?.current || null; }
   $('modal').classList.remove('hidden');
   renderModal(type); playSound('click');
 }
 function closeModal() {
   const ae = document.activeElement;
   if (ae && $('modal').contains(ae) && typeof ae.blur === 'function') ae.blur();
+  if (G._techPanCleanup) { G._techPanCleanup(); G._techPanCleanup = null; }
   G.modal = null; $('modal').classList.add('hidden');
+  document.querySelector('#modal .modal-card')?.classList.remove('tech-modal-wide');
   if (G.joined) { G.lastInspector = 0; }
 }
 function renderModal(type) {
   const titles = { inventory: '背包与手搓', tasks: '任务面板', tech: '科技树', blueprints: '蓝图库', help: '操作说明与系统介绍' };
   $('modalTitle').textContent = titles[type] || '面板';
+  document.querySelector('#modal .modal-card')?.classList.toggle('tech-modal-wide', type === 'tech');
   const body = $('modalBody');
   if (type === 'inventory') renderInventoryModal(body);
   else if (type === 'tasks') renderTasksModal(body);
@@ -2059,10 +2063,60 @@ function renderInventoryModal(body) {
     </div>
   </div>`;
 }
+const TECH_NODE_W = 172, TECH_NODE_H = 58, TECH_COL_GAP = 54, TECH_ROW_GAP = 10, TECH_PAD = 26;
+let _techLayout = null;
+function getTechLayout() {
+  if (_techLayout) return _techLayout;
+  const ids = Object.keys(TECHS).filter(id => TECHS[id]);
+  const depth = new Map();
+  const visiting = new Set();
+  const calcDepth = (id) => {
+    if (depth.has(id)) return depth.get(id);
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let d = 0;
+    for (const q of TECHS[id]?.prereq || []) if (TECHS[q]) d = Math.max(d, calcDepth(q) + 1);
+    visiting.delete(id);
+    depth.set(id, d);
+    return d;
+  };
+  for (const id of ids) calcDepth(id);
+  const maxDepth = Math.max(0, ...ids.map(id => depth.get(id) || 0));
+  const cols = Array.from({ length: maxDepth + 1 }, () => []);
+  for (const id of ids) cols[depth.get(id) || 0].push(id);
+  const rowY = new Map();
+  for (let d = 0; d <= maxDepth; d++) {
+    const col = cols[d];
+    const meanParentY = (id) => {
+      const ps = (TECHS[id].prereq || []).filter(q => rowY.has(q));
+      return ps.length ? ps.reduce((s, q) => s + rowY.get(q), 0) / ps.length : 0;
+    };
+    col.sort((a, b) => (meanParentY(a) - meanParentY(b)) || String(TECHS[a].name).localeCompare(String(TECHS[b].name), 'zh'));
+    col.forEach((id, i) => rowY.set(id, TECH_PAD + i * (TECH_NODE_H + TECH_ROW_GAP)));
+  }
+  const maxRows = Math.max(1, ...cols.map(c => c.length));
+  const width = TECH_PAD * 2 + (maxDepth + 1) * TECH_NODE_W + maxDepth * TECH_COL_GAP;
+  const height = TECH_PAD * 2 + maxRows * TECH_NODE_H + (maxRows - 1) * TECH_ROW_GAP;
+  const nodes = new Map();
+  for (let d = 0; d <= maxDepth; d++) for (const id of cols[d]) {
+    nodes.set(id, { id, depth: d, x: TECH_PAD + d * (TECH_NODE_W + TECH_COL_GAP), y: rowY.get(id) });
+  }
+  _techLayout = { nodes, width, height, maxDepth };
+  return _techLayout;
+}
+function techWirePath(a, b) {
+  const x1 = a.x + TECH_NODE_W, y1 = a.y + TECH_NODE_H / 2;
+  const x2 = b.x, y2 = b.y + TECH_NODE_H / 2;
+  const curve = Math.max(26, (x2 - x1) * 0.55);
+  return `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`;
+}
 function renderTechModal(body) {
+  if (G._techPanCleanup) { G._techPanCleanup(); G._techPanCleanup = null; }
   const st = G.state, completed = st.research.completed || [], current = st.research.current, queue = st.research.queue || [];
   const curTech = current ? TECHS[current] : null;
   const p = localPlayer();
+  const oldWrap = body.querySelector('#techTreeWrap');
+  const savedScroll = G._techScroll || (oldWrap ? { left: oldWrap.scrollLeft, top: oldWrap.scrollTop } : null);
   let top = `<div class="tech-top"><div><div class="muted small">当前研究</div><div class="t-name">${curTech ? escapeHTML(curTech.name) : '未选择科技'}</div></div>`;
   if (curTech) top += `<div class="t-bar"><div style="width:${clamp(st.research.progress / curTech.time * 100, 0, 100)}%"></div></div><div>${(st.research.progress || 0).toFixed(1)} / ${curTech.time} 秒</div>${queue.length ? `<button class="btn sm danger-ghost" data-cancel-queue>取消最后一项排队</button>` : ''}`;
   top += `</div>`;
@@ -2070,12 +2124,14 @@ function renderTechModal(body) {
   const search = (G.techSearch || '').trim().toLowerCase();
   const filter = G.techFilter || 'all';
   const totalTechs = Object.keys(TECHS).length;
-  const rows = Object.values(TECHS).map(t => {
+  const allRows = Object.values(TECHS).map(t => {
     const done = completed.includes(t.id), isCur = current === t.id, isQueued = queue.includes(t.id);
     const prereqOk = (t.prereq || []).every(q => completed.includes(q));
     const stateKey = done ? 'done' : isCur ? 'current' : isQueued ? 'queued' : t.trigger ? 'trigger' : prereqOk ? 'available' : 'locked';
     return { t, done, isCur, isQueued, prereqOk, stateKey };
-  }).filter(r => {
+  });
+  const rowMap = new Map(allRows.map(r => [r.t.id, r]));
+  const rows = allRows.filter(r => {
     if (filter === 'available' && !(r.stateKey === 'available' || r.stateKey === 'current' || r.stateKey === 'queued')) return false;
     if (filter === 'done' && !r.done) return false;
     if (filter === 'trigger' && !r.t.trigger) return false;
@@ -2089,27 +2145,97 @@ function renderTechModal(body) {
     const rank = { current: 0, queued: 1, available: 2, trigger: 3, done: 4, locked: 5 };
     return (rank[a.stateKey] - rank[b.stateKey]) || a.t.name.localeCompare(b.t.name, 'zh');
   });
+  const matchIds = new Set(rows.map(r => r.t.id));
+  const filterActive = filter !== 'all' || !!search;
   const doneCount = completed.length;
+  const zoom = clamp(Number(G.techZoom) || 0.85, 0.55, 1.4);
   const toolbar = `<div class="tech-toolbar"><input id="techSearchInput" class="field-input sm-input" type="search" placeholder="搜索科技名称、解锁物品…" value="${escapeHTML(G.techSearch || '')}">
     <div class="modal-tabs">${[['all', '全部'], ['available', '进行中/可研究'], ['trigger', '触发自动解锁'], ['done', '已完成']].map(([k, n]) => `<button class="modal-tab ${filter === k ? 'active' : ''}" data-tech-filter="${k}">${n}</button>`).join('')}</div>
-    <span class="muted small">已完成 ${doneCount}/${totalTechs} · 显示 ${rows.length} 项</span></div>`;
-  const cards = rows.map(({ t, done, isCur, isQueued, prereqOk }) => {
+    <span class="muted small">已完成 ${doneCount}/${totalTechs} · 显示 ${rows.length} 项</span>
+    <span class="tech-zoom-row"><button class="btn xs" data-tech-zoom="-0.1" title="缩小科技树">－</button><span class="muted small">${Math.round(zoom * 100)}%</span><button class="btn xs" data-tech-zoom="0.1" title="放大科技树">＋</button><button class="btn xs" data-tech-center title="把当前研究或选中的科技移到画面中央">定位当前</button></span></div>`;
+  let selId = G.techSelected && TECHS[G.techSelected] ? G.techSelected : (current && TECHS[current] ? current : (TECHS['automation'] ? 'automation' : Object.keys(TECHS)[0]));
+  const layout = getTechLayout();
+  const wireHtml = [];
+  for (const id of Object.keys(TECHS)) {
+    const t = TECHS[id]; const cn = layout.nodes.get(id); if (!cn) continue;
+    for (const q of t.prereq || []) {
+      const pn = layout.nodes.get(q); if (!pn) continue;
+      const child = rowMap.get(id), parent = rowMap.get(q);
+      const cls = ['tech-wire'];
+      if (filterActive && !(matchIds.has(id) && matchIds.has(q))) cls.push('tech-dim');
+      if (selId === id || selId === q) cls.push('hot');
+      if (parent?.done) cls.push('done'); else if (child?.done) cls.push('done'); else if (child?.isCur) cls.push('current'); else if (child?.stateKey === 'available' || child?.stateKey === 'queued') cls.push('available');
+      wireHtml.push(`<path class="${cls.join(' ')}" data-from="${q}" data-to="${id}" d="${techWirePath(pn, cn)}"/>`);
+    }
+  }
+  const nodeHtml = [];
+  for (const [id, n] of layout.nodes) {
+    const t = TECHS[id]; const r = rowMap.get(id); if (!r) continue;
+    const { done, isCur, isQueued, prereqOk } = r;
     const cls = done ? 'done' : isCur ? 'current' : isQueued ? 'queued' : t.trigger ? 'triggered' : prereqOk ? '' : 'locked';
-    const badge = done ? '<span class="tech-badge done">已完成</span>' : isCur ? '<span class="tech-badge current">研究中</span>' : isQueued ? '<span class="tech-badge queued">排队中</span>' : t.trigger ? `<span class="tech-badge trigger">${triggerMetClient(t) ? '条件已满足' : '条件达标自动解锁'}</span>` : prereqOk ? '<span class="tech-badge">可研究</span>' : '<span class="tech-badge">未解锁</span>';
-    const cost = Object.entries(t.unitCost || t.cost || {}).map(([k, v]) => { const have = p?.inv?.[k] || 0; const total = t.cost?.[k] ?? v; return `<span class="tech-cost-item" title="每周期消耗 ${v} 个，共需 ${total} 个；背包里有 ${have} 个">${itemIconHTML(k, 20)}<span>${escapeHTML(ITEMS[k]?.name || k)} ×${total}</span></span>`; }).join('');
-    const unlocks = (t.unlock || []).map(r => RECIPES[r]?.name || r).join('、');
-    let btn = '';
-    if (!done && !isCur && !isQueued) {
-      if (t.trigger) btn = `<span class="muted small">满足条件后自动完成，不需占用研究中心。</span>`;
-      else btn = `<button class="btn sm ${prereqOk ? 'primary' : ''}" data-research="${t.id}" ${prereqOk ? '' : 'disabled'}>${current ? '加入研究队列' : '开始研究'}</button>`;
-    } else if (isCur) btn = `<span class="muted small">正在研究中；把所需科技包用机械臂送入研究中心。</span>`;
-    else if (isQueued) btn = `<span class="muted small">已加入队列，等待前面的研究完成。</span>`;
-    else if (done) btn = `<span class="muted small">已解锁：${escapeHTML(unlocks || '功能升级/触发项')}</span>`;
-    const prereqText = (t.prereq || []).length ? `<div class="tech-unlocks">前置：${t.prereq.map(q => escapeHTML(TECHS[q]?.name || q)).join('、')}${prereqOk ? '' : '（尚未全部完成）'}</div>` : '';
-    const unlockLine = unlocks ? `<div class="tech-unlocks">解锁：${escapeHTML(unlocks)}</div>` : '';
-    return `<div class="tech-card ${cls}"><div class="tech-card-head"><strong>${escapeHTML(t.name)}</strong>${badge}</div><div class="tech-desc">${escapeHTML(t.desc)}</div>${cost ? `<div class="tech-cost">${cost}</div>` : ''}${unlockLine}${prereqText}<div class="tech-btn-row">${btn}</div></div>`;
-  }).join('');
-  body.innerHTML = `${top}${toolbar}<div class="tech-grid">${cards || '<div class="empty-note">没有匹配的科技</div>'}</div>`;
+    const badge = done ? '<span class="tech-badge done">已完成</span>' : isCur ? '<span class="tech-badge current">研究中</span>' : isQueued ? '<span class="tech-badge queued">排队中</span>' : t.trigger ? `<span class="tech-badge trigger">${triggerMetClient(t) ? '条件已满足' : '条件解锁'}</span>` : prereqOk ? '<span class="tech-badge">可研究</span>' : '<span class="tech-badge">未解锁</span>';
+    const prereqNames = (t.prereq || []).map(q => TECHS[q]?.name || q);
+    const prereqLine = prereqNames.length ? `前置：${prereqNames.join('、')}` : '起始科技';
+    const dim = filterActive && !matchIds.has(id) ? ' tech-dim' : '';
+    const selected = id === selId ? ' selected' : '';
+    const quickBtn = !done && !isCur && !isQueued && !t.trigger ? `<button class="tech-quick-btn" data-research="${t.id}" ${prereqOk ? '' : 'disabled'} tabindex="-1" aria-hidden="true">${current ? '加入研究队列' : '开始研究'}</button>` : '';
+    nodeHtml.push(`<div class="tech-card tech-node ${cls}${selected}${dim}" data-tech="${id}" style="left:${n.x}px;top:${n.y}px" title="${escapeHTML(t.name)}：${escapeHTML(t.desc || '')}">
+      <div class="tech-node-head"><span class="tech-node-name">${escapeHTML(t.name)}</span>${badge}</div>
+      <div class="tech-node-prereq">${escapeHTML(prereqLine)}</div>${quickBtn}</div>`);
+  }
+  const selT = TECHS[selId], selRow = rowMap.get(selId) || { t: selT, done: false, isCur: false, isQueued: false, prereqOk: false };
+  const selDue = (selT.prereq || []).every(q => completed.includes(q));
+  const selBadge = selRow.done ? '<span class="tech-badge done">已完成</span>' : selRow.isCur ? '<span class="tech-badge current">研究中</span>' : selRow.isQueued ? '<span class="tech-badge queued">排队中</span>' : selT.trigger ? `<span class="tech-badge trigger">${triggerMetClient(selT) ? '条件已满足' : '条件达标自动解锁'}</span>` : selDue ? '<span class="tech-badge">可研究</span>' : '<span class="tech-badge">未解锁</span>';
+  const selCost = Object.entries(selT.unitCost || selT.cost || {}).map(([k, v]) => { const have = p?.inv?.[k] || 0; const total = selT.cost?.[k] ?? v; return `<span class="tech-cost-item" title="每周期消耗 ${v} 个，共需 ${total} 个；背包里有 ${have} 个">${itemIconHTML(k, 20)}<span>${escapeHTML(ITEMS[k]?.name || k)} ×${total}</span></span>`; }).join('');
+  const selUnlocks = (selT.unlock || []).map(r => RECIPES[r]?.name || r).join('、');
+  let selBtn = '';
+  if (!selRow.done && !selRow.isCur && !selRow.isQueued) {
+    if (selT.trigger) selBtn = `<span class="muted small">满足条件后自动完成，不需占用研究中心。</span>`;
+    else selBtn = `<button class="btn sm ${selDue ? 'primary' : ''}" data-research="${selT.id}" ${selDue ? '' : 'disabled'}>${current ? '加入研究队列' : '开始研究'}</button>`;
+  } else if (selRow.isCur) selBtn = `<span class="muted small">正在研究中；把所需科技包用机械臂送入研究中心。</span>`;
+  else if (selRow.isQueued) selBtn = `<span class="muted small">已加入队列，等待前面的研究完成。</span>`;
+  else if (selRow.done) selBtn = `<span class="muted small">已解锁：${escapeHTML(selUnlocks || '功能升级/触发项')}</span>`;
+  const selPrereq = (selT.prereq || []).length ? `<div class="tech-detail-block"><div class="tech-detail-label">前置科技</div><div class="tech-prereq-tags">${selT.prereq.map(q => `<span class="tech-prereq-tag ${completed.includes(q) ? 'done' : ''}">${escapeHTML(TECHS[q]?.name || q)}</span>`).join('')}</div></div>` : '<div class="tech-detail-block"><div class="tech-detail-label">前置科技</div><div class="muted small">无，起始科技</div></div>';
+  const detailHtml = `<aside class="tech-detail" id="techDetail">
+    <div class="tech-detail-head"><h3>${escapeHTML(selT.name)}</h3>${selBadge}</div>
+    <div class="tech-desc">${escapeHTML(selT.desc || '')}</div>
+    ${selPrereq}
+    ${selCost ? `<div class="tech-detail-block"><div class="tech-detail-label">研究成本</div><div class="tech-cost">${selCost}</div></div>` : ''}
+    ${selUnlocks ? `<div class="tech-detail-block"><div class="tech-detail-label">解锁内容</div><div class="tech-unlocks">${escapeHTML(selUnlocks)}</div></div>` : ''}
+    <div class="tech-btn-row">${selBtn}</div>
+  </aside>`;
+  body.innerHTML = `${top}${toolbar}<div class="tech-layout">
+    <div class="tech-tree-wrap" id="techTreeWrap">
+      <div class="tech-tree-stage" style="width:${Math.round(layout.width * zoom)}px;height:${Math.round(layout.height * zoom)}px">
+        <div class="tech-tree-canvas" style="width:${layout.width}px;height:${layout.height}px;transform:scale(${zoom})">
+          <svg class="tech-wires" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true">${wireHtml.join('')}</svg>
+          ${nodeHtml.join('')}
+        </div>
+      </div>
+    </div>
+    ${detailHtml}
+  </div>`;
+  const wrap = $('techTreeWrap');
+  if (!wrap) return;
+  const jumpTarget = G._techJump ? (rows[0]?.t.id || null) : null;
+  const centerTarget = G._techCenterTo || jumpTarget || null;
+  G._techCenterTo = null; G._techJump = false;
+  if (savedScroll) { wrap.scrollLeft = savedScroll.left; wrap.scrollTop = savedScroll.top; }
+  const centerOn = (id) => {
+    const el = wrap.querySelector(`.tech-node[data-tech="${id}"]`); if (!el) return;
+    wrap.scrollLeft = Math.max(0, el.offsetLeft * zoom - wrap.clientWidth / 2 + TECH_NODE_W * zoom / 2);
+    wrap.scrollTop = Math.max(0, el.offsetTop * zoom - wrap.clientHeight / 2 + TECH_NODE_H * zoom / 2);
+  };
+  if (centerTarget) requestAnimationFrame(() => { if (wrap.isConnected) centerOn(centerTarget); });
+  wrap.addEventListener('scroll', () => { G._techScroll = { left: wrap.scrollLeft, top: wrap.scrollTop }; }, { passive: true });
+  let drag = null;
+  const onDown = (e) => { if (e.button !== 0 || e.target.closest('.tech-node')) return; drag = { x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop, moved: false }; wrap.classList.add('dragging'); };
+  const onMove = (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true; wrap.scrollLeft = drag.sl - dx; wrap.scrollTop = drag.st - dy; };
+  const onUp = () => { if (drag && drag.moved) G._techSuppressClick = Date.now(); drag = null; wrap.classList.remove('dragging'); };
+  wrap.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  G._techPanCleanup = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
 }
 function triggerMetClient(t) {
   const st = G.state; const tr = t?.trigger; if (!tr) return false;
@@ -2196,10 +2322,22 @@ function renderHelpModal(body) {
 function initModalEvents() {
   const body = $('modalBody');
   body.addEventListener('click', e => {
+    const techNode = e.target.closest('.tech-node[data-tech]');
+    if (techNode) {
+      if (Date.now() - (G._techSuppressClick || 0) < 120) return;
+      const id = techNode.dataset.tech;
+      if (TECHS[id]) {
+        G.techSelected = id;
+        if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); }
+      }
+      return;
+    }
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.taskAct) { handleTaskAction(b.dataset.taskAct, b.dataset.taskId); return; }
     if (b.dataset.invFilter) { G.invFilter = b.dataset.invFilter; renderModal('inventory'); hydrateIcons(body); return; }
-    if (b.dataset.techFilter) { G.techFilter = b.dataset.techFilter; renderModal('tech'); hydrateIcons(body); return; }
+    if (b.dataset.techFilter) { G.techFilter = b.dataset.techFilter; G._techJump = true; renderModal('tech'); hydrateIcons(body); return; }
+    if (b.dataset.techZoom) { G.techZoom = clamp((Number(G.techZoom) || 0.85) + Number(b.dataset.techZoom), 0.55, 1.4); if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } return; }
+    if (b.dataset.techCenter !== undefined) { G._techCenterTo = G.techSelected || G.state?.research?.current || 'automation'; if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } return; }
     if (b.dataset.equipWeapon) { action({ type: 'equip-weapon', item: b.dataset.equipWeapon }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 110); return; }
     if (b.dataset.equipArmor !== undefined) { action({ type: 'equip-armor', item: b.dataset.equipArmor || null }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 110); return; }
     if (b.dataset.equipEquipment !== undefined) { action({ type: 'equip-equipment', item: b.dataset.equipEquipment }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 110); return; }
@@ -2249,6 +2387,7 @@ function initModalEvents() {
       clearTimeout(G._techSearchTimer);
       G._techSearchTimer = setTimeout(() => {
         if (G.modal !== 'tech') return;
+        G._techJump = true;
         renderModal('tech'); hydrateIcons(body);
         const inp = $('techSearchInput'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
       }, 200);
