@@ -216,6 +216,7 @@ export class P2PTransport {
     this.localCode = null;
     this.connectTimer = null;
     this._lastJoinMsg = null;
+    this._joinToken = 0;
   }
 
   start() {
@@ -540,56 +541,87 @@ export class P2PTransport {
     if (!PeerCtor) { this._error('PeerJS 库加载失败，无法进行 P2P 联机'); return; }
     this.role = 'connecting';
     this._lastJoinMsg = { code, name: msg.name || '玩家' };
-
+    this._startClientAttempt(code, msg.name || '玩家', 0);
+  }
+  _startClientAttempt(code, name, attempt) {
+    const PeerCtor = peerCtor();
+    const token = ++this._joinToken;
+    // 清理上一轮未完成的 Peer
+    if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
+    try { if (this.conn) this.conn.close(); } catch (e) { /* ignore */ }
+    this.conn = null;
+    const oldPeer = this.peer; this.peer = null;
+    try { if (oldPeer && !oldPeer.destroyed) oldPeer.destroy(); } catch (e) { /* ignore */ }
     let peer;
     try { peer = new PeerCtor(CLIENT_PREFIX + randToken(10), peerOptions()); }
     catch (e) { this.role = 'lobby'; this._error('Peer 初始化失败：' + e.message); return; }
     this.peer = peer;
     let connected = false, finished = false;
+    const active = () => token === this._joinToken && this.peer === peer;
     const cleanup = () => {
-      clearTimeout(this.connectTimer); this.connectTimer = null;
+      if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
       try { if (this.conn) this.conn.close(); } catch (e) { /* ignore */ }
-      this.conn = null;
+      if (this.conn && this.conn._sfPeer === peer) this.conn = null;
+      if (this.peer === peer) this.conn = null;
       try { if (!peer.destroyed) peer.destroy(); } catch (e) { /* ignore */ }
       if (this.peer === peer) this.peer = null;
-      this.role = 'lobby'; this.localId = null; this.localCode = null;
     };
-    const fail = message => {
-      if (finished) return;
-      finished = true; cleanup();
+    const fail = (message, allowRetry = true) => {
+      if (finished || token !== this._joinToken) return;
+      finished = true;
+      const wasPeer = this.peer === peer;
+      cleanup();
+      if (allowRetry && attempt < 1) {
+        this.role = 'connecting';
+        setTimeout(() => {
+          if (token !== this._joinToken || this.role !== 'connecting') return;
+          this._startClientAttempt(code, name, attempt + 1);
+        }, 700);
+        return;
+      }
+      if (token !== this._joinToken) return;
+      this.role = 'lobby'; this.localId = null; this.localCode = null;
       this._emit({ t: 'error', message });
     };
     const lost = reason => {
-      if (finished) return;
-      finished = true; cleanup();
+      if (finished || token !== this._joinToken) return;
+      finished = true;
+      cleanup();
+      this.role = 'lobby'; this.localId = null; this.localCode = null;
       this._emit({ t: 'room-closed', reason });
     };
     this.connectTimer = setTimeout(() => {
-      if (!connected && this.peer === peer) fail('连接超时：房号错误、房主不在线或信令服务器不可用');
-    }, 18000);
+      if (!connected && active()) {
+        fail(attempt < 1
+          ? '首次连接超时，正在重试…'
+          : '连接超时：房号错误、房主不在线或信令服务器不可用', true);
+      }
+    }, attempt < 1 ? 10000 : 12000);
 
     peer.on('open', () => {
-      if (this.peer !== peer) return;
+      if (!active()) return;
       let conn;
       try { conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true }); }
       catch (e) { fail('连接房主失败：' + e.message); return; }
+      conn._sfPeer = peer;
       this.conn = conn;
       conn.on('open', () => {
-        if (this.peer !== peer) return;
-        connSend(conn, { t: 'join-room', code, name: msg.name || '玩家' });
+        if (!active()) return;
+        connSend(conn, { t: 'join-room', code, name });
       });
       conn.on('data', raw => {
-        if (this.peer !== peer) return;
+        if (!active()) return;
         const m = parseRaw(raw);
         if (!m || typeof m !== 'object') return;
         if (!connected) {
           if (m.t === 'joined') {
             connected = true;
-            clearTimeout(this.connectTimer); this.connectTimer = null;
+            if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
             this.role = 'client'; this.localId = m.playerId; this.localCode = code;
             this._emit(m);
           } else if (m.t === 'error') {
-            fail(m.message || '加入房间失败');
+            // 房号不存在或房间已关闭，直接提示，不自动重试
+            fail(m.message || '加入房间失败', false);
           }
           return;
         }
@@ -597,25 +629,26 @@ export class P2PTransport {
         this._emit(m);
       });
       conn.on('close', () => {
-        if (this.peer !== peer) return;
+        if (!active()) return;
         if (connected) lost('与房主的连接已断开，请重新加入房间');
         else fail('连接房主失败，请检查房号或房主网络');
       });
       conn.on('error', () => {
-        if (!connected && this.peer === peer) fail('连接房主失败，请稍后重试');
+        if (!connected && active()) fail('连接房主失败，请稍后重试');
       });
     });
     peer.on('error', err => {
-      if (this.peer !== peer) return;
+      if (!active()) return;
       const type = err && err.type;
       if (!connected) {
-        if (type === 'peer-unavailable') fail('房间号不存在或房主不在线');
-        else if (type === 'browser-incompatible') fail('当前浏览器不支持 WebRTC 联机');
+        if (type === 'peer-unavailable') fail('房间号不存在或房主不在线', false);
+        else if (type === 'browser-incompatible') fail('当前浏览器不支持 WebRTC 联机', false);
         else fail(`连接失败（${type || (err && err.message) || '信令错误'}）`);
       }
     });
   }
   _leaveClient() {
+    this._joinToken++;
     const peer = this.peer;
     const conn = this.conn;
     try { if (conn) conn.send(JSON.stringify({ t: 'leave-room' })); } catch (e) { /* ignore */ }

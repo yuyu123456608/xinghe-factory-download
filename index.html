@@ -176,23 +176,23 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
   <section id="download">
     <div class="sec-head">
       <h2>下载安装包</h2>
-      <p>两个版本都只包含游戏程序，不包含任何存档、密钥或公网工具。构建时间：2026-12-19 18:43</p>
+      <p>两个版本都只包含游戏程序，不包含任何存档、密钥或公网工具。构建时间：2026-12-19 19:03</p>
     </div>
     <div class="download-grid">
       <article class="dl-card">
         <div class="dl-top">
           <div class="dl-icon">🪟</div>
-          <div><h3>星核工厂 · Windows 版</h3><small>ZIP 解压即用 · 无需另外安装 Node</small></div>
+          <div><h3>星核工厂 · Windows 版</h3><small>ZIP 解压即用 · 使用系统自带 PowerShell</small></div>
         </div>
-        <p class="dl-desc">解压后双击「启动游戏.bat」，自动用默认浏览器打开本地静态游戏页面。内含精简 Node 运行环境与静态服务器，仅用于提供网页文件，不运行游戏服务端。</p>
+        <p class="dl-desc">解压后双击「启动游戏.bat」，自动用默认浏览器打开本地静态游戏页面。压缩包只包含游戏文件和轻量 PowerShell 页面启动器，不需要另外安装 Node。</p>
         <div class="dl-meta">
-          <div><b>文件大小</b>32.9 MB</div>
+          <div><b>文件大小</b>154.1 KB</div>
           <div><b>压缩包内容</b>游戏文件 + 启动器</div>
-          <div class="sha" title="1469e3a291a7836cfa77f55d14ad8b1a2a9e8bf8033c643a27b63125998d7f29">SHA-256：1469e3a291a7836cfa77f55d14ad8b1a2a9e8bf8033c643a27b63125998d7f29</div>
+          <div class="sha" title="6034264fb22465ec3575f15b2717020225aed35b9dbd4c65e7d4614902cbf859">SHA-256：6034264fb22465ec3575f15b2717020225aed35b9dbd4c65e7d4614902cbf859</div>
         </div>
         <div class="dl-actions">
           <a class="btn primary" href="downloads/XingheFactory-Windows.zip" download>下载 Windows ZIP</a>
-          <button class="text-btn" data-copy="1469e3a291a7836cfa77f55d14ad8b1a2a9e8bf8033c643a27b63125998d7f29">复制校验值</button>
+          <button class="text-btn" data-copy="6034264fb22465ec3575f15b2717020225aed35b9dbd4c65e7d4614902cbf859">复制校验值</button>
         </div>
       </article>
       <article class="dl-card android">
@@ -269,7 +269,7 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
     <div class="cols">
       <div class="panel">
         <h3>Windows 版</h3>
-        <p class="note" style="margin-top:0">把 ZIP 解压到任意非系统目录，进入文件夹后双击 <strong>启动游戏.bat</strong>。脚本会用内置的 <code>node.exe</code> 启动只读静态站，并自动打开默认浏览器访问 <code>http://localhost:端口</code>。首次启动时 Windows 可能询问是否允许 Node 访问网络，点允许即可（仅本机页面与 WebRTC 需要）。关闭命令行窗口即停止本地页面服务。</p>
+        <p class="note" style="margin-top:0">把 ZIP 解压到任意非系统目录，进入文件夹后双击 <strong>启动游戏.bat</strong>。脚本会用 Windows 自带的 PowerShell 启动只读本地静态站，并自动打开默认浏览器访问 <code>http://localhost:端口</code>（默认 8080，占用时自动换下一个端口）。不需要安装 Node；关闭命令行窗口即停止本地页面服务。</p>
       </div>
       <div class="panel">
         <h3>安卓版</h3>
@@ -280,7 +280,7 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
 
   <footer>
     <span>星核工厂 · 原创网页自动化建造游戏</span>
-    <span>纯静态站点 · P2P 联机依赖公共 PeerJS 信令与 STUN/TURN · 构建 2026-12-19 18:43</span>
+    <span>纯静态站点 · P2P 联机依赖公共 PeerJS 信令与 STUN/TURN · 构建 2026-12-19 19:03</span>
   </footer>
 </div>
 <script>
