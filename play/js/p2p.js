@@ -4,7 +4,7 @@
 import {
   createGame, addPlayer, applyAction, tickGame,
   exportFullState, exportLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
-  ensurePlayerMagazines
+  ensurePlayerMagazines, movePlayerOrVehicle
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
 
@@ -457,14 +457,7 @@ export class P2PTransport {
     if (!room || room.closed) return;
     const p = room.state.players[pid];
     if (!p || p.dead) return;
-    const nx = Number(x), ny = Number(y);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-    if (dist(p.x, p.y, nx, ny) > 1.2) return;
-    if (!inMap(Math.floor(nx), Math.floor(ny))) return;
-    if (isBlockedTerrain(terrainAt(room.state, Math.floor(nx), Math.floor(ny)))) return;
-    p.x = nx; p.y = ny;
-    room.dirty = true;
-    if (Number.isFinite(dir)) p.dir = ((Math.round(dir) % 4) + 4) % 4;
+    if (movePlayerOrVehicle(room.state, pid, x, y, dir)) room.dirty = true;
   }
   _hostSaveNow(pid) {
     const room = this.room;

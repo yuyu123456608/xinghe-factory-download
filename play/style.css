@@ -417,3 +417,21 @@ body.touch-mode #rightDock { bottom: 132px; }
   #rightDock { width: 260px; bottom: 206px; }
   #bottomArea { width: calc(100% - 300px); }
 }
+/* ── 官方 2.0.x 全量物品/配方界面补充 ── */
+.btn.xs { padding: 2px 6px; font-size: 11px; border-radius: 5px; line-height: 1.35; }
+.sm-input { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(9, 15, 21, .82); color: #e8f1f8; font-size: 12.5px; outline: none; }
+.sm-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(240, 182, 74, .18); }
+.inv-search-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 10px; }
+.inv-search-row .sm-input { flex: 1; }
+.tech-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+.tech-toolbar .sm-input { flex: 1; min-width: 160px; }
+.tech-badge.trigger { background: rgba(120, 90, 210, .25); color: #c7b3ff; border-color: rgba(160, 130, 255, .4); }
+.tech-card.triggered { border-color: rgba(150, 120, 240, .42); background: rgba(35, 28, 60, .42); }
+.tech-card.triggered:has(.tech-badge.trigger) { border-color: rgba(150, 120, 240, .42); }
+.mag-cell.incompatible { opacity: .52; border-style: dashed; }
+.mag-cell.incompatible::after { content: '不适配'; font-size: 10px; color: #ff9c8a; margin-left: auto; }
+#buildTabs .build-tab { padding: 4px 7px; font-size: 11.5px; white-space: nowrap; }
+#buildItems .build-item { min-width: 46px; }
+.insp-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.inv-chip .btn.xs { margin-left: 2px; }
+
