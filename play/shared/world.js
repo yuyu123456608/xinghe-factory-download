@@ -132,7 +132,7 @@ export function ensureStateCompat(state) {
   if (!state.minedEntities) state.minedEntities = {};
   if (!Array.isArray(state.followers)) state.followers = [];
   if (!Number.isFinite(state.rngState)) state.rngState = ((state.seed || 1) ^ 0x9e3779b9) >>> 0;
-  if (state.compatVersion === 3) return;
+  if (state.compatVersion >= 4) return;
   // 研究完成记录与科技 ID 迁移到官方 2.0 ID
   const oldCompleted = Array.isArray(state.research?.completed) ? state.research.completed : [];
   state.research = state.research || { current: null, queue: [], progress: 0, completed: [] };
@@ -176,7 +176,24 @@ export function ensureStateCompat(state) {
     if (def.logistic && ['provider', 'requester', 'buffer', 'storage'].includes(def.logistic)) e.inv = e.inv || {};
     if (def.vehicle) { e.inv = e.inv || {}; ensureEquipGrid(e, VEHICLE_GRID[def.vehicle.kind] || null); }
   }
-  state.compatVersion = 3;
+  // v4：给旧存档水体补鱼群，保证旧存档也能捕捞生鱼制作蜘蛛机甲
+  if (state.map?.terrain && state.map.ore && state.map.oreAmt) {
+    const terrain = state.map.terrain, ore = state.map.ore, oreAmt = state.map.oreAmt;
+    let hasFish = false;
+    for (let i = 0; i < ore.length; i++) if (ore[i] === 8 && oreAmt[i] > 0) { hasFish = true; break; }
+    if (!hasFish) {
+      const seed = Number(state.seed) || 1;
+      let added = 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = IDX(x, y);
+        if (terrain[i] === 1 && ore[i] === 0 && hash2(x, y, seed + 811) < 0.035) { ore[i] = 8; oreAmt[i] = 5; added++; }
+      }
+      if (!added) {
+        for (let i = 0; i < terrain.length; i++) if (terrain[i] === 1) { ore[i] = 8; oreAmt[i] = 5; break; }
+      }
+    }
+  }
+  state.compatVersion = 4;
 }
 
 export { W as WORLD_W, H as WORLD_H, IDX as tileIndex, inMap, dist };
