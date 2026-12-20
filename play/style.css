@@ -316,6 +316,7 @@ body.touch-mode #rightDock { bottom: 132px; }
 .tech-top .t-name { font-weight: 700; color: var(--accent-2); }
 .tech-top .t-bar { flex: 1; min-width: 160px; height: 9px; border-radius: 5px; background: rgba(255,255,255,.08); overflow: hidden; }
 .tech-top .t-bar > div { height: 100%; background: linear-gradient(90deg, #3fa4ee, #8fe6ff); }
+.tech-top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tech-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 .tech-card { background: rgba(12, 20, 28, .72); border: 1px solid var(--line); border-radius: 11px; padding: 11px 12px; display: flex; flex-direction: column; gap: 6px; }
 .tech-card.done { border-color: rgba(110, 220, 140, .4); background: rgba(18, 42, 30, .46); }

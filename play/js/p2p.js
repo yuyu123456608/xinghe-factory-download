@@ -217,6 +217,13 @@ function genCode() {
 }
 function saveIdNew() { return 'save-' + Date.now().toString(36) + '-' + randToken(4); }
 function safeId(id) { return /^[a-zA-Z0-9_-]{3,64}$/.test(String(id || '')); }
+function getClientKey() {
+  try {
+    let k = sessionStorage.getItem('sf_client_key');
+    if (!k) { k = 'ck-' + randToken(12); sessionStorage.setItem('sf_client_key', k); }
+    return k;
+  } catch (e) { return 'ck-' + randToken(12); }
+}
 function parseRaw(raw) {
   if (raw && typeof raw === 'object' && !(raw instanceof Uint8Array) && !(raw instanceof ArrayBuffer)) return raw;
   let text = raw;
@@ -240,6 +247,7 @@ function connSend(conn, obj) {
 // ── 本机浏览器存档（IndexedDB，失败时退回内存）──────────────
 let dbPromise = null;
 const memSaves = new Map();
+let saveChain = Promise.resolve();
 function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -321,14 +329,19 @@ function serializeSave(state) {
   delete out.signals;
   return out;
 }
-async function writeLocalSave(state) {
+function writeLocalSave(state) {
   const id = state.saveId;
-  if (!id || !safeId(id)) return;
+  if (!id || !safeId(id)) return Promise.resolve();
   const copy = serializeSave(state);
   state.updatedAt = copy.updatedAt;
-  await idbPut(id, JSON.stringify(copy));
+  const text = JSON.stringify(copy);
+  // 串行写队列：退出房间/快速重开时，读取存档一定会等到最近一次写入完成，避免读到空旧存档
+  const task = saveChain.then(() => idbPut(id, text));
+  saveChain = task.catch(() => {});
+  return task;
 }
 async function loadLocalSave(id) {
+  await saveChain.catch(() => {});
   const text = await idbGet(id);
   if (!text) return null;
   let data = JSON.parse(text);
@@ -351,6 +364,7 @@ async function loadLocalSave(id) {
   return data;
 }
 async function listLocalSaves() {
+  await saveChain.catch(() => {});
   const out = [];
   for (const { id, text } of await idbEntries()) {
     try {
@@ -371,14 +385,30 @@ async function listLocalSaves() {
   return out;
 }
 
-function claimPlayer(room, clientId, name) {
+function claimPlayer(room, clientId, name, clientKey = '') {
   const state = room.state;
   state.players = state.players || {};
   const base = String(name || '工程师').trim().slice(0, 16) || '工程师';
-  let p = Object.values(state.players).find(pl => pl.name === base && !pl.online);
+  const key = String(clientKey || '').trim().slice(0, 64);
+  // 优先按浏览器标签页身份找回角色（即使旧连接还没及时标记离线）；其次按未在线的同名角色接管
+  let p = key ? Object.values(state.players).find(pl => pl.clientKey === key) : null;
+  if (!p) p = Object.values(state.players).find(pl => pl.name === base && !pl.online);
   if (p) {
-    delete state.players[p.id];
+    const oldId = p.id;
+    delete state.players[oldId];
+    if (oldId !== clientId) {
+      // 同一角色被新连接接管时，断开/忽略旧连接，避免两个客户端同时操控同一个角色
+      const stale = room.clients?.get(oldId);
+      if (stale) {
+        room.clients.delete(oldId);
+        if (!stale.relay && stale.conn) {
+          try { connSend(stale.conn, { t: 'room-closed', reason: '角色已在新的连接中重新进入' }); } catch (e) { /* ignore */ }
+          try { stale.conn.close(); } catch (e) { /* ignore */ }
+        }
+      }
+    }
     p.id = clientId; p.online = true; p.dead = false; p.hp = p.maxHp; p.respawn = 0;
+    if (key) p.clientKey = key;
     ensurePlayerMagazines(p);
     state.players[clientId] = p;
     return p;
@@ -387,6 +417,7 @@ function claimPlayer(room, clientId, name) {
   while (Object.values(state.players).some(pl => pl.name === finalName)) finalName = (base + k++).slice(0, 16);
   p = addPlayer(state, clientId, finalName, Object.keys(state.players).length);
   p.online = true;
+  if (key) p.clientKey = key;
   return p;
 }
 
@@ -412,6 +443,7 @@ export class P2PTransport {
     this._peerDone = false; this._relayDone = false;
     this._peerFailMsg = ''; this._relayFailMsg = '';
     this._presenceTimer = null;
+    this.clientKey = getClientKey();
   }
 
   start() {
@@ -424,8 +456,9 @@ export class P2PTransport {
     }
   }
   leaveOnPageHide() {
-    if (this.role !== 'client') return;
     try {
+      if (this.role === 'host' && this.room) { writeLocalSave(this.room.state); return; }
+      if (this.role !== 'client') return;
       if (this.relayMode && this._relayBridge) {
         this._relayBridge.publish(JSON.stringify({ from: this._relayCid, payload: { t: 'leave-room' } }));
       } else if (this.conn) {
@@ -521,7 +554,7 @@ export class P2PTransport {
         timer: null, closed: false, isNew, relayBridges: [], relayTopic: relayTopic(''),
       };
       room.relayTopic = relayTopic(room.code);
-      claimPlayer(room, localId, msg.name || '房主');
+      const p = claimPlayer(room, localId, msg.name || '房主', 'host-' + saveId);
       this.room = room;
       this.localId = localId;
       // 立刻进入房间，不再被 PeerJS 信令卡住；WebRTC 与 MQTT 中继在后台同时就绪
@@ -626,7 +659,7 @@ export class P2PTransport {
       if (msg.t !== 'join-room') return;
       if (String(msg.code || '').trim().toUpperCase() !== room.code) return;
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
-      const p = claimPlayer(room, cid, name);
+      const p = claimPlayer(room, cid, name, msg.clientKey);
       client = { id: cid, name, conn: null, relay: true, lastSeen: Date.now() };
       room.clients.set(cid, client);
       room.dirty = true;
@@ -684,7 +717,7 @@ export class P2PTransport {
       }
       const id = 'u-' + Date.now().toString(36) + '-' + randToken(4);
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
-      const p = claimPlayer(room, id, name);
+      const p = claimPlayer(room, id, name, msg.clientKey);
       client = { id, name, conn, lastSeen: Date.now() };
       conn._sfClient = client;
       room.clients.set(id, client);
@@ -832,13 +865,13 @@ export class P2PTransport {
     const code = String(msg.code || '').trim().toUpperCase();
     if (!/^[A-Z0-9]{4}$/.test(code)) { this._error('请输入 4 位房间号'); return; }
     this.role = 'connecting';
-    this._lastJoinMsg = { code, name: msg.name || '玩家' };
+    this._lastJoinMsg = { code, name: msg.name || '玩家', clientKey: msg.clientKey || this.clientKey };
     this._peerDone = false; this._relayDone = false;
     this._peerFailMsg = ''; this._relayFailMsg = '';
     this._emit({ t: 'join-progress', text: `正在连接房间 ${code}…` });
     // WebRTC 直连与 MQTT 中继同时进行，哪条先连上就用哪条
-    this._startClientAttempt(code, msg.name || '玩家', 0);
-    this._startRelayJoin(code, msg.name || '玩家');
+    this._startClientAttempt(code, msg.name || '玩家', 0, this._lastJoinMsg.clientKey);
+    this._startRelayJoin(code, msg.name || '玩家', this._lastJoinMsg.clientKey);
   }
   _clientSendToHost(msg) {
     if (this.relayMode && this._relayBridge) {
@@ -883,12 +916,16 @@ export class P2PTransport {
     clearTimeout(a.timer); clearInterval(a.helloIv);
     for (const b of a.bridges) { try { b.close(); } catch (e) { /* ignore */ } }
   }
-  _resetRelayClient() {
+  _resetRelayClient(delayCloseMs = 0) {
     this._relayToken++;
     this._stopClientPresence();
     const b = this._relayBridge; this._relayBridge = null;
     this.relayMode = false; this._relayCid = null; this._relayTopic = null;
-    try { if (b) b.close(); } catch (e) { /* ignore */ }
+    if (b) {
+      b.onMessage = null; b.onState = null;
+      if (delayCloseMs > 0) setTimeout(() => { try { b.close(); } catch (e) { /* ignore */ } }, delayCloseMs);
+      else { try { b.close(); } catch (e) { /* ignore */ } }
+    }
   }
   _onRelayClientMessage(text) {
     if (!this.relayMode || this.role !== 'client') return;
@@ -914,7 +951,7 @@ export class P2PTransport {
     }
     this._emit(m);
   }
-  _startRelayJoin(code, name) {
+  _startRelayJoin(code, name, clientKey = this.clientKey) {
     const token = ++this._relayToken;
     const cid = 'r-' + Date.now().toString(36) + '-' + randToken(4);
     const topic = relayTopic(code);
@@ -934,7 +971,7 @@ export class P2PTransport {
       this._onRelayJoinFail(msg);
     };
     const publishHello = () => {
-      const env = JSON.stringify({ from: cid, payload: { t: 'join-room', code, name } });
+      const env = JSON.stringify({ from: cid, payload: { t: 'join-room', code, name, clientKey } });
       for (const b of bridges) { try { b.publish(env); } catch (e) { /* ignore */ } }
     };
     attempt.timer = setTimeout(() => finishFail('连接超时：房号错误、房主不在线或网络不可用'), 9000);
@@ -991,7 +1028,7 @@ export class P2PTransport {
       }).catch(() => {});
     }
   }
-  _startClientAttempt(code, name, attempt) {
+  _startClientAttempt(code, name, attempt, clientKey = this.clientKey) {
     const PeerCtor = peerCtor();
     if (!PeerCtor) { this._onPeerJoinFail('PeerJS 库加载失败'); return; }
     const token = ++this._joinToken;
@@ -1025,7 +1062,7 @@ export class P2PTransport {
         this._emit({ t: 'join-progress', text: '首次连接超时，正在自动重试连接…', toast: true });
         setTimeout(() => {
           if (token !== this._joinToken || this.role !== 'connecting') return;
-          this._startClientAttempt(code, name, attempt + 1);
+          this._startClientAttempt(code, name, attempt + 1, clientKey);
         }, 700);
         return;
       }
@@ -1057,7 +1094,7 @@ export class P2PTransport {
       this.conn = conn;
       conn.on('open', () => {
         if (!active()) return;
-        connSend(conn, { t: 'join-room', code, name });
+        connSend(conn, { t: 'join-room', code, name, clientKey });
       });
       conn.on('data', raw => {
         if (!active()) return;
@@ -1107,19 +1144,20 @@ export class P2PTransport {
     this._relayToken++;
     this._stopClientPresence();
     this._cancelRelayJoin();
+    const peer = this.peer;
+    const conn = this.conn;
     if (this._relayBridge) {
       try { this._relayBridge.publish(JSON.stringify({ from: this._relayCid, payload: { t: 'leave-room' } })); } catch (e) { /* ignore */ }
     }
-    this._resetRelayClient();
-    const peer = this.peer;
-    const conn = this.conn;
     try { if (conn) conn.send(JSON.stringify({ t: 'leave-room' })); } catch (e) { /* ignore */ }
+    this._resetRelayClient(220);
     this.peer = null; this.conn = null;
     this.role = 'lobby'; this.localId = null; this.localCode = null;
     this._peerDone = false; this._relayDone = false;
     if (this.connectTimer) { clearTimeout(this.connectTimer); this.connectTimer = null; }
-    try { if (conn) conn.close(); } catch (e) { /* ignore */ }
-    try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) { /* ignore */ }
+    // 给离开消息留出发送时间，避免“退出→立刻重进”时旧连接还没被房主标记离线
+    setTimeout(() => { try { if (conn) conn.close(); } catch (e) { /* ignore */ } }, 220);
+    setTimeout(() => { try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) { /* ignore */ } }, 260);
     this._emit({ t: 'left' });
   }
 }

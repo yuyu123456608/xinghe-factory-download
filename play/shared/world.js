@@ -2790,7 +2790,42 @@ export function applyAction(state, playerId, a, events) {
       break;
     }
     case 'cancel-research': {
-      if (state.research.queue.length) state.research.queue.pop();
+      const r = state.research;
+      const scope = a.scope || (a.tech ? 'tech' : 'current');
+      const pushToast = text => events.push({ type: 'toast', text, to: playerId });
+      const startNext = () => {
+        r.current = r.queue.shift() || null;
+        r.progress = 0;
+        while (r.current && TECHS[r.current]?.trigger) r.current = r.queue.shift() || null;
+      };
+      if (scope === 'queue') {
+        const removed = r.queue.pop();
+        if (removed) { pushToast(`已取消排队「${TECHS[removed]?.name || removed}」`); events.push({ type: 'sfx', name: 'click' }); }
+      } else if (scope === 'tech') {
+        const techId = a.tech;
+        const qi = r.queue.indexOf(techId);
+        if (qi >= 0) {
+          r.queue.splice(qi, 1);
+          pushToast(`已取消排队「${TECHS[techId]?.name || techId}」`);
+          events.push({ type: 'sfx', name: 'click' });
+        } else if (r.current === techId) {
+          const canceledName = TECHS[techId]?.name || techId;
+          startNext();
+          pushToast(r.current ? `已取消研究「${canceledName}」，开始研究「${TECHS[r.current]?.name || r.current}」` : `已取消研究「${canceledName}」`);
+          events.push({ type: 'sfx', name: 'click' });
+        }
+      } else if (scope === 'all') {
+        if (r.current || r.queue.length) {
+          r.current = null; r.queue = []; r.progress = 0;
+          pushToast('已取消全部研究和排队');
+          events.push({ type: 'sfx', name: 'click' });
+        }
+      } else if (r.current) {
+        const canceledName = TECHS[r.current]?.name || r.current;
+        startNext();
+        pushToast(r.current ? `已取消研究「${canceledName}」，开始研究「${TECHS[r.current]?.name || r.current}」` : `已取消研究「${canceledName}」`);
+        events.push({ type: 'sfx', name: 'click' });
+      }
       break;
     }
     case 'accept-task': {

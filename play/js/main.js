@@ -2224,7 +2224,8 @@ function renderTechModal(body) {
   const oldWrap = body.querySelector('#techTreeWrap');
   const savedScroll = G._techScroll || (oldWrap ? { left: oldWrap.scrollLeft, top: oldWrap.scrollTop } : null);
   let top = `<div class="tech-top"><div><div class="muted small">当前研究</div><div class="t-name">${curTech ? escapeHTML(curTech.name) : '未选择科技'}</div></div>`;
-  if (curTech) top += `<div class="t-bar"><div style="width:${clamp(st.research.progress / curTech.time * 100, 0, 100)}%"></div></div><div>${(st.research.progress || 0).toFixed(1)} / ${curTech.time} 秒</div>${queue.length ? `<button class="btn sm danger-ghost" data-cancel-queue>取消最后一项排队</button>` : ''}`;
+  if (curTech) top += `<div class="t-bar"><div style="width:${clamp(st.research.progress / curTech.time * 100, 0, 100)}%"></div></div><div>${(st.research.progress || 0).toFixed(1)} / ${curTech.time} 秒</div><span class="tech-top-actions"><button class="btn sm danger-ghost" data-cancel-current>取消当前研究</button>${queue.length ? `<button class="btn sm danger-ghost" data-cancel-queue>取消最后一项排队</button><button class="btn sm danger-ghost" data-clear-research>清空队列</button>` : ''}</span>`;
+  else if (queue.length) top += `<span class="tech-top-actions"><button class="btn sm danger-ghost" data-clear-research>清空队列</button></span>`;
   top += `</div>`;
   if (queue.length) top += `<div class="muted small" style="margin:-6px 0 12px">排队中：${queue.map(q => escapeHTML(TECHS[q]?.name || q)).join(' → ')}</div>`;
   const search = (G.techSearch || '').trim().toLowerCase();
@@ -2298,8 +2299,8 @@ function renderTechModal(body) {
   if (!selRow.done && !selRow.isCur && !selRow.isQueued) {
     if (selT.trigger) selBtn = `<span class="muted small">满足条件后自动完成，不需占用研究中心。</span>`;
     else selBtn = `<button class="btn sm ${selDue ? 'primary' : ''}" data-research="${selT.id}" ${selDue ? '' : 'disabled'}>${current ? '加入研究队列' : '开始研究'}</button>`;
-  } else if (selRow.isCur) selBtn = `<span class="muted small">正在研究中；把所需科技包用机械臂送入研究中心。</span>`;
-  else if (selRow.isQueued) selBtn = `<span class="muted small">已加入队列，等待前面的研究完成。</span>`;
+  } else if (selRow.isCur) selBtn = `<span class="muted small">正在研究中；把所需科技包用机械臂送入研究中心。</span><button class="btn sm danger-ghost" data-cancel-current>取消当前研究</button>`;
+  else if (selRow.isQueued) selBtn = `<span class="muted small">已加入队列，等待前面的研究完成。</span><button class="btn sm danger-ghost" data-cancel-tech="${selT.id}">取消排队</button>`;
   else if (selRow.done) selBtn = `<span class="muted small">已解锁：${escapeHTML(selUnlocks || '功能升级/触发项')}</span>`;
   const selPrereq = (selT.prereq || []).length ? `<div class="tech-detail-block"><div class="tech-detail-label">前置科技</div><div class="tech-prereq-tags">${selT.prereq.map(q => `<span class="tech-prereq-tag ${completed.includes(q) ? 'done' : ''}">${escapeHTML(TECHS[q]?.name || q)}</span>`).join('')}</div></div>` : '<div class="tech-detail-block"><div class="tech-detail-label">前置科技</div><div class="muted small">无，起始科技</div></div>';
   const detailHtml = `<aside class="tech-detail" id="techDetail">
@@ -2470,7 +2471,10 @@ function initModalEvents() {
       playSound('click'); return;
     }
     if (b.dataset.research) { action({ type: 'research', tech: b.dataset.research }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 170); return; }
-    if (b.dataset.cancelQueue !== undefined) { action({ type: 'cancel-research' }); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 150); return; }
+    if (b.dataset.cancelQueue !== undefined) { action({ type: 'cancel-research', scope: 'queue' }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 150); return; }
+    if (b.dataset.cancelCurrent !== undefined) { action({ type: 'cancel-research', scope: 'current' }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 150); return; }
+    if (b.dataset.clearResearch !== undefined) { action({ type: 'cancel-research', scope: 'all' }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 150); return; }
+    if (b.dataset.cancelTech) { action({ type: 'cancel-research', scope: 'tech', tech: b.dataset.cancelTech }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 150); return; }
     if (b.dataset.bpCapture !== undefined) {
       closeModal(); clearSelection(); G.buildCapture = true; G.captureStart = null;
       renderBuildItems(); updateHint(); toast('按住左键在场景中拖出矩形，松手保存蓝图', 'good'); return;
