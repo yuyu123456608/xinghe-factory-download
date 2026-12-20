@@ -4,8 +4,8 @@
 import { F2_ITEMS, F2_RECIPES, F2_TECHS, F2_START_RECIPES } from './factorio2-data.js';
 // 星核工厂 —— 共享游戏数据（浏览器与服务端共用）
 export const TILE = 32;
-export const WORLD_W = 384;
-export const WORLD_H = 384;
+export const WORLD_W = 640;
+export const WORLD_H = 640;
 export const TICK_RATE = 20;
 
 // 新存档地图预设（只影响地图生成：水域比例、矿脉规模、虫巢数量与压力）
@@ -156,6 +156,37 @@ ITEMS['legacy-rocket-control-unit'] = {
   id: 'legacy-rocket-control-unit', official: null, name: '旧式火箭控制单元', cat: 'material', stack: 100, fuel: 0, fluid: false,
   color: '#4f79e8', icon: 'processing-unit', shape: 'circuit', legacy: true, desc: '旧版本物品，仅用于兼容旧存档。'
 };
+// 星核工厂扩展建筑（原创建筑，默认开局即可手搓）
+ITEMS['wind-turbine'] = {
+  id: 'wind-turbine', official: null, name: '风力发电机', cat: 'building', stack: 50, fuel: 0, fluid: false,
+  color: '#7fd5d9', icon: 'wind-turbine', shape: 'beacon', mag: 0, damage: 0,
+  desc: '风力发电机：绿色清洁能源，随风速稳定输出约 220 kW 电力，无需燃料。', officialType: 'item', place: 'wind-turbine'
+};
+ITEMS['big-solar-panel'] = {
+  id: 'big-solar-panel', official: null, name: '太阳能阵列', cat: 'building', stack: 50, fuel: 0, fluid: false,
+  color: '#315eaa', icon: 'big-solar-panel', shape: 'solar', mag: 0, damage: 0,
+  desc: '太阳能阵列：大型光伏方阵，白天输出 180 kW 电力，是普通太阳能板的 3 倍。', officialType: 'item', place: 'big-solar-panel'
+};
+ITEMS['warehouse'] = {
+  id: 'warehouse', official: null, name: '大型仓库', cat: 'building', stack: 25, fuel: 0, fluid: false,
+  color: '#b0824d', icon: 'warehouse', shape: 'chest', mag: 0, damage: 0,
+  desc: '大型仓库：拥有 96 格储物空间，适合作为基地物流中枢缓存大量物资。', officialType: 'item', place: 'warehouse'
+};
+ITEMS['reinforced-wall'] = {
+  id: 'reinforced-wall', official: null, name: '强化壁垒', cat: 'building', stack: 100, fuel: 0, fluid: false,
+  color: '#8c9aa2', icon: 'reinforced-wall', shape: 'wall', mag: 0, damage: 0,
+  desc: '强化壁垒：钢筋混凝土复合防御墙，生命值 1200，是普通石墙的两倍。', officialType: 'item', place: 'reinforced-wall'
+};
+ITEMS['repair-station'] = {
+  id: 'repair-station', official: null, name: '维修站', cat: 'building', stack: 20, fuel: 0, fluid: false,
+  color: '#7fc98a', icon: 'repair-station', shape: 'beacon', mag: 0, damage: 0,
+  desc: '维修站：耗电 120 kW，自动修复半径 9 格内受损的己方建筑（每秒 20 点生命值）。', officialType: 'item', place: 'repair-station'
+};
+ITEMS['arc-turret'] = {
+  id: 'arc-turret', official: null, name: '电弧炮塔', cat: 'building', stack: 30, fuel: 0, fluid: false,
+  color: '#65b8ff', icon: 'arc-turret', shape: 'turret', mag: 0, damage: 0,
+  desc: '电弧炮塔：耗电 260 kW，向 17 格内虫族释放高压电弧，单发 38 伤害、0.9 秒冷却。', officialType: 'item', place: 'arc-turret'
+};
 
 export const RECIPES = {};
 for (const r of F2_RECIPES) {
@@ -167,6 +198,32 @@ for (const r of F2_RECIPES) {
 export const TECHS = {};
 for (const id of Object.keys(F2_TECHS)) TECHS[id] = { ...F2_TECHS[id] };
 export const START_RECIPES = [...F2_START_RECIPES];
+// 星核工厂扩展建筑配方（开局可手搓）
+function addCustomBuildingRecipe(id, name, time, ingredients, count = 1, machineCats = ['hand', 'crafting']) {
+  RECIPES[id] = {
+    id, official: null, name, cat: 'hand', machineCats, hand: true, time, ingredients,
+    results: [{ item: id, count }], allowProductivity: false, enabledAtStart: true
+  };
+  if (!START_RECIPES.includes(id)) START_RECIPES.push(id);
+}
+addCustomBuildingRecipe('wind-turbine', '制作 风力发电机', 2, [
+  { item: 'iron-plate', count: 10 }, { item: 'copper-cable', count: 6 }, { item: 'iron-gear-wheel', count: 3 }
+]);
+addCustomBuildingRecipe('big-solar-panel', '制作 太阳能阵列', 4, [
+  { item: 'iron-plate', count: 16 }, { item: 'copper-plate', count: 12 }, { item: 'stone-brick', count: 8 }
+]);
+addCustomBuildingRecipe('warehouse', '制作 大型仓库', 1.5, [
+  { item: 'wood', count: 8 }, { item: 'iron-plate', count: 8 }, { item: 'copper-plate', count: 4 }
+]);
+addCustomBuildingRecipe('reinforced-wall', '制作 强化壁垒', 1, [
+  { item: 'stone-brick', count: 2 }, { item: 'iron-plate', count: 2 }, { item: 'copper-plate', count: 1 }
+]);
+addCustomBuildingRecipe('repair-station', '制作 维修站', 3, [
+  { item: 'iron-plate', count: 15 }, { item: 'copper-cable', count: 8 }, { item: 'iron-gear-wheel', count: 6 }, { item: 'stone-brick', count: 4 }
+]);
+addCustomBuildingRecipe('arc-turret', '制作 电弧炮塔', 4, [
+  { item: 'iron-plate', count: 20 }, { item: 'copper-cable', count: 12 }, { item: 'iron-gear-wheel', count: 8 }, { item: 'stone-brick', count: 10 }
+]);
 
 // 模块效果（用于机器、研究中心、信标与检视面板）
 export const MODULES = {
@@ -293,6 +350,14 @@ D('refined-concrete', { item: 'refined-concrete', draw: 'tile', tile: true, tile
 D('hazard-concrete', { item: 'hazard-concrete', draw: 'tile', tile: true, tileVariant: 'hazard-concrete', walkable: true, speedBonus: 0.3, tab: '特殊' });
 D('refined-hazard-concrete', { item: 'refined-hazard-concrete', draw: 'tile', tile: true, tileVariant: 'refined-hazard-concrete', walkable: true, speedBonus: 0.4, tab: '特殊' });
 D('landfill', { item: 'landfill', draw: 'tile', landfill: true, tab: '特殊' });
+
+// 星核工厂扩展建筑（原创，开局可造）
+D('wind-turbine', { item: 'wind-turbine', draw: 'wind', hp: 500, wind: true, windPower: 220000, tab: '电力' });
+D('big-solar-panel', { item: 'big-solar-panel', draw: 'solarBig', solar: true, solarPower: 180000, hp: 400, tab: '电力' });
+D('warehouse', { item: 'warehouse', draw: 'chest', chest: { slots: 96 }, hp: 600, tab: '机械臂与物流' });
+D('reinforced-wall', { item: 'reinforced-wall', draw: 'wall', hp: 1200, tab: '炮塔与防御' });
+D('repair-station', { item: 'repair-station', draw: 'roboport', hp: 600, electric: { usage: 120000 }, repairStation: { radius: 9, hpPerSec: 20 }, tab: '机械臂与物流' });
+D('arc-turret', { item: 'arc-turret', draw: 'turret', hp: 900, electric: { usage: 260000 }, turret: { range: 17, damage: 38, cooldown: 0.9, laser: true, idlePower: 26000, peakPower: 900000, energyPerShot: 700000 }, tab: '炮塔与防御' });
 
 // 地图上的遗址：不是玩家可建造建筑，右键拆除后会把里面存的物资全部交给拆除者
 D('ruin-camp', { name: '废弃营地', draw: 'ruin', ruin: { kind: 'camp', desc: '旧时代的临时营地，帐篷与木箱里还留着一些基础物资。' }, hp: 160, noPlace: true });

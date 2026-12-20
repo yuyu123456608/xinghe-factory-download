@@ -356,7 +356,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     fog: new Array(W * H).fill(0),
     victory: false, rocketsLaunched: 0, rocketPartsMax: 100,
     pollution: 0, evolution: 0,
-    attackTimer: 90 * (preset.attackInterval ?? 1), nestTimer: 8, botTimer: 0, circuitTimer: 0,
+    attackTimer: 150 * (preset.attackInterval ?? 1), nestTimer: 8, botTimer: 0, circuitTimer: 0,
     stats: { itemsProduced: 0, enemiesKilled: 0, buildingsBuilt: 0, researchDone: 0 },
     _tileMap: new Map()
   };
@@ -368,14 +368,22 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   const patchMult = preset.patchMult ?? 1;
   const oreMult = preset.oreMult ?? 1;
 
-  // 地形：湖面、沙滩、草地、泥地（384×384 使用更大范围的区域噪声）
+  // 地形：640×640 大世界，湖泊、沙滩、草地、泥地、雪原、沙漠、沼泽、森林与岩石高地多种群系
+  // terrain 值：0 草地 / 1 水 / 2 沙滩 / 3 泥地 / 4 悬崖 / 5 雪原 / 6 沙漠 / 7 沼泽 / 8 森林 / 9 岩地
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const n = fbm(x * 0.055, y * 0.055, seed);
+      const n = fbm(x * 0.026, y * 0.026, seed);
+      const moisture = fbm(x * 0.034 - 13.7, y * 0.034 + 21.4, seed + 97);
+      const temp = fbm(x * 0.023 + 7.3, y * 0.023 - 11.8, seed + 173);
       let t = 0;
       if (n < waterLevel) t = 1;
-      else if (n < waterLevel + 0.04) t = 2;
-      else if (n > 0.72) t = 3;
+      else if (n < waterLevel + 0.035) t = 2;
+      else if (n > 0.655) t = 9; // 岩石高地
+      else if (temp < 0.385) t = 5; // 寒带雪原
+      else if (moisture < 0.385) t = 6; // 干旱沙漠
+      else if (n < waterLevel + 0.085 && moisture > 0.55) t = 7; // 近水沼泽
+      else if (n > 0.605 && moisture > 0.54) t = 3; // 泥地
+      else if (moisture > 0.575) t = 8; // 湿润森林
       terrain[IDX(x, y)] = t;
     }
   }
@@ -558,12 +566,14 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     }
   }
 
-  // 树木
+  // 树木：草地稀疏分布，湿润森林里树木更茂密，雪原点缀少量松树
   for (let y = 3; y < H - 3; y++) for (let x = 3; x < W - 3; x++) {
     const i = IDX(x, y);
-    if (terrain[i] !== 0 || ore[i] !== 0) continue;
+    if (terrain[i] !== 0 && terrain[i] !== 8 && terrain[i] !== 5) continue;
+    if (ore[i] !== 0) continue;
     if (dist(x, y, S.x, S.y) < 7) continue;
-    if (rng() < 0.06) { ore[i] = 7; oreAmt[i] = 100; }
+    const treeChance = terrain[i] === 8 ? 0.085 : terrain[i] === 5 ? 0.012 : 0.032;
+    if (rng() < treeChance) { ore[i] = 7; oreAmt[i] = 100; }
   }
 
   // 虫巢：全部位于出生点 46 格以外，方位与半径随种子变化，数量与血量受地图预设影响
@@ -602,7 +612,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     const x = Math.round(S.x + Math.cos(ang) * rad), y = Math.round(S.y + Math.sin(ang) * rad);
     if (x < 6 || y < 6 || x >= W - 6 || y >= H - 6) continue;
     const i = IDX(x, y);
-    if (terrain[i] !== 0 || ore[i] !== 0 || oreAmt[i] !== 0) continue;
+    if (terrain[i] === 1 || terrain[i] === 4 || ore[i] !== 0 || oreAmt[i] !== 0) continue;
     if (entityAt(state, x, y)) continue;
     if (ruinPositions.some(p => dist(p.x, p.y, x, y) < 7)) continue;
     if (state.nests.some(nt => dist(nt.x, nt.y, x, y) < 12)) continue;
@@ -639,12 +649,15 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   return state;
 }
 
-// 旧版 192×192 存档迁移：把旧地图与全部实体整体平移到新地图中央，外围保留新生成的外圈资源、虫巢与遗址。
+// 旧版存档迁移：兼容 192×192 与 384×384 旧地图，把旧地图与全部实体整体平移到新地图中央，外围保留新生成的外圈资源、虫巢与遗址。
 export function migrateLegacySave(data) {
-  if (!data || data.w !== 192 || data.h !== 192 || !data.map) return null;
-  const oldW = 192, oldH = 192, oldN = oldW * oldH;
+  if (!data || !data.map) return null;
+  const oldW = Number(data.w), oldH = Number(data.h);
+  if (!Number.isInteger(oldW) || !Number.isInteger(oldH) || oldW <= 0 || oldH <= 0) return null;
+  if (oldW === W && oldH === H) return null;
+  if (oldW > W || oldH > H) return null;
+  const oldN = oldW * oldH;
   if (data.map.terrain?.length !== oldN || data.map.ore?.length !== oldN || data.map.oreAmt?.length !== oldN) return null;
-  if (W === oldW && H === oldH) return null;
   const presetId = MAP_PRESETS[data.preset] ? data.preset : 'standard';
   const fresh = createGame(Number.isFinite(data.seed) ? data.seed : 20261219, data.name || '未命名存档', presetId);
   const dx = Math.floor((W - oldW) / 2), dy = Math.floor((H - oldH) / 2);
@@ -1024,6 +1037,8 @@ export function initEntityState(state, e, opts = {}) {
   if (e.type === 'offshore-pump') e.sat = 1;
   if (def.pumpjack) e.sat = 1;
   if (def.solar) { e.produced = 0; }
+  if (def.wind) { e.produced = 0; }
+  if (def.repairStation) { e.working = false; e.sat = 0; }
   if (def.accumulator) { e.energy = e.energy ?? 0; e.energyMax = 5e6; e.produced = 0; e.charge = 0; }
   if (def.pole) { e.sat = 1; }
   if (def.lab) { e.inv = e.inv || {}; e.progress = e.progress || 0; e.working = false; e.sat = 1; }
@@ -1517,8 +1532,7 @@ function updateCraftQueue(state, p, dt, events) {
     state.stats.itemsProduced += 1;
     job.count--;
     if (job.count <= 0) { p.craftQueue.shift(); break; }
-    if (!playerHasIngredients(p, r.ingredients, 1)) { p.craftQueue.shift(); break; }
-    playerConsumeIngredients(p, r.ingredients, 1);
+    // 原料在入队时已按队列数量全部扣除，完成每一件后不能再重复扣材料
   }
 }
 
@@ -1885,6 +1899,7 @@ export function entityWantsPower(state, e) {
     return r ? hasCraftIngredients(state, e, r) : false;
   }
   if (def.lab) return !!state.research.current && labHasPacks(e, state.research.current);
+  if (def.repairStation) return true;
   if (def.radar || def.roboport || def.beacon) return true;
   if (def.turret) {
     if (def.turret.laser) {
@@ -1906,7 +1921,7 @@ function updatePower(state, dt, events) {
     if (!def) continue;
     if (def.pole) poles.push(e);
     if (def.electric) consumers.push(e);
-    if (def.solar || def.steamEngine || def.accumulator) producers.push(e);
+    if (def.solar || def.wind || def.steamEngine || def.accumulator) producers.push(e);
     if (def.powerSwitch && e.enabled === false) offSwitches.push(e);
   }
   // 断开的电源开关会切断其连接的电杆网络（不是只关掉身边 1.5 格内的设备）。
@@ -1933,7 +1948,7 @@ function updatePower(state, dt, events) {
     return best ? find(best.id) : null;
   };
   const nets = new Map();
-  const getNet = key => { if (!nets.has(key)) nets.set(key, { consumers: [], solar: [], steam: [], acc: [] }); return nets.get(key); };
+  const getNet = key => { if (!nets.has(key)) nets.set(key, { consumers: [], solar: [], wind: [], steam: [], acc: [] }); return nets.get(key); };
   // 每个断开的电源开关会切断它连接到的整张电杆网络
   const offNetRoots = new Set();
   if (offSwitches.length) {
@@ -1961,14 +1976,21 @@ function updatePower(state, dt, events) {
     e._net = k;
     if (k == null) { e.produced = 0; if (BUILDINGS[e.type].accumulator) e.charge = 0; continue; }
     const net = getNet(k);
-    if (BUILDINGS[e.type].solar) net.solar.push(e);
-    else if (BUILDINGS[e.type].steamEngine) net.steam.push(e);
-    else if (BUILDINGS[e.type].accumulator) net.acc.push(e);
+    const bdef = BUILDINGS[e.type];
+    if (bdef.solar) net.solar.push(e);
+    else if (bdef.wind) net.wind.push(e);
+    else if (bdef.steamEngine) net.steam.push(e);
+    else if (bdef.accumulator) net.acc.push(e);
   }
   const dayF = daylightFactor(state);
-  // 先让蒸汽机与太阳能按容量发电
+  // 先让蒸汽机、太阳能与风力发电机按容量发电
   for (const [k, net] of nets) {
-    for (const e of net.solar) e.produced = 60000 * dayF;
+    for (const e of net.solar) e.produced = (BUILDINGS[e.type].solarPower ?? 60000) * dayF;
+    for (const e of net.wind) {
+      // 风向/风速随位置和时间缓慢变化，输出在 60%–100% 额定功率之间波动
+      const gust = 0.8 + 0.2 * Math.sin(state.time * 0.43 + e.x * 0.17 + e.y * 0.11) * Math.cos(state.time * 0.17 + e.y * 0.07);
+      e.produced = Math.round((BUILDINGS[e.type].windPower ?? 220000) * clamp(gust, 0.6, 1));
+    }
     for (const e of net.steam) {
       const se = BUILDINGS[e.type].steamEngine || {};
       e.powerCap = se.power || 900000;
@@ -1978,11 +2000,12 @@ function updatePower(state, dt, events) {
     }
     let demand = 0;
     for (const e of net.consumers) if (entityWantsPower(state, e)) demand += BUILDDINGS_usage(e);
-    const baseSupply = net.solar.reduce((s, e) => s + e.produced, 0) + net.steam.reduce((s, e) => s + e.cap, 0);
+    const baseSupply = net.solar.reduce((s, e) => s + e.produced, 0) + net.wind.reduce((s, e) => s + e.produced, 0) + net.steam.reduce((s, e) => s + e.cap, 0);
     let delivered = Math.min(demand, baseSupply);
-    // 蒸汽机实际出力按需求分配
+    // 发电设备实际出力按需求分配
     let remain = delivered;
     for (const e of net.solar) { const use = Math.min(e.produced, remain); e.produced = use; remain -= use; }
+    for (const e of net.wind) { const use = Math.min(e.produced, remain); e.produced = use; remain -= use; }
     for (const e of net.steam) { const use = Math.min(e.cap, remain); e.produced = use; remain -= use; }
     let deficit = demand - delivered;
     let accOut = 0, accIn = 0;
@@ -3515,6 +3538,33 @@ function shootVehicle(state, player, veh, tx, ty, events) {
 }
 
 // ── 主循环 ──────────────────────────────────────────────────
+// 维修站：通电后持续修复半径内受损的己方建筑
+function updateRepairStations(state, dt) {
+  const stations = [];
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (e && !e.ghost && !e._removed && BUILDINGS[e.type]?.repairStation) stations.push(e);
+  }
+  if (!stations.length) return;
+  for (const st of stations) {
+    st.working = false;
+    if ((st.sat ?? 0) <= 0.05) continue;
+    const spec = BUILDINGS[st.type].repairStation;
+    const r = spec.radius ?? 9, heal = (spec.hpPerSec ?? 20) * dt;
+    const scx = st.x + 0.5, scy = st.y + 0.5;
+    for (const id in state.entities) {
+      const t = state.entities[id];
+      if (!t || t === st || t.ghost || t._removed) continue;
+      if (!Number.isFinite(t.hp) || !Number.isFinite(t.maxHp) || t.hp >= t.maxHp || t.hp <= 0) continue;
+      const tdef = BUILDINGS[t.type];
+      if (!tdef || tdef.ruin || tdef.tombstone) continue;
+      if (dist(t.x + 0.5, t.y + 0.5, scx, scy) > r) continue;
+      t.hp = Math.min(t.maxHp, t.hp + heal);
+      st.working = true;
+    }
+  }
+}
+
 export function tickGame(state, dt, events) {
   ensureStateCompat(state);
   if (!Array.isArray(events)) events = [];
@@ -3539,6 +3589,7 @@ export function tickGame(state, dt, events) {
     if (BUILDINGS[e.type]?.boiler) updateBoiler(state, e, dt, events);
   }
   updatePower(state, dt, events);
+  updateRepairStations(state, dt);
   for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost && BUILDINGS[e.type]?.reactor) updateReactor(state, e, dt, events); }
   updateHeatExchangers(state, dt, events);
 
@@ -4015,6 +4066,56 @@ function updateBotsFlying(state, dt) {
 // ── 战斗、虫族、污染 ────────────────────────────────────────
 const AGGRO_RADIUS = 42;          // 虫子在 42 格内会主动接近玩家（可见地追来）；真正近战伤害只在贴身时结算
 const RESPAWN_GUARD_SECONDS = 8;  // 重生保护时间，避免在出生点被连续击杀
+const EARLY_GRACE_SECONDS = 300;  // 开局 5 分钟和平发展期：不会主动孵化或发动进攻
+const MIN_HATCH_POLLUTION = 80;   // 虫巢自然孵化所需的最低污染值
+const MIN_ATTACK_POLLUTION = 180; // 组织进攻所需的最低污染值
+const MAX_ENEMIES = 60;           // 全图同时存在的虫子上限，防止长时间游玩后无限累积
+const MAX_ENEMIES_PER_NEST = 12;  // 单个虫巢附近最多容纳的虫子（含待机与进攻波次）
+const MAX_IDLE_PER_NEST = 6;      // 远离玩家和建筑时，每座虫巢只保留少量巡逻虫，多余的回巢消失
+const NEST_CROWD_RADIUS = 16;     // 统计单个虫巢周围虫子的半径
+function countEnemiesNearNest(state, x, y, radius = NEST_CROWD_RADIUS) {
+  let n = 0;
+  for (const en of state.enemies || []) if (en && en.hp > 0 && dist(en.x, en.y, x, y) <= radius) n++;
+  return n;
+}
+function nestSpawnRoom(state, x, y) {
+  if (!Array.isArray(state.enemies)) state.enemies = [];
+  return Math.max(0, Math.min(MAX_ENEMIES - state.enemies.length, MAX_ENEMIES_PER_NEST - countEnemiesNearNest(state, x, y)));
+}
+function pruneIdleEnemyPiles(state) {
+  if (!Array.isArray(state.enemies) || state.enemies.length <= MAX_IDLE_PER_NEST) return;
+  const alivePlayers = Object.values(state.players || {}).filter(p => p && !p.dead && p.online !== false);
+  const structures = Object.values(state.entities || {}).filter(e => e && !e.ghost && !e._removed && e.type !== 'rail' && !BUILDINGS[e.type]?.ruin && !BUILDINGS[e.type]?.tombstone);
+  const groups = new Map();
+  const nests = Array.isArray(state.nests) ? state.nests : [];
+  for (const en of state.enemies) {
+    if (!en || en.agg || !Number.isFinite(en.nestX) || !Number.isFinite(en.nestY)) continue;
+    // 以最近的真实虫巢为聚集中心（孵化时出生点有随机抖动，不能用单个虫子的 nestX 坐标分组）
+    let home = null, hd = NEST_CROWD_RADIUS + 4;
+    for (const nt of nests) { const d = dist(en.x, en.y, nt.x, nt.y); if (d <= hd) { hd = d; home = nt; } }
+    const hx = home ? home.x : en.nestX, hy = home ? home.y : en.nestY;
+    if (dist(en.x, en.y, hx, hy) > NEST_CROWD_RADIUS) continue;
+    if (alivePlayers.some(p => dist(p.x, p.y, en.x, en.y) < AGGRO_RADIUS)) continue;
+    if (structures.some(e => dist(e.x + 0.5, e.y + 0.5, en.x, en.y) < 40)) continue;
+    const key = home ? 'n:' + home.id : 'p:' + Math.round(en.nestX / 8) + ',' + Math.round(en.nestY / 8);
+    let arr = groups.get(key);
+    if (!arr) { arr = []; groups.set(key, arr); }
+    arr.push(en);
+  }
+  const remove = new Set();
+  for (const arr of groups.values()) {
+    if (arr.length <= MAX_IDLE_PER_NEST) continue;
+    const centerOf = en => {
+      let best = null, bd = NEST_CROWD_RADIUS + 4;
+      for (const nt of nests) { const d = dist(en.x, en.y, nt.x, nt.y); if (d <= bd) { bd = d; best = nt; } }
+      return best || { x: en.nestX, y: en.nestY };
+    };
+    arr.sort((a, b) => { const ha = centerOf(a), hb = centerOf(b); return dist(b.x, b.y, hb.x, hb.y) - dist(a.x, a.y, ha.x, ha.y); });
+    const excess = arr.length - MAX_IDLE_PER_NEST;
+    for (let i = 0; i < excess; i++) remove.add(arr[i]);
+  }
+  if (remove.size) state.enemies = state.enemies.filter(en => !remove.has(en));
+}
 export function spawnBiter(state, x, y, targetPlayerId = null) {
   const evo = state.evolution || 0;
   const maxHp = Math.round(28 + evo * 34);
@@ -4517,14 +4618,21 @@ function updateCombat(state, dt, events) {
     const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
     for (const nest of state.nests) {
       nest.cooldown -= 7;
-      if (nest.cooldown > 0 || state.enemies.length >= 70) continue;
+      if (nest.cooldown > 0 || state.enemies.length >= MAX_ENEMIES) continue;
       const near = alivePlayers.some(p => dist(p.x, p.y, nest.x, nest.y) < 40);
-      // 开局宽限期：前 3 分钟且污染不高时虫巢不会主动孵化，给玩家建造防线的时间
-      if (state.time < 180 && state.pollution < 80) continue;
-      if (!near && state.pollution < 80) continue;
-      nest.cooldown = Math.max(5, 14 - state.evolution * 6);
-      const n = 1 + Math.floor(state.evolution * 2);
-      for (let k = 0; k < n; k++) spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 1.5, nest.y + (Math.random() - 0.5) * 1.5, null);
+      // 开局 5 分钟和平发展期；必须产生一定污染后虫巢才会自然孵化，减少前期压力
+      if (state.time < EARLY_GRACE_SECONDS) continue;
+      if (state.pollution < MIN_HATCH_POLLUTION) continue;
+      if (!near && state.pollution < 200) continue;
+      const room = nestSpawnRoom(state, nest.x, nest.y);
+      const n = Math.min(1 + Math.floor(state.evolution * 2), room);
+      if (n <= 0) continue;
+      // 自然孵化间隔：前期约 60 秒一窝，进化度越高间隔越短（进化满时约 35 秒），避免虫子接连不断地冒出来
+      nest.cooldown = Math.max(35, 60 - state.evolution * 25);
+      for (let k = 0; k < n; k++) {
+        const en = spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 1.5, nest.y + (Math.random() - 0.5) * 1.5, null);
+        en.nestX = nest.x; en.nestY = nest.y;
+      }
     }
   }
   // 污染达到阈值时发动有组织的进攻
@@ -4532,17 +4640,25 @@ function updateCombat(state, dt, events) {
   if (state.attackTimer <= 0) {
     const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
     const targetP = alivePlayers[0] || null;
-    if (state.time > 180 && state.pollution > 120 && state.nests.length && targetP) {
+    if (state.time > EARLY_GRACE_SECONDS && state.pollution > MIN_ATTACK_POLLUTION && state.nests.length && targetP) {
       // 从离目标最近的虫巢出兵
       let nest = state.nests[0], bd = 1e9;
       for (const n of state.nests) { const d = dist(n.x, n.y, targetP.x, targetP.y); if (d < bd) { bd = d; nest = n; } }
-      const count = 3 + Math.floor(state.evolution * 6);
-      for (let k = 0; k < count; k++) spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 2, nest.y + (Math.random() - 0.5) * 2, targetP.id);
+      const desired = 3 + Math.floor(state.evolution * 6);
+      const room = nestSpawnRoom(state, nest.x, nest.y);
+      const count = Math.min(desired, room);
+      for (let k = 0; k < count; k++) {
+        const en = spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 2, nest.y + (Math.random() - 0.5) * 2, targetP.id);
+        en.nestX = nest.x; en.nestY = nest.y;
+      }
       const spitterCount = state.enemies.filter(e => e.kind === 'spitter' && e.agg === targetP.id).length;
       const iv = MAP_PRESETS[state.preset]?.attackInterval ?? 1;
-      state.attackTimer = Math.max(25 * iv, (70 - state.evolution * 35) * iv);
-      events.push({ type: 'toast-all', text: `虫族从巢穴出动，${count} 只虫子正在逼近${spitterCount ? `（含 ${spitterCount} 只喷吐虫）` : ''}！` });
-      events.push({ type: 'sfx', name: 'alert' });
+      // 拉长进攻间隔：低进化度约 180 秒一次，高进化度约 100 秒一次，减少前期被连续骚扰
+      state.attackTimer = Math.max(90 * iv, (180 - state.evolution * 80) * iv);
+      if (count > 0) {
+        events.push({ type: 'toast-all', text: `虫族从巢穴出动，${count} 只虫子正在逼近${spitterCount ? `（含 ${spitterCount} 只喷吐虫）` : ''}！` });
+        events.push({ type: 'sfx', name: 'alert' });
+      }
     } else {
       state.attackTimer = 25;
     }
@@ -4731,6 +4847,12 @@ function updateCombat(state, dt, events) {
         events.push({ type: 'sfx', name: 'hurt' });
       }
     }
+  }
+  // 定期清理远离玩家与建筑的待机虫群，避免长时间游玩后旧存档在虫巢旁无限堆积
+  state.enemyPruneTimer = (state.enemyPruneTimer ?? 1) - dt;
+  if (state.enemyPruneTimer <= 0) {
+    state.enemyPruneTimer = 1;
+    pruneIdleEnemyPiles(state);
   }
   // 酸液弹飞行与命中
   updateAcidShots(state, dt, events);

@@ -161,7 +161,7 @@ export class Renderer {
       blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.18 + h(18) * 0.11, 0.12 + h(19) * 0.08, 'rgba(48,43,35,.28)', h(20) * 3.14);
       strand(0.20 + h(21) * 0.14, 0.26 + h(22) * 0.10, 0.52 + h(23) * 0.16, 0.44 + h(24) * 0.10, 0.36, 0.42, 'rgba(37,32,26,.45)', 1.0);
       strand(0.52 + h(23) * 0.16, 0.44 + h(24) * 0.10, 0.76 + h(25) * 0.08, 0.66 + h(26) * 0.14, 0.70, 0.5, 'rgba(37,32,26,.36)', 0.9);
-    } else {
+    } else if (t === 4) {
       // 平滑悬崖：统一暖灰褐山石底色 + 柔和岩层纹理 + 细裂纹与边缘明暗
       baseFill('#6f6555');
       blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.34, 0.22 + h(13) * 0.13, 0.14 + h(14) * 0.09, 'rgba(148,135,114,.16)', h(15) * 0.5 - 0.25);
@@ -193,9 +193,68 @@ export class Renderer {
       if (!leftC) { const gl = ctx.createLinearGradient(px, py, px + S * 0.16, py); gl.addColorStop(0, 'rgba(52,46,38,.62)'); gl.addColorStop(1, 'rgba(52,46,38,0)'); ctx.fillStyle = gl; ctx.fillRect(px, py, S * 0.16, S); }
       if (!rightC) { const gr = ctx.createLinearGradient(px + S * 0.84, py, px + S, py); gr.addColorStop(0, 'rgba(140,128,108,0)'); gr.addColorStop(1, 'rgba(150,137,116,.42)'); ctx.fillStyle = gr; ctx.fillRect(px + S * 0.84, py, S * 0.16, S); }
       const nbL = cAt(x - 1, y), nbR = cAt(x + 1, y);
-      const nbCol = ['#425e3d', '#1c426b', '#877b5d', '#4b4538', '#6f6555'];
+      const nbCol = ['#425e3d', '#1c426b', '#877b5d', '#4b4538', '#6f6555', '#d8e3e8', '#c9a55f', '#34544c', '#2f4f33', '#5d6266'];
       if (!leftC && nbL >= 0) { ctx.globalAlpha = 0.4; ctx.fillStyle = nbCol[nbL] || '#4f6a45'; ctx.beginPath(); ctx.ellipse(px, py + S * 0.5, S * 0.11, S * 0.48, 0, 0, 6.283); ctx.fill(); ctx.globalAlpha = 1; }
       if (!rightC && nbR >= 0) { ctx.globalAlpha = 0.35; ctx.fillStyle = nbCol[nbR] || '#4f6a45'; ctx.beginPath(); ctx.ellipse(px + S, py + S * 0.5, S * 0.11, S * 0.48, 0, 0, 6.283); ctx.fill(); ctx.globalAlpha = 1; }
+    } else if (t === 5) {
+      // 寒带雪原：冷白积雪底色 + 柔和雪堆 + 蓝灰阴影与冰晶亮点
+      baseFill('#cddbe3');
+      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.22 + h(13) * 0.14, 0.14 + h(14) * 0.10, 'rgba(244,250,253,.55)', h(15) * 3.14);
+      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.34, 0.19 + h(18) * 0.12, 0.12 + h(19) * 0.09, 'rgba(145,174,194,.25)', h(20) * 3.14);
+      strand(0.14 + h(21) * 0.14, 0.35 + h(22) * 0.26, 0.72 + h(23) * 0.12, 0.38 + h(24) * 0.26, 0.46, 0.30, 'rgba(250,254,255,.72)', 1.35);
+      for (let k = 0; k < 2; k++) {
+        const ix = 0.24 + h(61 + k) * 0.52, iy = 0.28 + h(71 + k) * 0.44;
+        ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(px + ix * S, py + iy * S, 1.3, 0, 6.283); ctx.fill();
+        ctx.fillStyle = 'rgba(139,180,202,.55)'; ctx.beginPath(); ctx.arc(px + ix * S + 2.1, py + iy * S + 1.2, 0.8, 0, 6.283); ctx.fill();
+      }
+    } else if (t === 6) {
+      // 干旱沙漠：暖金沙地底色 + 沙丘明暗 + 风蚀波纹
+      baseFill('#c39a56');
+      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.36, 0.24 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(231,203,134,.36)', h(15) * 2.4);
+      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.19 + h(18) * 0.12, 0.12 + h(19) * 0.08, 'rgba(154,113,60,.24)', h(20) * 2.4);
+      for (let k = 0; k < 3; k++) {
+        const yy = 0.24 + k * 0.22 + h(91 + k) * 0.07;
+        strand(0.10 + h(101 + k) * 0.14, yy, 0.76 + h(111 + k) * 0.14, yy + (h(121 + k) - 0.5) * 0.09, 0.5, yy - 0.12, k % 2 ? 'rgba(238,213,151,.42)' : 'rgba(145,105,55,.30)', 1.35);
+      }
+      for (let k = 0; k < 2; k++) {
+        const rx = 0.30 + h(131 + k) * 0.4, ry = 0.34 + h(141 + k) * 0.36;
+        ctx.fillStyle = 'rgba(112,89,55,.38)'; ctx.beginPath(); ctx.ellipse(px + rx * S, py + ry * S, 2.2, 1.5, 0.3, 0, 6.283); ctx.fill();
+      }
+    } else if (t === 7) {
+      // 潮湿沼泽：暗青苔底色 + 浅水洼 + 香蒲与芦苇
+      baseFill('#35534b');
+      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.23 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(30,71,76,.62)', h(15) * 3.14);
+      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.17 + h(18) * 0.11, 0.11 + h(19) * 0.08, 'rgba(88,124,90,.34)', h(20) * 3.14);
+      strand(0.18 + h(21) * 0.12, 0.38 + h(22) * 0.2, 0.62 + h(23) * 0.18, 0.32 + h(24) * 0.24, 0.44, 0.22, 'rgba(112,162,164,.42)', 1.4);
+      for (let k = 0; k < 3; k++) {
+        const gx = 0.20 + h(61 + k) * 0.58, gy = 0.30 + h(71 + k) * 0.42;
+        strand(gx, gy + 0.16, gx + (h(81 + k) - 0.5) * 0.05, gy - 0.08, gx + (h(91 + k) - 0.5) * 0.08, gy, 'rgba(91,142,82,.72)', 1.25);
+        ctx.fillStyle = 'rgba(112,78,47,.8)'; ctx.beginPath(); ctx.ellipse(px + gx * S, py + (gy - 0.08) * S, 1.7, 3.2, 0, 0, 6.283); ctx.fill();
+      }
+    } else if (t === 8) {
+      // 湿润森林地表：深绿绒苔底色 + 落叶斑块 + 蕨叶与树根
+      baseFill('#2f4b34');
+      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.23 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(73,112,66,.36)', h(15) * 3.14);
+      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.19 + h(18) * 0.12, 0.12 + h(19) * 0.08, 'rgba(23,43,33,.42)', h(20) * 3.14);
+      strand(0.16 + h(21) * 0.12, 0.34 + h(22) * 0.14, 0.76 + h(23) * 0.12, 0.62 + h(24) * 0.14, 0.48, 0.34, 'rgba(74,55,35,.55)', 1.7);
+      for (let k = 0; k < 3; k++) {
+        const fx = 0.24 + h(61 + k) * 0.52, fy = 0.30 + h(71 + k) * 0.40;
+        strand(fx, fy, fx + 0.12, fy - 0.13, fx + 0.05, fy - 0.09, 'rgba(113,163,88,.62)', 1.15);
+        strand(fx - 0.02, fy + 0.02, fx - 0.12, fy - 0.09, fx - 0.04, fy - 0.08, 'rgba(96,146,76,.52)', 1.05);
+      }
+      for (let k = 0; k < 2; k++) {
+        const lx = 0.28 + h(131 + k) * 0.44, ly = 0.36 + h(141 + k) * 0.34;
+        ctx.fillStyle = k ? 'rgba(176,132,63,.48)' : 'rgba(135,94,48,.44)';
+        ctx.beginPath(); ctx.ellipse(px + lx * S, py + ly * S, 2.2, 1.2, h(151 + k) * 3, 0, 6.283); ctx.fill();
+      }
+    } else if (t === 9) {
+      // 岩石高地：冷灰岩面 + 棱角岩块明暗 + 裂隙矿脉
+      baseFill('#5d6468');
+      ctx.fillStyle = 'rgba(157,166,170,.30)'; ctx.beginPath(); ctx.moveTo(px + 0.16 * S, py + 0.46 * S); ctx.lineTo(px + 0.42 * S, py + 0.14 * S); ctx.lineTo(px + 0.66 * S, py + 0.38 * S); ctx.lineTo(px + 0.38 * S, py + 0.58 * S); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(39,45,49,.34)'; ctx.beginPath(); ctx.moveTo(px + 0.42 * S, py + 0.58 * S); ctx.lineTo(px + 0.66 * S, py + 0.38 * S); ctx.lineTo(px + 0.84 * S, py + 0.72 * S); ctx.lineTo(px + 0.52 * S, py + 0.88 * S); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(190,198,200,.22)'; ctx.beginPath(); ctx.moveTo(px + 0.42 * S, py + 0.14 * S); ctx.lineTo(px + 0.78 * S, py + 0.18 * S); ctx.lineTo(px + 0.66 * S, py + 0.38 * S); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(31,36,40,.62)'; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(px + 0.42 * S, py + 0.14 * S); ctx.lineTo(px + 0.38 * S, py + 0.58 * S); ctx.lineTo(px + 0.52 * S, py + 0.88 * S); ctx.stroke();
+      strand(0.14 + h(21) * 0.12, 0.26 + h(22) * 0.1, 0.72 + h(23) * 0.14, 0.54 + h(24) * 0.16, 0.44, 0.32, 'rgba(193,201,203,.30)', 1.1);
     }
 
     if (!ore || amt <= 0) { ctx.restore(); return; }
@@ -203,7 +262,7 @@ export class Renderer {
       // 平滑树木：圆形分层树冠 + 柔和阴影与树干
       const bx = px + (0.2 + h(3) * 0.22) * S, by = py + (0.18 + h(4) * 0.16) * S;
       ctx.fillStyle = 'rgba(26,36,24,.30)'; ctx.beginPath(); ctx.ellipse(bx + 0.56 * S, by + 0.67 * S, 0.28 * S, 0.14 * S, 0, 0, 6.283); ctx.fill();
-      ctx.fillStyle = '#4a3523'; ctx.beginPath(); ctx.roundRect(bx + 0.20 * S, by + 0.48 * S, 0.12 * S, 0.24 * S, 2); ctx.fill();
+      ctx.fillStyle = '#4a3523'; roundRect(ctx, bx + 0.20 * S, by + 0.48 * S, 0.12 * S, 0.24 * S, 2); ctx.fill();
       const gd = ctx.createLinearGradient(bx, by, bx + 0.5 * S, by + 0.55 * S); gd.addColorStop(0, '#5d9650'); gd.addColorStop(0.55, '#356b3d'); gd.addColorStop(1, '#1c3b27');
       const crown = [[0.26, 0.26, 0.27], [0.16, 0.36, 0.21], [0.40, 0.35, 0.22], [0.28, 0.46, 0.21]];
       for (const [dx, dy, rr] of crown) { ctx.fillStyle = gd; ctx.beginPath(); ctx.arc(bx + dx * S, by + dy * S, rr * S, 0, 6.283); ctx.fill(); }
@@ -473,6 +532,8 @@ export class Renderer {
       case 'boiler': this.drawBoiler(ctx, e, o); break;
       case 'engine': this.drawSteamEngine(ctx, e, o); break;
       case 'solar': this.drawSolar(ctx, e, o); break;
+      case 'solarBig': this.drawSolar(ctx, e, o, true); break;
+      case 'wind': this.drawWindTurbine(ctx, e, o); break;
       case 'battery': this.drawAccumulator(ctx, e, o); break;
       case 'pole': this.drawPole(ctx, e, o); break;
       case 'drill': this.drawDrill(ctx, e, o); break;
@@ -684,12 +745,40 @@ export class Renderer {
     ctx.fillStyle = e.produced > 0 ? '#84e895' : '#594b44'; ctx.beginPath(); ctx.arc(0.28, 0.24, 0.06, 0, 6.28); ctx.fill();
     ctx.restore();
   }
-  drawSolar(ctx, e, o) {
+  drawSolar(ctx, e, o, big = false) {
     const cx = e.x + 0.5, cy = e.y + 0.5;
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.12);
-    roundRect(ctx, -0.45, -0.38, 0.9, 0.76, 0.06); const g = ctx.createLinearGradient(-0.4, -0.35, 0.4, 0.35); g.addColorStop(0, '#5a9ce2'); g.addColorStop(1, '#1c447f'); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#b3d2ef'; ctx.lineWidth = 0.045; ctx.stroke();
-    ctx.strokeStyle = 'rgba(200,230,255,.3)'; ctx.lineWidth = 0.025; for (const x of [-0.15, 0.15]) { ctx.beginPath(); ctx.moveTo(x, -0.36); ctx.lineTo(x, 0.36); ctx.stroke(); } ctx.beginPath(); ctx.moveTo(-0.43, 0); ctx.lineTo(0.43, 0); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.moveTo(-0.4, -0.34); ctx.lineTo(-0.05, -0.34); ctx.lineTo(-0.28, 0.34); ctx.lineTo(-0.42, 0.34); ctx.closePath(); ctx.fill();
+    if (big) {
+      roundRect(ctx, -0.49, -0.45, 0.98, 0.9, 0.06); ctx.fillStyle = '#243b5e'; ctx.fill(); ctx.strokeStyle = '#a9c9e8'; ctx.lineWidth = 0.045; ctx.stroke();
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
+        const px = -0.43 + c * 0.45, py = -0.39 + r * 0.42;
+        const g = ctx.createLinearGradient(px, py, px + 0.4, py + 0.37); g.addColorStop(0, '#73b5f4'); g.addColorStop(1, '#183b73');
+        roundRect(ctx, px, py, 0.41, 0.37, 0.035); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = 'rgba(200,230,255,.45)'; ctx.lineWidth = 0.022; ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.beginPath(); ctx.moveTo(px + 0.04, py + 0.03); ctx.lineTo(px + 0.22, py + 0.03); ctx.lineTo(px + 0.12, py + 0.34); ctx.lineTo(px + 0.04, py + 0.34); ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = e.produced > 0 ? '#ffe77a' : '#456'; ctx.beginPath(); ctx.arc(0.42, 0.4, 0.055, 0, 6.28); ctx.fill();
+    } else {
+      roundRect(ctx, -0.45, -0.38, 0.9, 0.76, 0.06); const g = ctx.createLinearGradient(-0.4, -0.35, 0.4, 0.35); g.addColorStop(0, '#5a9ce2'); g.addColorStop(1, '#1c447f'); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#b3d2ef'; ctx.lineWidth = 0.045; ctx.stroke();
+      ctx.strokeStyle = 'rgba(200,230,255,.3)'; ctx.lineWidth = 0.025; for (const x of [-0.15, 0.15]) { ctx.beginPath(); ctx.moveTo(x, -0.36); ctx.lineTo(x, 0.36); ctx.stroke(); } ctx.beginPath(); ctx.moveTo(-0.43, 0); ctx.lineTo(0.43, 0); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.moveTo(-0.4, -0.34); ctx.lineTo(-0.05, -0.34); ctx.lineTo(-0.28, 0.34); ctx.lineTo(-0.42, 0.34); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+  drawWindTurbine(ctx, e, o) {
+    const cx = e.x + 0.5, cy = e.y + 0.5;
+    const spin = (e.produced || 0) > 0 ? o.now * 2.6 + e.x * 0.7 + e.y * 0.3 : 0.45;
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.fillStyle = '#4d5a63'; roundRect(ctx, -0.24, 0.32, 0.48, 0.14, 0.05); ctx.fill();
+    ctx.strokeStyle = '#c8d4dc'; ctx.lineWidth = 0.1; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, 0.34); ctx.lineTo(0, -0.12); ctx.stroke();
+    ctx.fillStyle = '#8fa0ac'; ctx.beginPath(); ctx.arc(0, -0.12, 0.095, 0, 6.28); ctx.fill();
+    ctx.save(); ctx.translate(0, -0.12); ctx.rotate(spin);
+    for (let k = 0; k < 3; k++) {
+      ctx.rotate(Math.PI * 2 / 3);
+      ctx.beginPath(); ctx.moveTo(0, -0.03); ctx.lineTo(0.075, -0.44); ctx.lineTo(0.015, -0.48); ctx.lineTo(-0.045, -0.06); ctx.closePath();
+      ctx.fillStyle = k === 0 ? '#eef8fb' : '#c5e8ec'; ctx.fill(); ctx.strokeStyle = '#6d9aa3'; ctx.lineWidth = 0.02; ctx.stroke();
+    }
+    ctx.restore();
+    ctx.fillStyle = e.produced > 0 ? '#7bf0a0' : '#5a4c45'; ctx.beginPath(); ctx.arc(0.27, 0.35, 0.055, 0, 6.28); ctx.fill();
     ctx.restore();
   }
   drawAccumulator(ctx, e, o) {
@@ -1532,7 +1621,15 @@ export class Renderer {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x; let rgb = [44, 66, 44];
       const t = st.map.terrain[i];
-      if (t === 1) rgb = [23, 57, 95]; else if (t === 2) rgb = [133, 121, 91]; else if (t === 3) rgb = [73, 67, 54]; else if (t === 4) rgb = [111, 101, 85];
+      if (t === 1) rgb = [23, 57, 95];
+      else if (t === 2) rgb = [133, 121, 91];
+      else if (t === 3) rgb = [73, 67, 54];
+      else if (t === 4) rgb = [111, 101, 85];
+      else if (t === 5) rgb = [206, 222, 231];
+      else if (t === 6) rgb = [190, 151, 85];
+      else if (t === 7) rgb = [42, 79, 73];
+      else if (t === 8) rgb = [31, 61, 38];
+      else if (t === 9) rgb = [102, 110, 114];
       const ore = st.map.ore[i], amt = st.map.oreAmt[i];
       if (ore && amt > 0) {
         const c = ORE_COLORS[ore]; const n = parseInt(c.slice(1), 16);

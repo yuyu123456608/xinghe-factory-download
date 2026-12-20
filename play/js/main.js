@@ -42,7 +42,8 @@ const G = {
   touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
   audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '', trackerHidden: false,
-  blueprintInstant: false, hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
+  blueprintInstant: false, updateBlocked: false, _updateWatchersInstalled: false, _lastUpdateCheckAt: 0,
+  hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
 };
 
 // ── 小工具 ──────────────────────────────────────────────────
@@ -918,12 +919,14 @@ function initInput() {
   $('researchPill').addEventListener('click', () => toggleModal('tech'));
   $('btnSave').addEventListener('click', () => { wsSend({ t: 'save-now' }); playSound('click'); });
   let leaveArmedAt = 0;
-  $('btnLeave').addEventListener('click', () => {
+  const requestLeave = () => {
     const now = Date.now();
     if (now - leaveArmedAt < 3500) { leaveArmedAt = 0; wsSend({ t: 'leave-room' }); return; }
     leaveArmedAt = now;
     toast(G.host ? '房主离开会保存存档并关闭房间，其他人会被请出。3 秒内再点一次“离开”确认。' : '3 秒内再点一次“离开”确认。', 'warn');
-  });
+  };
+  $('btnLeave').addEventListener('click', requestLeave);
+  $('btnLeavePanel')?.addEventListener('click', requestLeave);
   $('inspectorClose').addEventListener('click', closeInspector);
   $('questOpenPanel').addEventListener('click', () => openModal('tasks'));
   $('questTrackerClose')?.addEventListener('click', e => {
@@ -1260,7 +1263,7 @@ function frame(nowMs) {
   const dt = Math.min(0.05, Math.max(0.001, now - (G.lastFrame || now)));
   G.lastFrame = now;
   try {
-    if (G.joined && G.state) {
+    if (!G.updateBlocked && G.joined && G.state) {
       update(dt, now);
       if (G.renderer) G.renderer.draw(now, dt);
     }
@@ -1743,10 +1746,10 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="muted small">耐久 ${Math.ceil(e.hp)} / ${e.maxHp} · 右键点击可拆除并回收。</div></div>`;
   }
   const ib = $('inspectorBody');
-  const keepScroll = ib.scrollTop;
+  const keepScroll = captureScrollState(ib);
   ib.innerHTML = html;
   hydrateIcons(ib);
-  ib.scrollTop = keepScroll;
+  restoreScrollState(ib, keepScroll);
 }
 function stateSignalsHTML(e) {
   const sig = G.state?.signals?.[e.id];
@@ -2096,17 +2099,56 @@ function closeModal() {
   document.querySelector('#modal .modal-card')?.classList.remove('tech-modal-wide');
   if (G.joined) { G.lastInspector = 0; }
 }
+function modalScrollKey(el, root, counts) {
+  const zone = el === root ? 'root' : (el.closest('[data-drop-zone]')?.dataset.dropZone || '');
+  let cls = 'root';
+  if (el !== root) cls = el.id ? '#' + el.id : [...el.classList].sort().join('.') || el.tagName;
+  const base = zone + '|' + cls;
+  const n = (counts.get(base) || 0) + 1; counts.set(base, n);
+  return base + '|' + n;
+}
+// 记录容器及其内部所有可滚动区域的位置，DOM 重绘后原样恢复，避免背包/仓库/手搓列表一刷新就弹回顶部
+function captureScrollState(root) {
+  if (!root) return [];
+  const nodes = [root, ...root.querySelectorAll('*')];
+  const counts = new Map(); const saved = [];
+  for (const el of nodes) {
+    if (!(el instanceof HTMLElement)) continue;
+    const cs = getComputedStyle(el);
+    const scrollable = el === root || /(auto|scroll)/.test(cs.overflowY) || /(auto|scroll)/.test(cs.overflowX);
+    if (!scrollable) continue;
+    const key = modalScrollKey(el, root, counts);
+    if (el.scrollTop > 0 || el.scrollLeft > 0) saved.push({ key, top: el.scrollTop, left: el.scrollLeft });
+  }
+  return saved;
+}
+function restoreScrollState(root, saved) {
+  if (!root || !saved || !saved.length) return;
+  const nodes = [root, ...root.querySelectorAll('*')];
+  const counts = new Map(); const map = new Map(saved.map(s => [s.key, s]));
+  for (const el of nodes) {
+    if (!(el instanceof HTMLElement)) continue;
+    const cs = getComputedStyle(el);
+    const scrollable = el === root || /(auto|scroll)/.test(cs.overflowY) || /(auto|scroll)/.test(cs.overflowX);
+    if (!scrollable) continue;
+    const key = modalScrollKey(el, root, counts);
+    const pos = map.get(key);
+    if (pos) { el.scrollTop = pos.top; el.scrollLeft = pos.left; }
+  }
+}
 function renderModal(type) {
   const titles = { inventory: '背包与手搓', tasks: '任务面板', tech: '科技树', blueprints: '蓝图库', help: '操作说明与系统介绍' };
   $('modalTitle').textContent = titles[type] || '面板';
   document.querySelector('#modal .modal-card')?.classList.toggle('tech-modal-wide', type === 'tech');
   const body = $('modalBody');
+  const keepScroll = type === 'tech' ? null : captureScrollState(body);
   if (type === 'inventory') renderInventoryModal(body);
   else if (type === 'tasks') renderTasksModal(body);
   else if (type === 'tech') renderTechModal(body);
   else if (type === 'blueprints') renderBlueprintsModal(body);
   else if (type === 'help') renderHelpModal(body);
   hydrateIcons(body);
+  if (keepScroll) restoreScrollState(body, keepScroll);
   if (type === 'blueprints') drawAllBlueprintPreviews();
 }
 function invFilterValue() { return G.invFilter || 'all'; }
@@ -2593,9 +2635,89 @@ function initMobileUI() {
     if (e.target.closest('#btnNewSave, #btnJoin, [data-open-save], #victoryContinue')) lockLandscape(false);
   }, true);
 }
+// ── 打开页面时检测版本：有新版本必须更新后才能继续玩 ───────────
+function hardReloadForUpdate(latestVersion) {
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set('v', latestVersion);
+    u.searchParams.set('_u', Date.now().toString(36));
+    location.replace(u.toString());
+  } catch (e) { location.reload(); }
+}
+function showForceUpdateOverlay(currentVersion, latestVersion, note) {
+  if (G.updateBlocked) return;
+  G.updateBlocked = true;
+  G.keys.clear();
+  G.mouseDown = false;
+  G.shooting = false;
+  try { G.transport?.close?.(); } catch (e) { /* 忽略断开异常 */ }
+  document.body.classList.add('force-update-blocked');
+  let ov = document.getElementById('forceUpdateOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'forceUpdateOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(5,10,18,.94);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);touch-action:none;';
+    const card = document.createElement('div');
+    card.style.cssText = 'width:min(420px,92vw);padding:22px 20px;border-radius:16px;background:#101b2b;border:1px solid rgba(96,165,250,.45);box-shadow:0 18px 50px rgba(0,0,0,.55);color:#e5eefb;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:center;';
+    card.innerHTML = '<div style="font-size:20px;font-weight:700;margin-bottom:8px;">发现新版本</div>'
+      + '<div id="forceUpdateMsg" style="font-size:14px;line-height:1.65;color:#b8c7dc;margin-bottom:16px;"></div>'
+      + '<button id="forceUpdateBtn" type="button" style="width:100%;padding:13px 16px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:16px;font-weight:700;cursor:pointer;">立即更新</button>'
+      + '<div style="margin-top:10px;font-size:12px;color:#7f92aa;">更新完成前无法进入游戏</div>';
+    ov.appendChild(card);
+    document.body.appendChild(ov);
+  }
+  const msg = document.getElementById('forceUpdateMsg');
+  if (msg) msg.textContent = `当前版本 ${currentVersion} 已过时，最新版本为 ${latestVersion}。${note ? '更新内容：' + note + '。' : ''}请点击下方按钮更新后再开始游戏。`;
+  const btn = document.getElementById('forceUpdateBtn');
+  if (btn) btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = '正在更新…';
+    try { if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); } } catch (e) { /* 清理缓存失败不影响刷新 */ }
+    hardReloadForUpdate(latestVersion);
+  });
+}
+async function enforceLatestVersion(force = false) {
+  if (G.updateBlocked) return false;
+  if (!/^https?:$/i.test(location.protocol)) return true;
+  const now = Date.now();
+  if (!force && now - G._lastUpdateCheckAt < 15000) return true;
+  G._lastUpdateCheckAt = now;
+  const current = document.querySelector('meta[name="app-version"]')?.content || '';
+  if (!current) return true;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const res = await fetch(`version.json?ts=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
+    if (!res.ok) return true;
+    const info = await res.json();
+    const latest = String(info?.version || '').trim();
+    if (!latest || latest === current) return true;
+    showForceUpdateOverlay(current, latest, info?.note || '');
+    return false;
+  } catch (e) {
+    // 网络异常时不阻塞本地/离线游玩；下次回到前台会重新检查
+    return true;
+  } finally { clearTimeout(timer); }
+}
+function installUpdateWatchers() {
+  if (G._updateWatchersInstalled) return;
+  G._updateWatchersInstalled = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) enforceLatestVersion(true);
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) enforceLatestVersion(true); });
+  window.addEventListener('focus', () => { if (!G.updateBlocked) enforceLatestVersion(); });
+  setInterval(() => { if (!document.hidden) enforceLatestVersion(); }, 60000);
+}
+
 // 替换 update() 里重建 DOM 的刷新方式（局部更新数量）
 async function initMain() {
-  G.p2p = await detectP2PMode();
+  installUpdateWatchers();
+  const versionPromise = enforceLatestVersion(true);
+  const p2pMode = await detectP2PMode();
+  const versionOk = await versionPromise;
+  if (!versionOk) return;
+  G.p2p = p2pMode;
   // 必须先建立连接，再初始化大厅：否则 P2P 模式下 list-saves 会因 G.ws 为空被丢弃，界面卡在“正在读取存档…”
   connectWS();
   initLobby();
@@ -2605,12 +2727,13 @@ async function initMain() {
   initInspectorEvents();
   initTransferDrag();
   initModalEvents();
+  G.ready = true;
   requestAnimationFrame(frame);
 }
 if (new URLSearchParams(location.search).has('test')) {
   window.__sfTest = {
     get state() { return G.state; }, get localPos() { return G.localPos; }, get localFace() { return G.localFace; },
-    get code() { return G.code; }, get playerId() { return G.playerId; },
+    get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
     get transport() { return G.transport; }, act: a => action(a), inspect: id => selectInspector(id)
   };

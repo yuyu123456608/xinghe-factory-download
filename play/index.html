@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="app-version" content="20261220-fix21">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261220-fix18">
+  <link rel="stylesheet" href="style.css?v=20261220-fix21">
 </head>
 <body>
 <div id="app">
@@ -59,6 +60,7 @@
         <span class="muted">· 在线 <b id="onlineCount">1</b></span>
       </div>
       <div id="magStrip" class="mag-strip" title="每个弹匣的剩余子弹独立显示，高亮的是当前弹匣"></div>
+      <div class="player-footer"><button class="btn sm danger-ghost" id="btnLeavePanel" title="退出当前房间">离开房间</button></div>
       <div id="chatLog"></div>
       <div id="chatInputRow" class="hidden">
         <span>说：</span><input id="chatInput" maxlength="120" autocomplete="off" placeholder="输入聊天内容，回车发送，Esc 取消">
@@ -288,6 +290,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261220-fix18"></script>
+<script type="module" src="js/main.js?v=20261220-fix21"></script>
 </body>
 </html>
