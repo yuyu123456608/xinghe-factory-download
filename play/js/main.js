@@ -175,6 +175,14 @@ function attachSocket(sock) {
   };
 }
 function connectWS() {
+  if (!connectWS._pageHideBound) {
+    connectWS._pageHideBound = true;
+    window.addEventListener('pagehide', ev => {
+      if (ev && ev.persisted) return;
+      if (G.p2p || !G.joined || G.host) return;
+      try { if (G.ws && G.ws.readyState === 1) G.ws.send(JSON.stringify({ t: 'leave-room' })); } catch (e) { /* ignore */ }
+    });
+  }
   if (G.p2p) {
     // 静态网站 / P2P 模式：房主浏览器运行模拟核心，玩家用 PeerJS(WebRTC) 直连房主
     const t = new P2PTransport();

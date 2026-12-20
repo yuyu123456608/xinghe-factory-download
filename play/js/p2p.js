@@ -77,8 +77,9 @@ async function gunzipB64ToText(b64) {
 }
 
 class MqttBridge {
-  constructor(url, topic, onMessage = null, onState = null) {
+  constructor(url, topic, onMessage = null, onState = null, will = null) {
     this.url = url; this.topic = topic; this.onMessage = onMessage; this.onState = onState;
+    this.will = will;
     this.ws = null; this.buf = new Uint8Array(0); this.alive = false; this.closed = false;
     this.pingTimer = null; this.clientId = 'sf-' + Math.random().toString(36).slice(2, 10);
   }
@@ -101,7 +102,10 @@ class MqttBridge {
       this.ws = ws; ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
         if (this.closed) { try { ws.close(); } catch (e) { /* ignore */ } return; }
-        const body = [mqttUtf8('MQTT'), new Uint8Array([4, 2, 0, 45]), mqttUtf8(this.clientId)];
+        // 客户端桥接带 MQTT 遗嘱：浏览器异常关闭/断网时由 Broker 自动广播离开消息
+        const flags = this.will ? 0x06 : 0x02;
+        const body = [mqttUtf8('MQTT'), new Uint8Array([4, flags, 0, 45]), mqttUtf8(this.clientId)];
+        if (this.will) body.push(mqttUtf8(this.will.topic), mqttUtf8(String(this.will.message || '')));
         try { ws.send(mqttPacket(0x10, body)); } catch (e) { fail(e); }
       };
       ws.onmessage = ev => {
@@ -407,11 +411,36 @@ export class P2PTransport {
     this._relayToken = 0;
     this._peerDone = false; this._relayDone = false;
     this._peerFailMsg = ''; this._relayFailMsg = '';
+    this._presenceTimer = null;
   }
 
   start() {
     this.readyState = 1;
     setTimeout(() => { if (this.onopen) this.onopen({}); }, 0);
+    if (typeof window !== 'undefined') {
+      const onHide = ev => { if (ev && ev.persisted) return; this.leaveOnPageHide(); };
+      window.addEventListener('pagehide', onHide);
+      window.addEventListener('beforeunload', onHide);
+    }
+  }
+  leaveOnPageHide() {
+    if (this.role !== 'client') return;
+    try {
+      if (this.relayMode && this._relayBridge) {
+        this._relayBridge.publish(JSON.stringify({ from: this._relayCid, payload: { t: 'leave-room' } }));
+      } else if (this.conn) {
+        this.conn.send(JSON.stringify({ t: 'leave-room' }));
+      }
+    } catch (e) { /* ignore */ }
+  }
+  _startClientPresence() {
+    this._stopClientPresence();
+    const beat = () => { if (this.role === 'client') this._clientSendToHost({ t: 'presence' }); };
+    beat();
+    this._presenceTimer = setInterval(beat, 4000);
+  }
+  _stopClientPresence() {
+    if (this._presenceTimer) { clearInterval(this._presenceTimer); this._presenceTimer = null; }
   }
 
   _emit(msg) {
@@ -598,7 +627,7 @@ export class P2PTransport {
       if (String(msg.code || '').trim().toUpperCase() !== room.code) return;
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
       const p = claimPlayer(room, cid, name);
-      client = { id: cid, name, conn: null, relay: true };
+      client = { id: cid, name, conn: null, relay: true, lastSeen: Date.now() };
       room.clients.set(cid, client);
       room.dirty = true;
       this._relayHostSendPayload(room, cid, {
@@ -609,9 +638,11 @@ export class P2PTransport {
       return;
     }
     if (!client.relay) return;
+    client.lastSeen = Date.now();
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
       case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face); break;
+      case 'presence': break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
           this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档已保存到房主浏览器' });
@@ -629,7 +660,7 @@ export class P2PTransport {
     const p = room.state.players[cid];
     if (p) p.online = false;
     room.dirty = true;
-    if (byebye) room.pendingEvents.push({ type: 'toast-all', text: `${client.name} 离开了世界` });
+    room.pendingEvents.push({ type: 'toast-all', text: `${client.name} 离开了世界` });
     this._saveRoomAsync(room);
   }
 
@@ -654,7 +685,7 @@ export class P2PTransport {
       const id = 'u-' + Date.now().toString(36) + '-' + randToken(4);
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
       const p = claimPlayer(room, id, name);
-      client = { id, name, conn };
+      client = { id, name, conn, lastSeen: Date.now() };
       conn._sfClient = client;
       room.clients.set(id, client);
       room.dirty = true;
@@ -665,9 +696,11 @@ export class P2PTransport {
       room.pendingEvents.push({ type: 'toast-all', text: `${p.name} 进入了世界` });
       return;
     }
+    client.lastSeen = Date.now();
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
       case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face); break;
+      case 'presence': break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
           connSend(conn, { t: 'toast', text: '存档已保存到房主浏览器' });
@@ -686,7 +719,7 @@ export class P2PTransport {
       const p = room.state.players[client.id];
       if (p) p.online = false;
       room.dirty = true;
-      if (byebye) room.pendingEvents.push({ type: 'toast-all', text: `${client.name} 离开了世界` });
+      room.pendingEvents.push({ type: 'toast-all', text: `${client.name} 离开了世界` });
       this._saveRoomAsync(room);
     }
     try { conn.close(); } catch (e) { /* ignore */ }
@@ -741,6 +774,15 @@ export class P2PTransport {
     try { tickGame(room.state, 0.05, events); }
     catch (e) { console.error('[P2P] 模拟出错', e); }
     room.tickCount++;
+    // 心跳兜底：客户端浏览器异常关闭且连接层未及时通知时，超时后自动移出房间
+    if (room.tickCount % 40 === 0) {
+      const now = Date.now();
+      for (const c of [...room.clients.values()]) {
+        if (now - (c.lastSeen || now) <= 45000) continue;
+        if (c.relay) this._dropRelayClient(room, c.id, true);
+        else if (c.conn) this._dropRemote(room, c.conn, true);
+      }
+    }
     for (const ev of room.pendingEvents) events.push(ev);
     room.pendingEvents.length = 0;
     if (events.length) {
@@ -773,6 +815,7 @@ export class P2PTransport {
     for (const b of (room.relayBridges || []).slice()) { try { b.close(); } catch (e) { /* ignore */ } }
     room.relayBridges = [];
     room.clients.clear();
+    this._stopClientPresence();
     if (this.peer) {
       const p = this.peer; this.peer = null;
       try { p.destroy(); } catch (e) { /* ignore */ }
@@ -842,6 +885,7 @@ export class P2PTransport {
   }
   _resetRelayClient() {
     this._relayToken++;
+    this._stopClientPresence();
     const b = this._relayBridge; this._relayBridge = null;
     this.relayMode = false; this._relayCid = null; this._relayTopic = null;
     try { if (b) b.close(); } catch (e) { /* ignore */ }
@@ -915,10 +959,12 @@ export class P2PTransport {
           b.onState = alive => {
             if (alive || this._relayBridge !== b || !this.relayMode) return;
             this._resetRelayClient();
+            this._stopClientPresence();
             this.role = 'lobby'; this.localId = null; this.localCode = null;
             this._emit({ t: 'room-closed', reason: '与房主的连接已断开，请重新加入房间' });
           };
           this._emit(m);
+          this._startClientPresence();
         } else if (m.t === 'error') {
           finishFail(m.message || '加入房间失败');
         }
@@ -928,7 +974,11 @@ export class P2PTransport {
       } else accept(env.payload);
     };
     for (const url of MQTT_URLS) {
-      const b = new MqttBridge(url, topic, null, null);
+      const will = {
+        topic,
+        message: JSON.stringify({ from: cid, payload: { t: 'leave-room' } })
+      };
+      const b = new MqttBridge(url, topic, null, null, will);
       b.onMessage = onHostText(b);
       b.connect().then(() => {
         if (closed || token !== this._relayToken) { b.close(); return; }
@@ -986,6 +1036,7 @@ export class P2PTransport {
       if (finished || token !== this._joinToken) return;
       finished = true;
       cleanup();
+      this._stopClientPresence();
       this.role = 'lobby'; this.localId = null; this.localCode = null;
       this._emit({ t: 'room-closed', reason });
     };
@@ -1022,6 +1073,7 @@ export class P2PTransport {
             this.role = 'client'; this.localId = m.playerId; this.localCode = code;
             this.relayMode = false;
             this._emit(m);
+            this._startClientPresence();
           } else if (m.t === 'error') {
             // 房号不存在或房间已关闭，直接提示，不自动重试
             fail(m.message || '加入房间失败', false);
@@ -1053,6 +1105,7 @@ export class P2PTransport {
   _leaveClient() {
     this._joinToken++;
     this._relayToken++;
+    this._stopClientPresence();
     this._cancelRelayJoin();
     if (this._relayBridge) {
       try { this._relayBridge.publish(JSON.stringify({ from: this._relayCid, payload: { t: 'leave-room' } })); } catch (e) { /* ignore */ }
