@@ -383,9 +383,20 @@ function handleEvent(ev) {
       $('victoryStats').textContent = `你的工厂成功发射了第 ${(G.state?.rocketsLaunched || 1)} 枚火箭！\n建筑 ${st.buildingsBuilt || 0} 座 · 生产物品 ${fmtNum(st.itemsProduced || 0)} 个 · 完成科技 ${st.researchDone || 0} 项 · 击杀虫族 ${st.enemiesKilled || 0} 只`;
       $('victoryOverlay').classList.remove('hidden'); playSound('victory'); break;
     }
-    case 'player-dead': if (ev.id === G.playerId) { closeInspector(); $('deathOverlay').classList.remove('hidden'); } toast(`${ev.name} 被虫族击倒了`, 'bad'); break;
-    case 'respawn': if (ev.id === G.playerId) { $('deathOverlay').classList.add('hidden'); G.localPos = { x: G.state.spawn.x, y: G.state.spawn.y }; G.cameraLocked = false; playSound('respawn'); toast('已在出生点重生', 'good'); } break;
+    case 'player-dead': if (ev.id === G.playerId) { G._localDeadActive = true; clearDeathPersistentUI(); $('deathOverlay').classList.remove('hidden'); } toast(`${ev.name} 被虫族击倒了`, 'bad'); break;
+    case 'respawn': if (ev.id === G.playerId) { G._localDeadActive = false; clearDeathPersistentUI(); $('deathOverlay').classList.add('hidden'); G.localPos = { x: G.state.spawn.x, y: G.state.spawn.y }; G.cameraLocked = false; playSound('respawn'); toast('已在出生点重生', 'good'); } break;
   }
+}
+// 死亡/重生时统一收起所有会跨状态残留的界面，避免多次死亡后弹窗、墓碑面板或选择工具常驻
+function clearDeathPersistentUI() {
+  if (G.modal) closeModal();
+  closeInspector();
+  if (G.bigMapOpen) closeBigMap();
+  closeChatInput();
+  cancelTransferDrag(false);
+  G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false;
+  if (G.selected || G.mode !== 'normal' || G.buildCapture || G.wireFrom) clearSelection();
+  updateHint();
 }
 
 // ── 大厅 ────────────────────────────────────────────────────
@@ -540,8 +551,27 @@ function updateHint() {
   } else if (G.selected?.kind === 'blueprint') {
     const bp = G.state.blueprints[G.selected.id];
     text = `放置蓝图「${bp?.name || ''}」 · 左键生成蓝图幽灵（先建机器人指令中心） · 按住 Shift 左键直接消耗材料建造 · 右键或 Esc 取消`;
+  } else if (G.hover) {
+    const he = entityAtTile(G.hover.x, G.hover.y);
+    if (he && !he.ghost && BUILDINGS[he.type] && !BUILDINGS[he.type].ruin && !BUILDINGS[he.type].tombstone) {
+      text = `${G.touchMode ? '右下“旋转”按钮' : '按 R'} 可以旋转已放置的「${BUILDINGS[he.type].name || '建筑'}」 · 点“交互”打开界面`;
+    }
   }
   $('hintText').textContent = text;
+}
+// 旋转：正在放置物品时旋转待放方向；空手对着已放置的建筑按 R / 点“旋转”则旋转该建筑
+function rotateSelectedOrEntity() {
+  if (G.selected?.kind === 'item') {
+    G.buildDir = (G.buildDir + 1) % 4; playSound('click'); updateHint(); return true;
+  }
+  if (!G.selected && G.mode === 'normal' && G.hover) {
+    const e = entityAtTile(G.hover.x, G.hover.y), def = e && BUILDINGS[e.type];
+    if (e && def && !e.ghost && !def.ruin && !def.tombstone && !def.train && !def.trainCar) {
+      action({ type: 'rotate-entity', x: G.hover.x, y: G.hover.y });
+      playSound('click'); return true;
+    }
+  }
+  G.buildDir = (G.buildDir + 1) % 4; playSound('click'); updateHint(); return true;
 }
 
 // ── 玩家 HUD、聊天 ──────────────────────────────────────────
@@ -599,6 +629,7 @@ function updateHud(force = false) {
   $('btnSave').style.display = G.host ? '' : 'none';
   liveUpdateTasksUI();
   if (p.dead) { $('deathOverlay').classList.remove('hidden'); $('respawnText').textContent = `${Math.ceil(Math.max(0, p.respawn || 0))} 秒后在出生点重生`; }
+  else if (!$('deathOverlay').classList.contains('hidden')) $('deathOverlay').classList.add('hidden');
   if (G.modal === null) { /* 建造栏数量在快照时低频更新 */ }
 }
 let buildRefreshTimer = 0;
@@ -752,7 +783,7 @@ function initTouchControls() {
   });
   $('btnTouchRotate').addEventListener('pointerdown', e => {
     if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
-    G.buildDir = (G.buildDir + 1) % 4; playSound('click'); updateHint();
+    rotateSelectedOrEntity();
   });
   $('btnTouchUse').addEventListener('pointerdown', e => {
     if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
@@ -806,7 +837,7 @@ function initInput() {
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
       G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
     }
-    if (k === 'KeyR') { G.buildDir = (G.buildDir + 1) % 4; playSound('click'); e.preventDefault(); return; }
+    if (k === 'KeyR') { rotateSelectedOrEntity(); e.preventDefault(); return; }
     if (k === 'KeyQ') { pickAtHover(); return; }
     if (k === 'KeyE') { toggleModal('inventory'); e.preventDefault(); return; }
     if (k === 'KeyT') { toggleModal('tech'); e.preventDefault(); return; }
@@ -1176,10 +1207,20 @@ function update(dt, now) {
   // 特效计时
   for (let i = G.effects.length - 1; i >= 0; i--) { G.effects[i].ttl -= dt; if (G.effects[i].ttl <= 0) G.effects.splice(i, 1); }
   // 死亡倒计时每帧刷新，保证界面只显示整数秒且立刻反映当前秒数
-  const localDead = p && p.dead;
+  const localDead = !!(p && p.dead);
   if (localDead) {
-    $('deathOverlay').classList.remove('hidden');
+    if (!G._localDeadActive) {
+      G._localDeadActive = true;
+      clearDeathPersistentUI();
+      $('deathOverlay').classList.remove('hidden');
+    }
     $('respawnText').textContent = `${Math.ceil(Math.max(0, p.respawn || 0))} 秒后在出生点重生`;
+  } else {
+    if (G._localDeadActive) {
+      G._localDeadActive = false;
+      clearDeathPersistentUI();
+    }
+    if (!$('deathOverlay').classList.contains('hidden')) $('deathOverlay').classList.add('hidden');
   }
   // 每 0.25 秒刷新建造栏数量与 HUD
   buildRefreshTimer -= dt;
@@ -1239,6 +1280,8 @@ function entityInteractDistance(e) {
   return Math.hypot(lp.x - (e.x + 0.5), lp.y - (e.y + 0.5));
 }
 function selectInspector(id) {
+  const lp0 = localPlayer();
+  if (!lp0 || lp0.dead) return;
   const e = G.state?.entities?.[id];
   if (!e) return;
   if (entityInteractDistance(e) > UI_CLOSE_RANGE) {
@@ -1309,7 +1352,8 @@ function buildingHasStoragePanel(e) {
   const def = BUILDINGS[e?.type];
   if (!def || e.ghost || def.ruin) return false;
   return !!(def.chest || def.vehicle || def.machine || def.lab || def.turret || def.reactor || def.rocketSilo
-    || def.roboport || def.burner || def.inserter?.fuel || def.tombstone || e.type === 'train');
+    || def.roboport || def.burner || def.inserter?.fuel || def.tombstone || e.type === 'train'
+    || def.belt || def.underground || def.splitter);
 }
 function buildingCanAcceptTransfer(e, item) {
   const def = BUILDINGS[e.type];
@@ -1322,6 +1366,10 @@ function buildingCanAcceptTransfer(e, item) {
   }
   if ((ITEMS[item]?.fuel || 0) > 0 && (def.burner || def.inserter?.fuel || e.type === 'train')) {
     return { ok: true, kind: 'fuel' };
+  }
+  if (def.belt || def.underground || def.splitter) {
+    if (def.underground && e.role !== 'entry') return { ok: false, msg: '地下传送带出口不能放物品，请把物品放到入口' };
+    return { ok: true, kind: 'item' };
   }
   if (def.chest || def.vehicle) return { ok: true, kind: 'item' };
   if (def.turret) {
@@ -1385,6 +1433,13 @@ function storageTransferHTML(e, hint = '') {
     slotHTML = invE.length
       ? `<div class="storage-slot-title">死亡掉落装备（可拖回背包取出）</div>${chipsOut(invE)}`
       : '<div class="muted small">墓碑已经空了。</div>';
+  } else if (def.belt || def.underground || def.splitter) {
+    const grouped = {};
+    for (const it of (e.items || [])) grouped[it.it] = (grouped[it.it] || 0) + (it.n || 1);
+    const invE = invEntriesOf(grouped);
+    slotHTML = invE.length
+      ? `<div class="storage-slot-title">传送带上的物品（可拖回背包取出）</div>${chipsOut(invE)}`
+      : `<div class="muted small">${def.underground && e.role !== 'entry' ? '地下传送带出口不能放物品，请打开入口放置。' : '传送带上没有物品，把右侧背包物品拖到这里即可放上传送带。'}</div>`;
   } else if (def.chest || def.vehicle || e.type === 'lab' || def.turret || def.rocketSilo) {
     const invE = invEntriesOf(e.inv);
     const emptyText = def.chest ? '箱子是空的，把右侧背包物品拖到这里。'
@@ -1479,7 +1534,7 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>玩家墓碑</b></div><div class="muted small">这里是 ${escapeHTML(e.ownerName || '玩家')} 的死亡地点。打开墓碑后地图上的红叉已消除；同一位置多次死亡会合并到这座墓碑。</div>`;
     html += `<div class="muted small">墓碑内共有 ${entries.reduce((s, [, v]) => s + v, 0)} 件物品。全部取完墓碑自动消失；手动拆除会直接销毁剩余物品。</div></div>`;
     html += storageTransferHTML(e, '从左侧拖到右侧背包或点击「取出」即可拿回装备；拿空后墓碑消失。');
-    html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-here">拆除墓碑（销毁剩余物品）</button></div>`;
+    html += `<div class="insp-btns">${entries.length ? '<button class="btn sm primary" data-act="withdraw-all">一键全部取出</button>' : ''}<button class="btn sm danger-ghost" data-act="remove-here">拆除墓碑（销毁剩余物品）</button></div>`;
     $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
   }
   // 遗址：展示里面存放的物资，可拆除回收
@@ -1530,6 +1585,7 @@ function renderInspector() {
   else if (def.belt || def.underground || def.splitter) {
     const cap = def.splitter ? 4 : 4;
     html += `<div class="insp-section"><div class="insp-row"><span>速度</span><b>1.875 格/秒</b></div><div class="insp-row"><span>物品</span><b>${e.items?.length || 0} 件</b></div>${def.underground ? `<div class="insp-row"><span>地下连接</span><b>${e.pairId ? (e.role === 'entry' ? '入口 → 已配对出口' : '出口 ← 已配对入口') : '尚未配对（同方向再放一个，距离 1–4 格）'}</b></div>` : ''}${def.splitter ? '<div class="muted small">身后进料，身前与右侧交替出料。</div>' : ''}<div class="inv-chips">${(e.items || []).map(it => `<span class="inv-chip">${itemIconHTML(it.it, 22)}<b>×${it.n}</b></span>`).join('') || '<span class="muted small">传送带上没有物品</span>'}</div></div>`;
+    html += storageTransferHTML(e, '把右侧背包物品拖到传送带上即可放东西，把传送带上的物品拖回右侧背包即可拿下来。');
   }
   // 采矿机与抽油机
   else if (def.miner) {
@@ -1741,6 +1797,7 @@ function initInspectorEvents() {
       if (item && count > 0) { action({ type: 'deposit', id: ent.id, item, count }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     }
     else if (act === 'withdraw-item') { action({ type: 'withdraw', id: ent.id, item: btn.dataset.item, count: Number(btn.dataset.count) || 9999 }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'withdraw-all') { action({ type: 'withdraw-all', id: ent.id }); closeInspector(); }
     else if (act === 'load-robot') { action({ type: 'load-robot', id: ent.id, item: btn.dataset.item }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'enter-vehicle') { action({ type: 'enter-vehicle', id: ent.id }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'exit-vehicle') { action({ type: 'exit-vehicle' }); G.lastInspector = 0; setTimeout(renderInspector, 160); }

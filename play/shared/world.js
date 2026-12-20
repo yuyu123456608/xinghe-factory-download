@@ -2637,6 +2637,17 @@ export function applyAction(state, playerId, a, events) {
       }
       break;
     }
+    case 'rotate-entity': {
+      if (p.dead) return;
+      const e = entityAt(state, a.x, a.y), def = e && BUILDINGS[e.type];
+      if (!e || e.ghost || !def || def.ruin || def.tombstone || def.train || def.trainCar) return;
+      if (dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法旋转', to: playerId }); return; }
+      e.dir = ((e.dir || 0) + 1) & 3;
+      // 旋转后同步调整传送带等实体附带的朝向字段
+      if (typeof e.outputDir === 'number') e.outputDir = (e.outputDir + 1) & 3;
+      events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
     case 'remove': {
       const e = entityAt(state, a.x, a.y);
       if (!e) return;
@@ -2964,6 +2975,34 @@ export function applyAction(state, playerId, a, events) {
       if (put > 0) { invRemove(p.inv, item, put); events.push({ type: 'sfx', name: 'place', x: e.x, y: e.y }); }
       break;
     }
+    case 'withdraw-all': {
+      if (p.dead) return;
+      const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
+      if (!e || e.ghost) return;
+      const def = BUILDINGS[e.type];
+      if (!def || !def.tombstone) return;
+      if (dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) {
+        events.push({ type: 'toast', text: '距离墓碑太远，无法取出物品', to: playerId });
+        return;
+      }
+      let total = 0, kinds = 0;
+      for (const [item, v] of Object.entries(e.inv || {})) {
+        const n = Math.floor(Number(v) || 0);
+        if (n <= 0) continue;
+        givePlayerItem(p, item, n);
+        total += n; kinds++;
+      }
+      e.inv = {};
+      if (total > 0) {
+        removeEntityById(state, e.id);
+        events.push({ type: 'toast', text: `已一键取回墓碑内全部 ${total} 件物品（${kinds} 种），墓碑消失`, to: playerId });
+        events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
+      } else {
+        removeEntityById(state, e.id);
+        events.push({ type: 'toast', text: '墓碑已经空了', to: playerId });
+      }
+      break;
+    }
     case 'withdraw': {
       const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
       if (!e || e.ghost) return;
@@ -2971,7 +3010,7 @@ export function applyAction(state, playerId, a, events) {
       const item = a.item;
       const want = clamp(Math.round(Number(a.count) || 1), 1, 5000);
       let got = 0;
-      if (def.chest || def.machine || def.reactor || def.rocketSilo || def.vehicle || def.tombstone) got = takeFromContainer(e, item, want);
+      if (def.chest || def.machine || def.reactor || def.rocketSilo || def.vehicle || def.tombstone || def.belt || def.underground || def.splitter) got = takeFromContainer(e, item, want);
       if (got <= 0 && (def.reactor || def.rocketSilo || def.lab || def.turret) && e.inv?.[item] > 0) got = invRemove(e.inv, item, want);
       if (got > 0) {
         givePlayerItem(p, item, got);
