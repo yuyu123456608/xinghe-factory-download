@@ -1354,10 +1354,13 @@ export class Renderer {
     ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0, 0, 0.27, 0, 6.28); ctx.fill(); ctx.strokeStyle = 'rgba(10,16,22,.6)'; ctx.lineWidth = 0.045; ctx.stroke();
     // 头盔
     ctx.fillStyle = '#d7e0e7'; ctx.beginPath(); ctx.arc(0, -0.04, 0.17, 0, 6.28); ctx.fill(); ctx.fillStyle = bodyCol; ctx.beginPath(); ctx.arc(0, -0.06, 0.11, Math.PI, 0); ctx.fill();
+    // 朝向：优先使用八方向朝向角（斜向行走时朝左上等对角线），旧存档没有该字段时退回四方向
+    const faceAng = (isLocal && Number.isFinite(this.game.localFace)) ? this.game.localFace
+      : (Number.isFinite(p.face) ? p.face : (p.dir || 0) * Math.PI / 2);
     // 面罩
-    ctx.fillStyle = '#1e2b36'; const a = (p.dir || 0) * Math.PI / 2; ctx.save(); ctx.rotate(a); roundRect(ctx, 0.08, -0.09, 0.11, 0.18, 0.04); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#1e2b36'; ctx.save(); ctx.rotate(faceAng); roundRect(ctx, 0.08, -0.09, 0.11, 0.18, 0.04); ctx.fill(); ctx.restore();
     // 枪
-    ctx.save(); ctx.rotate((p.dir || 0) * Math.PI / 2); ctx.fillStyle = '#303941'; roundRect(ctx, 0.05, -0.07, 0.42, 0.1, 0.03); ctx.fill(); ctx.fillStyle = '#c9a55e'; roundRect(ctx, 0.05, -0.02, 0.16, 0.05, 0.02); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.rotate(faceAng); ctx.fillStyle = '#303941'; roundRect(ctx, 0.05, -0.07, 0.42, 0.1, 0.03); ctx.fill(); ctx.fillStyle = '#c9a55e'; roundRect(ctx, 0.05, -0.02, 0.16, 0.05, 0.02); ctx.fill(); ctx.restore();
     // 名字与血条：像素小画布上跳过，放大后由 drawPlayerLabels 清晰绘制
     if (!o.lowRes) {
       ctx.font = 'bold 0.32px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 0.1; ctx.strokeStyle = 'rgba(8,12,18,.85)'; ctx.strokeText(p.name, 0, -0.56); ctx.fillStyle = isLocal ? '#aef0ff' : '#ffffff'; ctx.fillText(p.name, 0, -0.56);

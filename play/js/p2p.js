@@ -259,8 +259,8 @@ export class P2PTransport {
         else if (this.role === 'client') connSend(this.conn, { t: 'action', action: msg.action });
         return;
       case 'move':
-        if (this.role === 'host') this._hostMove(this.localId, msg.x, msg.y, msg.dir);
-        else if (this.role === 'client') connSend(this.conn, { t: 'move', x: msg.x, y: msg.y, dir: msg.dir });
+        if (this.role === 'host') this._hostMove(this.localId, msg.x, msg.y, msg.dir, msg.face);
+        else if (this.role === 'client') connSend(this.conn, { t: 'move', x: msg.x, y: msg.y, dir: msg.dir, face: msg.face });
         return;
       case 'save-now':
         if (this.role === 'host') this._hostSaveNow(this.localId);
@@ -432,7 +432,7 @@ export class P2PTransport {
     }
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
-      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir); break;
+      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face); break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
           connSend(conn, { t: 'toast', text: '存档已保存到房主浏览器' });
@@ -466,12 +466,12 @@ export class P2PTransport {
     room.dirty = true;
     for (const ev of events) room.pendingEvents.push(ev);
   }
-  _hostMove(pid, x, y, dir) {
+  _hostMove(pid, x, y, dir, face) {
     const room = this.room;
     if (!room || room.closed) return;
     const p = room.state.players[pid];
     if (!p || p.dead) return;
-    if (movePlayerOrVehicle(room.state, pid, x, y, dir)) room.dirty = true;
+    if (movePlayerOrVehicle(room.state, pid, x, y, dir, face)) room.dirty = true;
   }
   _hostSaveNow(pid) {
     const room = this.room;

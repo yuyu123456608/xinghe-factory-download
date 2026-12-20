@@ -3224,11 +3224,17 @@ export function applyAction(state, playerId, a, events) {
   }
 }
 // 房主权威移动：人在载具里时移动载具并同步玩家坐标
-export function movePlayerOrVehicle(state, pid, x, y, dir) {
+export function movePlayerOrVehicle(state, pid, x, y, dir, face) {
   const p = state?.players?.[pid];
   if (!p || p.dead) return false;
   const nx = Number(x), ny = Number(y);
   if (!Number.isFinite(nx) || !Number.isFinite(ny)) return false;
+  const setFacing = () => {
+    if (Number.isFinite(dir)) p.dir = ((Math.round(dir) % 4) + 4) % 4;
+    const f = Number(face);
+    if (Number.isFinite(f)) p.face = Math.atan2(Math.sin(f), Math.cos(f)); // 八方向朝向角（弧度），用于斜向行走时人物与枪口指向
+    else if (Number.isFinite(dir)) p.face = p.dir * Math.PI / 2;
+  };
   const veh = p.vehicleId ? state.entities?.[p.vehicleId] : null;
   const vdef = veh && veh.driverId === pid ? BUILDINGS[veh.type] : null;
   if (vdef?.vehicle) {
@@ -3240,7 +3246,7 @@ export function movePlayerOrVehicle(state, pid, x, y, dir) {
     veh.y = Math.max(0, Math.min(H - 1, ny - 0.5));
     if (Number.isFinite(dir)) veh.dir = ((Math.round(dir) % 4) + 4) % 4;
     p.x = nx; p.y = ny; p.lastMoveAt = state.time;
-    if (Number.isFinite(dir)) p.dir = ((Math.round(dir) % 4) + 4) % 4;
+    setFacing();
     // 蜘蛛机甲遥控器：到达目标点后清除指令
     if (veh.remoteTarget && dist(nx, ny, veh.remoteTarget.x, veh.remoteTarget.y) < 0.6) veh.remoteTarget = null;
     return true;
@@ -3249,7 +3255,7 @@ export function movePlayerOrVehicle(state, pid, x, y, dir) {
   if (!inMap(Math.floor(nx), Math.floor(ny))) return false;
   if (isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) return false;
   p.x = nx; p.y = ny; p.lastMoveAt = state.time;
-  if (Number.isFinite(dir)) p.dir = ((Math.round(dir) % 4) + 4) % 4;
+  setFacing();
   return true;
 }
 function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }
@@ -4109,6 +4115,184 @@ function destroyStructure(state, e, events) {
     if (g) events.push({ type: 'ring', x: g.x + 0.5, y: g.y + 0.5, ttl: 0.4, color: '#f1c45a' });
   }
 }
+// ── 虫族寻路：八方向 A* + 视线平滑 + 卡死重算 ─────────────────
+// 以前虫子只按直线方向走，撞上悬崖、湖水或建筑后靠单轴滑动，遇到凹形障碍就会原地卡住。
+// 现在为每只虫子缓存一条寻路路径，定期或卡住时重算，并允许斜向沿路径绕开障碍。
+const ENEMY_NAV = new WeakMap();
+const PF_SIZE = W * H;
+const pfStamp = new Int32Array(PF_SIZE);
+const pfClosed = new Int32Array(PF_SIZE);
+const pfParent = new Int32Array(PF_SIZE);
+const pfG = new Float32Array(PF_SIZE);
+const pfF = new Float32Array(PF_SIZE);
+let pfGen = 0;
+const PF_DIRS = [
+  [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+  [1, 1, 1.41421356], [1, -1, 1.41421356], [-1, 1, 1.41421356], [-1, -1, 1.41421356]
+];
+function enemyNavBlocked(state, x, y, allowEntityId) {
+  if (!inMap(x, y)) return true;
+  if (isBlockedTerrain(state.map.terrain[IDX(x, y)])) return true;
+  const eid = state._tileMap ? state._tileMap.get(IDX(x, y)) : null;
+  if (eid && eid !== allowEntityId) {
+    const e = state.entities[eid];
+    // 建筑会挡住虫子的去路；铁轨、列车、幽灵蓝图、遗址和墓碑不挡路
+    if (e && !e.ghost && e.type !== 'rail' && e.type !== 'train' && !BUILDINGS[e.type]?.ruin && !BUILDINGS[e.type]?.tombstone) return true;
+  }
+  return false;
+}
+function nearestEnemyStandTile(state, gx, gy, allowEntityId) {
+  if (!enemyNavBlocked(state, gx, gy, allowEntityId)) return { x: gx, y: gy };
+  // 目标格被挡住时，找最近的可站立格作为路径终点
+  for (let r = 1; r <= 8; r++) {
+    let best = null, bestD = 1e9;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = gx + dx, y = gy + dy;
+      if (enemyNavBlocked(state, x, y, allowEntityId)) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = { x, y }; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+function findEnemyPath(state, sx, sy, gx, gy, allowEntityId) {
+  if (sx === gx && sy === gy) return [];
+  if (pfGen > 2000000000) { pfStamp.fill(0); pfClosed.fill(0); pfGen = 0; }
+  const gen = ++pfGen;
+  const start = IDX(sx, sy), goal = IDX(gx, gy);
+  const heap = [];
+  const push = i => {
+    heap.push(i); let k = heap.length - 1;
+    while (k > 0) {
+      const p = (k - 1) >> 1;
+      if (pfF[heap[p]] <= pfF[heap[k]]) break;
+      const t = heap[p]; heap[p] = heap[k]; heap[k] = t; k = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last; let k = 0;
+      for (;;) {
+        const l = k * 2 + 1, r = l + 1; let m = k;
+        if (l < heap.length && pfF[heap[l]] < pfF[heap[m]]) m = l;
+        if (r < heap.length && pfF[heap[r]] < pfF[heap[m]]) m = r;
+        if (m === k) break;
+        const t = heap[m]; heap[m] = heap[k]; heap[k] = t; k = m;
+      }
+    }
+    return top;
+  };
+  pfStamp[start] = gen; pfClosed[start] = 0; pfG[start] = 0; pfParent[start] = -1; pfF[start] = 0;
+  push(start);
+  let expanded = 0, found = false;
+  while (heap.length && expanded < 9000) {
+    const cur = pop();
+    if (pfClosed[cur] === gen) continue;
+    pfClosed[cur] = gen; expanded++;
+    if (cur === goal) { found = true; break; }
+    const cx = cur % W, cy = (cur / W) | 0;
+    for (const [dx, dy, cost] of PF_DIRS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const ni = IDX(nx, ny);
+      if (pfClosed[ni] === gen) continue;
+      if (enemyNavBlocked(state, nx, ny, allowEntityId)) continue;
+      // 斜向走时不允许从两个障碍的夹缝里穿过去
+      if (dx !== 0 && dy !== 0) {
+        if (enemyNavBlocked(state, cx + dx, cy, allowEntityId) || enemyNavBlocked(state, cx, cy + dy, allowEntityId)) continue;
+      }
+      const ng = pfG[cur] + cost;
+      if (pfStamp[ni] !== gen || ng < pfG[ni] - 1e-6) {
+        pfStamp[ni] = gen; pfG[ni] = ng; pfParent[ni] = cur;
+        const adx = Math.abs(nx - gx), ady = Math.abs(ny - gy);
+        pfF[ni] = ng + Math.max(adx, ady) + 0.41421356 * Math.min(adx, ady);
+        push(ni);
+      }
+    }
+  }
+  if (!found) return null;
+  const path = []; let cur = goal, guard = 0;
+  while (cur !== start && cur !== -1 && guard++ < PF_SIZE) { path.push(cur); cur = pfParent[cur]; }
+  path.reverse();
+  return path;
+}
+function enemyLineClear(state, x0, y0, x1, y1, allowEntityId) {
+  const d = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(d / 0.22));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+    if (enemyNavBlocked(state, Math.floor(x), Math.floor(y), allowEntityId)) return false;
+  }
+  return true;
+}
+function enemyNavFor(en) {
+  let c = ENEMY_NAV.get(en);
+  if (!c) {
+    c = { path: null, idx: 0, goalPX: NaN, goalPY: NaN, goalId: null, nextRepath: 0, stuck: 0 };
+    ENEMY_NAV.set(en, c);
+  }
+  return c;
+}
+function moveEnemyToward(state, en, tx, ty, dt, allowEntityId = null) {
+  if (!(dt > 0)) return;
+  const c = enemyNavFor(en);
+  const now = state.time;
+  const gx = Math.floor(tx), gy = Math.floor(ty);
+  const stand = nearestEnemyStandTile(state, gx, gy, allowEntityId);
+  if (!stand) return;
+  const goalMoved = !Number.isFinite(c.goalPX) || Math.hypot(tx - c.goalPX, ty - c.goalPY) > 1.6 || c.goalId !== (allowEntityId || null);
+  if (!c.path || now >= c.nextRepath || goalMoved) {
+    const raw = findEnemyPath(state, Math.floor(en.x), Math.floor(en.y), stand.x, stand.y, allowEntityId);
+    c.path = raw || [];
+    c.idx = 0; c.goalPX = tx; c.goalPY = ty; c.goalId = allowEntityId || null;
+    c.nextRepath = now + 0.45 + ((en.id * 13) % 7) * 0.04;
+    c.stuck = 0;
+  }
+  // 跳过已经到达的路径点
+  while (c.idx < c.path.length) {
+    const ti = c.path[c.idx], px = (ti % W) + 0.5, py = ((ti / W) | 0) + 0.5;
+    if (Math.hypot(px - en.x, py - en.y) < 0.42) c.idx++; else break;
+  }
+  let wx = tx, wy = ty;
+  if (c.idx < c.path.length) {
+    // 视线平滑：前方几个路径点只要直线可走就直接抄近路，走起来更自然
+    let pick = c.idx;
+    const maxLook = Math.min(c.path.length - 1, c.idx + 5);
+    for (let k = maxLook; k > c.idx; k--) {
+      const ti = c.path[k], px = (ti % W) + 0.5, py = ((ti / W) | 0) + 0.5;
+      if (enemyLineClear(state, en.x, en.y, px, py, allowEntityId)) { pick = k; break; }
+    }
+    const ti = c.path[pick];
+    wx = (ti % W) + 0.5; wy = ((ti / W) | 0) + 0.5;
+  }
+  let dx = wx - en.x, dy = wy - en.y, d = Math.hypot(dx, dy);
+  if (d < 0.03 && c.idx < c.path.length) { c.idx++; return; }
+  if (d < 0.001) { dx = tx - en.x; dy = ty - en.y; d = Math.hypot(dx, dy) || 1; }
+  const step = Math.min(en.speed * dt, d);
+  en.dir = Math.atan2(dy, dx);
+  const ox = en.x, oy = en.y;
+  const nx = ox + dx / d * step, ny = oy + dy / d * step;
+  let moved = false;
+  if (!enemyNavBlocked(state, Math.floor(nx), Math.floor(ny), allowEntityId)) { en.x = nx; en.y = ny; moved = true; }
+  else if (!enemyNavBlocked(state, Math.floor(nx), Math.floor(oy), allowEntityId)) { en.x = nx; moved = true; }
+  else if (!enemyNavBlocked(state, Math.floor(ox), Math.floor(ny), allowEntityId)) { en.y = ny; moved = true; }
+  const actual = Math.hypot(en.x - ox, en.y - oy);
+  if (!moved || actual < step * 0.2) {
+    c.stuck += dt;
+    if (c.stuck > 0.18) {
+      // 被新放下的建筑挡住或卡在拐角：横向侧移一步并尽快重算路径
+      const side = ((en.id + Math.floor(now * 2)) & 1) ? 1 : -1;
+      const sx2 = ox - dy / d * step * side, sy2 = oy + dx / d * step * side;
+      if (!enemyNavBlocked(state, Math.floor(sx2), Math.floor(sy2), allowEntityId)) { en.x = sx2; en.y = sy2; }
+      c.path = []; c.nextRepath = now + 0.28; c.stuck = 0;
+    }
+  } else {
+    c.stuck = Math.max(0, c.stuck - dt * 0.5);
+  }
+}
 function updateSpitter(state, en, players, dt, events) {
   const evo = state.evolution || 0;
   const spitRange = en.range || 7.2;
@@ -4154,13 +4338,7 @@ function updateSpitter(state, en, players, dt, events) {
     events.push({ type: 'sfx', name: 'spit', x: en.x, y: en.y });
   }
   if (moveX != null) {
-    const dx = moveX - en.x, dy = moveY - en.y, dd = Math.hypot(dx, dy) || 1;
-    en.dir = Math.atan2(dy, dx);
-    const step = en.speed * dt;
-    const nx = en.x + dx / dd * step, ny = en.y + dy / dd * step;
-    if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) { en.x = nx; en.y = ny; }
-    else if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(en.y)))) en.x = nx;
-    else if (!isBlockedTerrain(terrainAt(state, Math.floor(en.x), Math.floor(ny)))) en.y = ny;
+    moveEnemyToward(state, en, moveX, moveY, dt, targetEId || null);
   }
 }
 function impactAcid(state, s, events) {
@@ -4457,12 +4635,8 @@ function updateCombat(state, dt, events) {
     const dd = Math.hypot(dx, dy) || 1;
     en.dir = Math.atan2(dy, dx);
     if (dd > 0.85) {
-      const step = en.speed * dt;
-      const nx = en.x + dx / dd * step, ny = en.y + dy / dd * step;
-      // 不能走进水里或悬崖
-      if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) { en.x = nx; en.y = ny; }
-      else if (!isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(en.y)))) en.x = nx;
-      else if (!isBlockedTerrain(terrainAt(state, Math.floor(en.x), Math.floor(ny)))) en.y = ny;
+      // 绕开湖水、悬崖和建筑，不再直线撞墙卡住
+      moveEnemyToward(state, en, tx, ty, dt, chaseEntity ? chaseEntity.id : null);
     } else if (chaseEntity) {
       if (en.cd <= 0) {
         en.cd = 1.0;

@@ -30,7 +30,7 @@ const G = {
   playerName: localStorage.getItem('sf_name') || ('工程师' + (1000 + Math.floor(Math.random() * 9000))),
   state: null, tileMap: new Map(), renderer: null,
   camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
-  localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0,
+  localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null,
   keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null,
   selected: null, buildDir: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
@@ -213,7 +213,7 @@ function onJoined(msg) {
   G.state = msg.state;
   rebuildTileMap();
   const p = localPlayer();
-  if (p) { G.localPos = { x: p.x, y: p.y }; G.camera.x = p.x; G.camera.y = p.y; }
+  if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; }
   G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null;
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.cameraLocked = false; G.zoom = 1.05;
   G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
@@ -1121,13 +1121,10 @@ function update(dt, now) {
   const p = localPlayer();
   const typing = isTyping();
   if (p && !p.dead && !G.modal && !typing) {
+    // 八方向移动：同时按下相邻两个方向键（例如 W+A 或 ↑+←）会沿对角线移动，斜向速度同样归一化
     const k = G.keys;
-    let vx = 0, vy = 0;
-    if (k.has('KeyA') || k.has('ArrowLeft')) vx -= 1;
-    if (k.has('KeyD') || k.has('ArrowRight')) vx += 1;
-    if (k.has('KeyW') || k.has('ArrowUp')) vy -= 1;
-    if (k.has('KeyS') || k.has('ArrowDown')) vy += 1;
-    vx += G.touch.moveX || 0; vy += G.touch.moveY || 0;
+    let vx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + (G.touch.moveX || 0);
+    let vy = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) + (G.touch.moveY || 0);
     let mag = Math.hypot(vx, vy);
     if (mag > 0.18) {
       if (mag > 1) { vx /= mag; vy /= mag; mag = 1; }
@@ -1136,11 +1133,16 @@ function update(dt, now) {
       const speed = (vdef ? Math.min(5.6, vdef.speed * 2.7) : 5.6) * mag * (p.speedBonus || 1), nx = G.localPos.x + vx * speed * dt, ny = G.localPos.y + vy * speed * dt;
       const tx = Math.floor(nx), ty = Math.floor(ny);
       const canStep = (cx, cy) => vdef?.kind === 'spidertron' ? (cx >= 0 && cy >= 0 && cx < W && cy < H) : walkableTile(cx, cy);
+      // 先横向、再纵向分别判定，斜向撞墙时可沿墙滑动，不会整个卡死
       if (canStep(tx, Math.floor(G.localPos.y))) G.localPos.x = clamp(nx, 0.3, W - 0.3);
       if (canStep(Math.floor(G.localPos.x), ty)) G.localPos.y = clamp(ny, 0.3, H - 0.3);
+      // 人物朝向：斜着走时面罩与枪口也指向斜方向，不再只朝上下左右
+      const moveAngle = Math.atan2(vy, vx);
+      G.localFace = moveAngle;
+      p.face = moveAngle;
       if (Math.abs(vx) > Math.abs(vy)) p.dir = vx > 0 ? 0 : 2; else p.dir = vy > 0 ? 1 : 3;
       if (now - G.lastMoveSend > 0.045) {
-        wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir });
+        wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir, face: +moveAngle.toFixed(4) });
         G.lastMoveSend = now;
       }
       G.cameraLocked = false;
@@ -2538,7 +2540,7 @@ async function initMain() {
 }
 if (new URLSearchParams(location.search).has('test')) {
   window.__sfTest = {
-    get state() { return G.state; }, get localPos() { return G.localPos; },
+    get state() { return G.state; }, get localPos() { return G.localPos; }, get localFace() { return G.localFace; },
     get code() { return G.code; }, get playerId() { return G.playerId; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
     get transport() { return G.transport; }, act: a => action(a), inspect: id => selectInspector(id)
