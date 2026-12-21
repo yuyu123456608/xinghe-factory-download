@@ -4,7 +4,7 @@ import {
   opposite, rightOf, FLUID_COLORS, BUILD_TABS as DATA_BUILD_TABS, PLACE_ITEMS, MODULES
 } from '../shared/data.js';
 import { P2PTransport, readLocalSaveForShare, importSharedSaveData } from './p2p.js';
-import { sanitizeShareCode, isValidShareCode, uploadShareCode, downloadShareCode } from './share.js';
+import { sanitizeShareCode, isValidShareCode, uploadShareCode, downloadShareCode, describeShareError, validateSharePayload } from './share.js';
 import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } from '../shared/equipment.js';
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
@@ -44,7 +44,11 @@ const G = {
   touchPlacePreview: null,
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
   audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '', trackerHidden: false,
+  trackerExpanded: false, hudTier: 'standard', renderQuality: localStorage.getItem('sf_quality') || 'high',
+  reconnectTries: 0, _lastTrackerLayout: 0, _lastAutoSave: 0, _lastNetPing: 0, _lastDepleteWarn: 0, _warnedOre: {},
+  blueprintView: 'all', recentBlueprints: [], lastImportPreview: null,
   blueprintInstant: false, updateBlocked: false, _updateWatchersInstalled: false, _lastUpdateCheckAt: 0,
+  bpTab: 'mine', bpFilter: 'all', _bpCatalog: null, _bpCatalogLoading: false,
   hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
 };
 
@@ -202,8 +206,21 @@ function handleMessage(msg) {
   switch (msg.t) {
     case 'saves': renderSaveList(msg.saves || []); break;
     case 'joined': setJoinBusy(false); setJoinStatus(''); onJoined(msg); break;
-    case 'join-progress': setJoinBusy(true, msg.text || '正在连接房间…'); if (msg.toast && msg.text) toast(msg.text, 'warn'); break;
+    case 'join-progress': {
+      setJoinBusy(true, msg.text || '正在连接房间…');
+      if (/自动重连|连接中断/.test(msg.text || '')) { G.reconnectTries++; G._reconnecting = true; }
+      if (msg.toast && msg.text) toast(msg.text, 'warn');
+      break;
+    }
     case 'state': onSnapshot(msg.state); break;
+    case 'map-chunk': applyMapChunk(msg); break;
+    case 'move-remote': {
+      const p = G.state?.players?.[msg.id];
+      if (p && msg.id !== G.playerId) {
+        p.x = msg.x; p.y = msg.y; p.dir = msg.dir; p.face = msg.face; p.moveSeq = msg.seq;
+      }
+      break;
+    }
     case 'events': for (const e of msg.events || []) handleEvent(e); break;
     case 'room-closed': setJoinBusy(false); onRoomClosed(msg.reason || '房间已关闭'); break;
     case 'left': setJoinBusy(false); returnToLobby(); break;
@@ -219,7 +236,42 @@ function handleMessage(msg) {
     case 'pong': break;
   }
 }
+function applyMapChunk(c) {
+  if (!G.state || !c) return;
+  if (!G.state.map) G.state.map = { terrain: new Array(W * H).fill(0), ore: new Array(W * H).fill(0), oreAmt: new Array(W * H).fill(0) };
+  if (!Array.isArray(G.state.fog) || G.state.fog.length !== W * H) G.state.fog = new Array(W * H).fill(0);
+  const m = G.state.map, cw = c.w, ch = c.h;
+  for (let ry = 0; ry < ch; ry++) {
+    const dst = (c.y + ry) * W + c.x, src = ry * cw;
+    for (let rx = 0; rx < cw; rx++) {
+      const di = dst + rx, si = src + rx;
+      if (di < 0 || di >= W * H) continue;
+      if (c.terrain) m.terrain[di] = c.terrain[si];
+      if (c.ore) m.ore[di] = c.ore[si];
+      if (c.oreAmt) m.oreAmt[di] = c.oreAmt[si];
+      if (c.fog) G.state.fog[di] = c.fog[si];
+    }
+  }
+  if (c.done) {
+    G.mapSyncProgress = 1;
+    rebuildTileMap();
+    if (G.renderer) { G.renderer._miniSeed = null; G.renderer.buildMap(); G.renderer.buildFog(); }
+    const lp = localPlayer();
+    if (lp && !G.localPos) { G.localPos = { x: lp.x, y: lp.y }; G.camera.x = lp.x; G.camera.y = lp.y; }
+    updateHud(true);
+    toast('地图分块加载完成', 'good');
+  } else {
+    G.mapSyncProgress = c.total ? (c.index + 1) / c.total : 0;
+  }
+}
 function onJoined(msg) {
+  const reconnecting = !!G._reconnecting || G.reconnectTries > 0;
+  G._reconnecting = false;
+  if (msg && msg.state && !msg.state.map) {
+    msg.state.map = { terrain: new Array(W * H).fill(0), ore: new Array(W * H).fill(0), oreAmt: new Array(W * H).fill(0) };
+    if (!Array.isArray(msg.state.fog) || msg.state.fog.length !== W * H) msg.state.fog = new Array(W * H).fill(0);
+    G.mapSyncProgress = 0;
+  } else G.mapSyncProgress = 1;
   G.joined = true; G.roomReqAt = 0; G.trackerHidden = false; G._trackerSig = ''; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
   G.moveSeq = 0; G._wasMoving = false; G.lastMoveSend = 0;
   G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
@@ -239,10 +291,24 @@ function onJoined(msg) {
   G.renderer.buildFog();
   if (!Array.isArray(G.state.fog) || G.state.fog.length !== W * H) G.state.fog = new Array(W * H).fill(0);
   G._trackerSig = '';
+  // 桌面宽屏默认展开任务抽屉；手机（宽度 < 900px 或粗指针触屏）默认折叠为摘要
+  const coarsePointer = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  G.trackerExpanded = !G.mobileUi || ((window.innerWidth || 0) >= 900 && !coarsePointer);
   $('questTracker')?.classList.add('hidden');
+  syncQuestTrackerDrawer();
   renderBuildTabs(); renderBuildItems(); updateHint(); renderChatLog(); updateHud(true); renderQuestTracker();
   toast(`房间 ${G.code} 已开启${msg.isNew ? '（新存档）' : ''}`, 'good');
   if (!G.host) toast(`已加入房间 ${G.code}，和房主一起建设同一座工厂`, 'good');
+  if (reconnecting) {
+    G.reconnectTries = 0;
+    toast('已自动重连，背包与位置已恢复', 'good');
+  }
+  const viaRelay = G.p2p && !G.host && !!G.transport?.relayMode;
+  G.netMode = G.p2p ? (G.host ? 'host' : (viaRelay ? 'relay' : 'webrtc')) : 'server';
+  if (viaRelay && !G._relayHintShown) {
+    G._relayHintShown = true;
+    toast('WebRTC 穿透失败，已切换备用中继线路（延迟可能略高）', 'warn');
+  }
   if (G.state?.creative) toast('创造模式：无限物品、免费建造、全部科技已解锁、角色无敌', 'good');
   playSound('click');
 }
@@ -469,6 +535,8 @@ function renderSaveList(saves) {
       <div class="save-actions">
         <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>开房</button>
         <button class="btn sm" data-share-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>存档码</button>
+        <button class="btn sm" data-rename-save="${s.id}" data-save-name="${escapeHTML(s.name)}">重命名</button>
+        <button class="btn sm" data-dup-save="${s.id}">复制</button>
         <button class="btn sm danger-ghost" data-delete-save="${s.id}">${G.pendingDeleteSave === s.id ? '确认删除' : '删除'}</button>
       </div>
     </div>`;
@@ -531,8 +599,25 @@ function initLobby() {
   window.addEventListener('blur', () => { const input = $('lobbyName'); if (input && input.value.trim()) rememberPlayerName(input.value); });
   $('saveList').addEventListener('click', async e => {
     const open = e.target.closest('[data-open-save]'), del = e.target.closest('[data-delete-save]'), share = e.target.closest('[data-share-save]');
+    const rename = e.target.closest('[data-rename-save]'), dup = e.target.closest('[data-dup-save]');
     if (open) { ensureAudio(); hostOpenSave(open.dataset.openSave); }
     else if (share) { ensureAudio(); shareSaveCode(share.dataset.shareSave, share); }
+    else if (dup) { wsSend({ t: 'duplicate-save', id: dup.dataset.dupSave }); toast('正在复制存档…'); setTimeout(loadSaves, 300); }
+    else if (rename) {
+      const id = rename.dataset.renameSave, current = rename.dataset.saveName || '';
+      showSharePreview({
+        title: '重命名存档', confirmText: '保存名称',
+        bodyHTML: `<label class="muted small" for="saveRenameInput">存档名称（最多 28 字）</label><input id="saveRenameInput" class="sm-input save-rename-input" maxlength="28" value="${escapeHTML(current)}" autocomplete="off">`,
+        onConfirm: async () => {
+          const name = ($('saveRenameInput')?.value || '').trim().slice(0, 28);
+          if (!name) { toast('存档名称不能为空', 'warn'); return false; }
+          wsSend({ t: 'rename-save', id, name });
+          toast('已重命名存档');
+          setTimeout(loadSaves, 250);
+        }
+      });
+      setTimeout(() => { try { $('saveRenameInput')?.focus(); $('saveRenameInput')?.select(); } catch (e) { /* ignore */ } }, 30);
+    }
     if (del) {
       const id = del.dataset.deleteSave;
       if (G.pendingDeleteSave === id) { G.pendingDeleteSave = null; wsSend({ t: 'delete-save', id }); setTimeout(loadSaves, 250); }
@@ -588,6 +673,34 @@ function initShareUi() {
   document.querySelector('[data-close-share]')?.addEventListener('click', closeShareDialog);
   $('shareCopyBtn')?.addEventListener('click', copyShareCode);
   $('shareCodeResult')?.addEventListener('focus', e => e.target.select());
+  $('sharePreviewClose')?.addEventListener('click', closeSharePreview);
+  $('sharePreviewCancel')?.addEventListener('click', closeSharePreview);
+  document.querySelector('[data-preview-cancel]')?.addEventListener('click', closeSharePreview);
+  $('sharePreviewConfirm')?.addEventListener('click', confirmSharePreviewImport);
+}
+let _pendingShareImport = null;
+function closeSharePreview() {
+  $('sharePreviewDialog')?.classList.add('hidden');
+  _pendingShareImport = null;
+}
+function showSharePreview({ title, bodyHTML, confirmText, onConfirm }) {
+  _pendingShareImport = onConfirm || null;
+  $('sharePreviewTitle').textContent = title || '导入预览';
+  $('sharePreviewBody').innerHTML = bodyHTML || '';
+  $('sharePreviewConfirm').textContent = confirmText || '确认导入';
+  $('sharePreviewConfirm').disabled = !onConfirm;
+  $('sharePreviewDialog')?.classList.remove('hidden');
+}
+async function confirmSharePreviewImport() {
+  const fn = _pendingShareImport;
+  if (!fn) return;
+  $('sharePreviewConfirm').disabled = true;
+  let keepOpen = false;
+  try { keepOpen = (await fn()) === false; }
+  finally {
+    $('sharePreviewConfirm').disabled = false;
+    if (!keepOpen) closeSharePreview();
+  }
 }
 function closeShareDialog() { $('shareDialog')?.classList.add('hidden'); }
 function showShareDialog(title, code, desc) {
@@ -639,7 +752,7 @@ async function importSaveCodeFromInput() {
   if (!input || !btn || SHARE_LOCKS.has('import-save')) return;
   input.value = sanitizeShareCode(input.value);
   if (!isValidShareCode(input.value)) {
-    toast('请输入 16 位存档码，格式如 abcd-efgh-ijkl-mnop', 'warn');
+    toast('格式错误：请输入 16 位存档码，格式如 abcd-efgh-ijkl-mnop', 'warn');
     input.focus();
     return;
   }
@@ -647,15 +760,36 @@ async function importSaveCodeFromInput() {
   SHARE_LOCKS.add('import-save');
   setShareButtonBusy(btn, true, '读取中…', '导入存档');
   try {
-    toast('正在读取存档码…');
+    toast('正在读取并校验存档码…');
     const res = await downloadShareCode(code, 'save');
-    const info = await importSharedSaveData(res.data);
-    input.value = '';
-    toast(`已导入存档《${info.name}》，可在存档列表里打开`, 'good');
-    loadSaves();
+    validateSharePayload('save', res.data);
+    const p = res.preview;
+    const compat = res.legacy ? '<div class="share-compat warn">旧版分享码（v1）：将按当前版本兼容迁移，地图或字段可能自动补齐。</div>'
+      : (res.compatibility === 'version-note' ? `<div class="share-compat">由版本 ${escapeHTML(res.meta.appVersion || '?')} 生成，当前版本可兼容导入。</div>` : '<div class="share-compat ok">版本与校验均通过</div>');
+    const html = `${compat}
+      <div class="share-preview-name">《${escapeHTML(p.name)}》</div>
+      <div class="share-preview-grid">
+        <span>地图</span><b>${p.w || '?'}×${p.h || '?'} · ${escapeHTML(MAP_PRESETS[p.preset]?.name || p.preset || '标准')}</b>
+        <span>地图种子</span><b>${escapeHTML(String(p.seed ?? '?'))}</b>
+        <span>游戏时长</span><b>${Math.floor((p.playSeconds || 0) / 60)} 分钟</b>
+        <span>玩家数</span><b>${p.players} 人${p.playerNames?.length ? '（' + escapeHTML(p.playerNames.join('、')) + '）' : ''}</b>
+        <span>建筑数</span><b>${p.buildings} 座</b>
+        <span>模式</span><b>${p.creative ? '创造' : '生存'}</b>
+      </div>`;
+    showSharePreview({
+      title: '存档导入预览', bodyHTML: html, confirmText: '确认导入存档',
+      onConfirm: async () => {
+        try {
+          const info = await importSharedSaveData(res.data);
+          input.value = '';
+          toast(`已导入存档《${info.name}》，可在存档列表里打开`, 'good');
+          loadSaves();
+        } catch (err) { toast(err?.message || '导入存档失败', 'bad'); }
+      }
+    });
   } catch (err) {
     console.warn('import save code failed', err);
-    toast(err?.message || '导入存档失败，请检查存档码', 'bad');
+    toast(describeShareError(err), 'bad');
   } finally {
     SHARE_LOCKS.delete('import-save');
     setShareButtonBusy(btn, false, '', '导入存档');
@@ -686,7 +820,7 @@ async function importBlueprintCodeFromInput() {
   if (!input || SHARE_LOCKS.has('import-bp')) return;
   input.value = sanitizeShareCode(input.value);
   if (!isValidShareCode(input.value)) {
-    toast('请输入 16 位蓝图码，格式如 abcd-efgh-ijkl-mnop', 'warn');
+    toast('格式错误：请输入 16 位蓝图码，格式如 abcd-efgh-ijkl-mnop', 'warn');
     input.focus();
     return;
   }
@@ -694,14 +828,33 @@ async function importBlueprintCodeFromInput() {
   SHARE_LOCKS.add('import-bp');
   setShareButtonBusy(btn, true, '读取中…', '导入蓝图码');
   try {
-    toast('正在读取蓝图码…');
+    toast('正在读取并校验蓝图码…');
     const res = await downloadShareCode(code, 'blueprint');
     const bp = res.data;
-    if (!bp || typeof bp !== 'object' || !Array.isArray(bp.entities) || !bp.entities.length) throw new Error('蓝图码内容无效或已损坏');
-    action({ type: 'import-blueprint', blueprint: { name: bp.name, w: bp.w, h: bp.h, entities: bp.entities } });
+    validateSharePayload('blueprint', bp);
+    const p = res.preview;
+    const compat = res.legacy ? '<div class="share-compat warn">旧版蓝图码（v1）：已通过兼容校验。</div>'
+      : (res.compatibility === 'version-note' ? `<div class="share-compat">由版本 ${escapeHTML(res.meta.appVersion || '?')} 生成。</div>` : '<div class="share-compat ok">版本与校验均通过</div>');
+    const html = `${compat}
+      <div class="share-preview-name">《${escapeHTML(p.name)}》</div>
+      <div class="share-preview-grid">
+        <span>尺寸</span><b>${p.w}×${p.h} 格</b>
+        <span>建筑数</span><b>${p.entities} 个</b>
+        <span>建筑种类</span><b>${p.buildingTypes} 种</b>
+      </div>
+      <div class="muted small" style="margin-top:8px">导入后可立即在蓝图库中放置，或选择“自动施工”交给蓝图机器人。</div>`;
+    showSharePreview({
+      title: '蓝图导入预览', bodyHTML: html, confirmText: '确认导入蓝图',
+      onConfirm: async () => {
+        action({ type: 'import-blueprint', blueprint: { name: bp.name, w: bp.w, h: bp.h, entities: bp.entities } });
+        input.value = '';
+        toast(`蓝图《${bp.name || '未命名'}》已导入`, 'good');
+        setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons($('modalBody')); } }, 250);
+      }
+    });
   } catch (err) {
     console.warn('import blueprint code failed', err);
-    toast(err?.message || '导入蓝图失败，请检查蓝图码', 'bad');
+    toast(describeShareError(err), 'bad');
   } finally {
     SHARE_LOCKS.delete('import-bp');
     const stillBtn = document.querySelector('[data-bp-import]');
@@ -1162,6 +1315,12 @@ function initInput() {
   $('btnLeavePanel')?.addEventListener('click', requestLeave);
   $('inspectorClose').addEventListener('click', closeInspector);
   $('questOpenPanel').addEventListener('click', () => openModal('tasks'));
+  $('questTrackerToggle')?.addEventListener('click', () => {
+    G.trackerExpanded = !G.trackerExpanded;
+    syncQuestTrackerDrawer();
+    layoutQuestTracker(true);
+    playSound('click');
+  });
   $('questTrackerClose')?.addEventListener('click', e => {
     e.stopPropagation();
     G.trackerHidden = true; G._trackerSig = '';
@@ -1529,6 +1688,7 @@ function frame(nowMs) {
   try {
     if (!G.updateBlocked && G.joined && G.state) {
       update(dt, now);
+      if (G.mobileUi) layoutQuestTracker();
       if (G.renderer) G.renderer.draw(now, dt);
     }
   } catch (err) {
@@ -1873,7 +2033,7 @@ function renderInspector() {
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
     if (def.fluid) html += fluidHTML(e);
     if (e.rocketSilo) html += `<div class="insp-row"><span>火箭部件</span><b>${e.parts || 0} / 100</b></div>${progressHTML((e.parts || 0) / 100 * 100)}<div class="insp-row"><span>发射井内卫星</span><b>${(e.inv?.satellite || 0) > 0 ? '已装入（发射后送 1000 个太空科技包）' : '未装入'}</b></div><div class="muted small">制造满 100 个火箭部件后自动发射，完成通关；发射前把卫星放进发射井（可从下方存入或让机械臂送入）。</div>`;
-    html += `</div>${modulesHTML(e, def)}${storageTransferHTML(e, '可以用机械臂自动送入原料/取出成品；也可以打开独立背包界面搜索后存入原料或取出成品。')}`;
+    html += `</div>${modulesHTML(e, def)}${circuitPresetHTML(e, def)}${storageTransferHTML(e, '可以用机械臂自动送入原料/取出成品；也可以打开独立背包界面搜索后存入原料或取出成品。')}`;
   }
   // 机械臂
   else if (def.inserter) {
@@ -1883,7 +2043,7 @@ function renderInspector() {
     html += `</div><div class="insp-section"><div class="insp-section-title">电路条件（接入红/绿线后生效）</div>
       <div class="cond-row">${signalSelect('condSignal', e.condSignal || '', '无条件')}${opSelect('condOp', e.condOp || '>', [['>', '>'], ['<', '<'], ['==', '='], ['>=', '≥']])}<input type="number" data-field="condValue" value="${e.condValue ?? 0}" style="width:58px"></div>
       <div class="muted small">例如：信号「铁板」> 10 时才允许搬运。接入任意颜色的信号线后有效。</div>
-      ${stateSignalsHTML(e)}</div>`;
+      ${stateSignalsHTML(e)}</div>${circuitPresetHTML(e, def)}`;
     if (ins.fuel) html += storageTransferHTML(e, '打开背包后搜索煤炭、木材等燃料并存入燃烧机械臂即可补充燃料。');
   }
   // 箱子和物流需求
@@ -1909,7 +2069,7 @@ function renderInspector() {
     const names = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿' };
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
-    html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>`;
+    html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>${circuitPresetHTML(e, def)}`;
     if (def.burner) html += storageTransferHTML(e, '打开背包后搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
   } else if (def.pumpjack) {
     const ore = oreAtTile(e.x, e.y);
@@ -1936,7 +2096,7 @@ function renderInspector() {
   }
   // 流体与发电
   else if (def.boiler) {
-    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>${storageTransferHTML(e, '打开背包后搜索煤炭、木材等可燃物并存入锅炉即可补充燃料；也可以直接点击上方的加燃料按钮。')}`;
+    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>${circuitPresetHTML(e, def)}${storageTransferHTML(e, '打开背包后搜索煤炭、木材等可燃物并存入锅炉即可补充燃料；也可以直接点击上方的加燃料按钮。')}`;
   } else if (def.steamEngine) {
     const se = def.steamEngine || { power: 900000, steam: 30 };
     html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>${(se.power / 1e6).toFixed(2)} 兆瓦（耗蒸汽 ${se.steam}/秒）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">消耗蒸汽发电，必须通过电线杆并入电网。蒸汽来自锅炉（燃煤）或核反应堆经换热器产生的蒸汽。</div></div>`;
@@ -1972,6 +2132,12 @@ function renderInspector() {
       <div class="muted small">装入更多物流/建设机器人可提高同时飞行数量上限；官方 2.0 的机器人指令中心出厂不自带机器人，需要把机器人装入。建设：把蓝图放置为幽灵后，机器人会从物流供货箱/储存箱取材料并自动建造。<br>物流：在「物流需求箱」设置需求，机器人会从供货箱/储存箱送货。<br>指令中心必须通电，机器人数量、速度与载货量受对应科技加成。</div></div>`;
     html += storageTransferHTML(e, '打开背包后搜索物流机器人或建设机器人并存入机器人指令中心即可装入。');
   }
+  // 维修站
+  else if (def.repairStation) {
+    const rs = def.repairStation;
+    const packLeft = e.packLeft || 0;
+    html += `<div class="insp-section"><div class="insp-row"><span>修复范围 / 速度</span><b>${rs.radius ?? 9} 格 · 基础 ${rs.hpPerSec ?? 20} 生命/秒</b></div><div class="insp-row"><span>当前修复倍率</span><b>${packLeft > 0 ? '×1.5（维修包生效中，剩余 ' + Math.ceil(packLeft) + ' 秒）' : '×1.0（无维修包）'}</b></div><div class="insp-row"><span>累计修复</span><b>${Math.round(e.healedTotal || 0)} 生命 · 已消耗维修包 ${e.packsUsed || 0} 个</b></div><div class="insp-btn-row"><span class="muted small">目标优先级：① 城墙 / 大门 → ② 炮塔 → ③ 其他建筑；同类按血量百分比从低到高。每刻最多同时修复 3 个建筑。</span></div><div class="muted small">把「维修包」放进维修站 7 格内的箱子 / 供货箱 / 储存箱，维修站会自动取用，每包持续 25 秒并让修复速度提升 50%。</div></div>`;
+  }
   // 炮塔
   else if (def.turret) {
     const t = def.turret;
@@ -1980,8 +2146,8 @@ function renderInspector() {
     let body = `<div class="insp-row"><span>射程${t.minRange ? ' / 最小射程' : ''}</span><b>${t.range}${t.minRange ? ' / ' + t.minRange : ''} 格</b></div><div class="insp-row"><span>伤害 / 开火间隔</span><b>${dmgText} · ${t.cooldown.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} 秒</b></div>`;
     if (t.laser) body += `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%（待机 24 千瓦，开火平均 1.2 兆瓦）</b></div>`;
     else if (t.flame) body += `${fluidHTML(e)}<div class="muted small">需用管道向炮塔供应轻油、重油或原油，每次射击消耗 0.2 流体（约 1 流体/秒）。</div>`;
-    else body += `<div class="insp-row"><span>当前弹匣</span><b>${loaded}</b></div><div class="inv-section-title">备用弹匣</div>${invChips(e.inv, '没有备用弹匣，可用机械臂送入，或在下方直接存入。')}<div class="muted small">自动攻击射程内最近的虫族；每发消耗当前弹匣 1 发子弹，打空后自动装填备用弹匣。火炮炮塔可远程轰击虫巢。右键可拆除回收。</div>`;
-    html += `<div class="insp-section">${body}</div>${t.laser || t.flame ? '' : storageTransferHTML(e, '可存入适配的弹匣（普通、穿甲、铀弹匣或火炮弹药）。')}`;
+    else body += `<div class="insp-row"><span>当前弹匣</span><b>${loaded}</b></div>${(e.autoResupply !== false) ? `<div class="insp-row"><span>弹药自动补给</span><b><span class="status-dot on"></span>已开启（${(e.inv?.['firearm-magazine'] || 0) + (e.inv?.['piercing-rounds-magazine'] || 0) + (e.inv?.['uranium-rounds-magazine'] || 0) + (e.inv?.['artillery-shell'] || 0)} 发备用）</b></div>` : '<div class="insp-row"><span>弹药自动补给</span><b><span class="status-dot warn"></span>已关闭</b></div>'}<div class="muted small">物流机器人会从 25 格内供电指令中心覆盖的供货箱/储存箱自动补弹（目标 ${e.type === 'artillery-turret' ? 6 : 20} 组）。自动补给由物流机器人执行，需要指令中心装入物流机器人。</div><div class="insp-btns"><button class="btn sm ${(e.autoResupply !== false) ? 'danger-ghost' : 'primary'}" data-act="toggle-auto-resupply">${(e.autoResupply !== false) ? '关闭自动补给' : '开启自动补给'}</button></div><div class="inv-section-title">备用弹匣</div>${invChips(e.inv, '没有备用弹匣，可用机械臂送入，或在下方直接存入。')}<div class="muted small">自动攻击射程内最近的虫族；每发消耗当前弹匣 1 发子弹，打空后自动装填备用弹匣。火炮炮塔可远程轰击虫巢。右键可拆除回收。</div>`;
+    html += `<div class="insp-section">${body}</div>${t.laser || t.flame ? '' : storageTransferHTML(e, '可存入适配的弹匣（普通、穿甲、铀弹匣或火炮弹药）。')}${circuitPresetHTML(e, def)}`;
   }
   // 电路组合器
   else if (def.circuitOut) {
@@ -2002,15 +2168,21 @@ function renderInspector() {
     html += stateSignalsHTML(e);
   }
   else if (def.lamp) {
-    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${e.lit ? '<span class="status-dot on"></span>点亮' : '<span class="status-dot"></span>熄灭'}</b></div><div class="insp-field"><span>备注文字</span><input data-field="label" value="${escapeHTML(e.label || '')}" placeholder="只显示在检视面板"></div>${stateSignalsHTML(e)}<div class="muted small">接入有正数信号的电路网络时自动发光，夜晚提供照明。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${e.lit ? '<span class="status-dot on"></span>点亮' : '<span class="status-dot"></span>熄灭'}</b></div>${e.circuitPreset === 'indicator' ? `<div class="insp-row"><span>库存指示</span><b>${escapeHTML(ITEMS[e.presetItem]?.name || e.presetItem)} ${e.stockCount ?? 0} ${e.presetMode === 'above' ? '≥' : '<'} ${e.presetValue ?? 10} → ${e.lit ? '点亮' : '熄灭'}</b></div>` : ''}<div class="insp-field"><span>备注文字</span><input data-field="label" value="${escapeHTML(e.label || '')}" placeholder="只显示在检视面板"></div>${stateSignalsHTML(e)}<div class="muted small">接入有正数信号的电路网络时自动发光，夜晚提供照明。</div></div>${circuitPresetHTML(e, def)}`;
   }
   else if (def.railStop) {
     html += `<div class="insp-section"><div class="insp-field"><span>车站名</span><input data-field="stationName" value="${escapeHTML(e.stationName || '')}" maxlength="20"></div><div class="muted small">列车会在所有火车站之间按建造顺序循环停靠；到达后停靠 6 秒，让机械臂装卸货厢。车站需要紧邻铁轨。</div></div>`;
   }
   else if (e.type === 'train') {
-    const stateName = e.state === 'moving' ? '行驶中' : e.state === 'loading' ? '正在车站装卸（6 秒）' : ((e.fuel || 0) > 0 ? '等待发车' : '缺少燃料，已停车');
+    const stateName = e.state === 'moving' ? '行驶中' : e.state === 'loading' ? (e.dispatchMode === 'hold' ? '站内等待（手动发车）' : '正在车站装卸（等待装货阈值/6 秒）') : ((e.fuel || 0) > 0 ? '等待发车' : '缺少燃料，已停车');
     const curSt = e.stationId && st.entities[e.stationId] ? st.entities[e.stationId].stationName : '—';
-    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${stateName}</b></div><div class="insp-row"><span>当前/上一站</span><b>${escapeHTML(curSt)}</b></div><div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e, true)}<div class="muted small">列车消耗燃料行驶，速度 3 格/秒。把铁轨铺成连续线路，旁边放火车站，再用机械臂对准车头/货厢所在的格子装卸。</div></div>`;
+    const cargoNow = e.cars ? e.cars.reduce((s, car) => s + Object.values(car.inv || {}).reduce((a, v) => a + (v || 0), 0), 0) : 0;
+    const stats = e.cargoStats || { trips: 0, loaded: 0, unloaded: 0 };
+    const mode = e.dispatchMode || 'auto';
+    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${stateName}</b></div><div class="insp-row"><span>当前/上一站</span><b>${escapeHTML(curSt)}</b></div><div class="insp-row"><span>调度模式</span><b>${mode === 'hold' ? '站内等待（不自动发车）' : '自动调度'}</b></div><div class="insp-row"><span>货厢当前载货</span><b>${cargoNow} 件 · 发车阈值 ≥ ${e.minLoad || 0}</b></div><div class="insp-row"><span>货运统计</span><b>${stats.trips} 趟 · 装货 ${stats.loaded} / 卸货 ${stats.unloaded} 件</b></div><div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e, true)}
+      <div class="insp-btn-row"><button class="btn sm" data-act="train-mode" data-mode="auto">自动调度</button><button class="btn sm" data-act="train-mode" data-mode="hold">站内等待</button><button class="btn sm accent" data-act="train-depart">立即发车</button></div>
+      <div class="cond-row"><span class="muted small">满载阈值</span><input id="trainMinLoadInput" type="number" min="0" max="5000" value="${e.minLoad || 0}" style="width:82px"><button class="btn sm" data-act="train-minload">设置阈值</button></div>
+      <div class="muted small">列车消耗燃料行驶，速度 3 格/秒。默认停站 6 秒后自动发车；设置满载阈值后，货厢总载货达到阈值才发车；切换“站内等待”可让列车一直停靠，适合精确装卸。</div></div>`;
     e.cars.forEach((car, i) => {
       html += `<div class="insp-section"><div class="insp-section-title">${car.km === 'loco' ? '车头' : `货厢 ${i}`}</div>${invChips(car.inv, '空')}</div>`;
     });
@@ -2024,15 +2196,29 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>供电范围</span><b>${def.pole.wire} 格</b></div><div class="muted small">范围内所有用电建筑自动接入这台电线杆所在的电网；相邻电线杆之间距离不超过两者较小供电范围时自动连线。</div></div>`;
   }
   else if (e.type === 'radar') {
-    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${(e.sat ?? 0) > 0.05 ? '扫描中' : '未通电'}</b></div><div class="muted small">雷达持续旋转警戒 20 格范围，耗电 90 千瓦。</div></div>`;
+    const scanLeft = Math.max(0, e.fogTimer ?? 0);
+    const total = W * H;
+    let seen = 0;
+    if (st.fog && st.fog.length) for (let i = 0; i < st.fog.length; i++) if (st.fog[i]) seen++;
+    const oreNames = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿', 6: '原油', 7: '树木', 8: '鱼群' };
+    const r = 96, totals = {};
+    if (st.map?.ore && st.map?.oreAmt) {
+      const x0 = Math.max(0, e.x - r), x1 = Math.min(W - 1, e.x + r), y0 = Math.max(0, e.y - r), y1 = Math.min(H - 1, e.y + r);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * W + x, o = st.map.ore[i];
+        if (o >= 1 && o <= 5 && st.map.oreAmt[i] > 0) totals[o] = (totals[o] || 0) + st.map.oreAmt[i];
+      }
+    }
+    const oreHtml = Object.entries(totals).map(([o, amt]) => `<span class="inv-chip"><span>${oreNames[o] || '矿'}</span><b>${Math.round(amt).toLocaleString()}</b></span>`).join('');
+    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${(e.sat ?? 0) > 0.05 ? '<span class="status-dot on"></span>勘探扫描中' : '<span class="status-dot warn"></span>未通电'}</b></div><div class="insp-row"><span>下次扫描</span><b>${(e.sat ?? 0) > 0.05 ? scanLeft.toFixed(1) + ' 秒后' : '—'}</b></div><div class="insp-row"><span>扫描范围</span><b>以雷达为中心 193 × 193 格</b></div><div class="insp-row"><span>星球已探明</span><b>${seen} / ${total} 格（${(seen / total * 100).toFixed(1)}%）</b></div>${progressHTML(seen / total * 100, 'blue')}<div class="insp-section-title">扫描范围内矿区储量</div><div class="inv-chips">${oreHtml || '<span class="muted small">范围内没有探测到常规矿脉</span>'}</div><div class="muted small">雷达持续旋转警戒，耗电 300 千瓦；每次扫描揭开 193×193 格迷雾并更新矿产储量统计。</div></div>`;
   }
   else if (def.powerSwitch) {
     const on = e.enabled !== false;
-    html += `<div class="insp-section"><div class="insp-row"><span>开关状态</span><b>${on ? '<span class="status-dot on"></span>闭合（通电）' : '<span class="status-dot warn"></span>断开（断电）'}</b></div><div class="insp-btns"><button class="btn sm ${on ? 'danger-ghost' : 'primary'}" data-act="toggle-enable">${on ? '断开开关' : '闭合开关'}</button></div><div class="muted small">断开后，靠近这台电源开关 1.5 格内的用电设备会停止供电；重新闭合即可恢复。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>开关状态</span><b>${on ? '<span class="status-dot on"></span>闭合（通电）' : '<span class="status-dot warn"></span>断开（断电）'}</b></div><div class="insp-btns"><button class="btn sm ${on ? 'danger-ghost' : 'primary'}" data-act="toggle-enable">${on ? '断开开关' : '闭合开关'}</button></div><div class="muted small">断开后，靠近这台电源开关 1.5 格内的用电设备会停止供电；重新闭合即可恢复。</div></div>${circuitPresetHTML(e, def)}`;
   }
   else if (def.gate) {
     const on = e.enabled !== false;
-    html += `<div class="insp-section"><div class="insp-row"><span>大门状态</span><b>${e.open ? '<span class="status-dot on"></span>已打开（有人靠近）' : (on ? '关闭' : '已锁定关闭')}</b></div><div class="insp-btns"><button class="btn sm ${on ? 'danger-ghost' : 'primary'}" data-act="toggle-enable">${on ? '锁定关闭' : '解除锁定'}</button></div><div class="muted small">大门会在玩家靠近 2.4 格时自动打开，离开后关闭；锁定后保持关闭。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>大门状态</span><b>${e.open ? '<span class="status-dot on"></span>已打开（有人靠近）' : (on ? '关闭' : '已锁定关闭')}</b></div><div class="insp-btns"><button class="btn sm ${on ? 'danger-ghost' : 'primary'}" data-act="toggle-enable">${on ? '锁定关闭' : '解除锁定'}</button></div><div class="muted small">大门会在玩家靠近 2.4 格时自动打开，离开后关闭；锁定后保持关闭。</div></div>${circuitPresetHTML(e, def)}`;
   }
   else if (def.speaker) {
     const sig = st.signals?.[e.id] || {};
@@ -2055,6 +2241,35 @@ function renderInspector() {
   ib.innerHTML = html;
   hydrateIcons(ib);
   restoreScrollState(ib, keepScroll);
+}
+function circuitPresetHTML(e, def) {
+  const p = e.circuitPreset || 'none';
+  const canIndicator = !!def.lamp;
+  const curItem = e.presetItem || 'iron-plate';
+  const curMode = e.presetMode || 'below';
+  const curValue = e.presetValue ?? (p === 'indicator' ? 10 : 50);
+  const itemOpts = SIGNAL_ITEMS.filter(i => i.stack > 0).map(i => `<option value="${i.id}" ${curItem === i.id ? 'selected' : ''}>${escapeHTML(i.name)}</option>`).join('');
+  let body = '';
+  if (p === 'auto-switch') {
+    const period = Math.max(0.5, Number(e.presetPeriod) || 2);
+    const on = (Math.floor((G.state?.time || 0) / period) % 2) === 0;
+    body = `<div class="cond-row"><span class="muted small">周期</span><input type="number" data-field="presetPeriod" min="0.5" max="60" step="0.5" value="${period}" style="width:68px"><span class="muted small">秒（当前 ${on ? '<b style="color:#7ee08a">开启</b>' : '<b style="color:#ff9a6a">关闭</b>'}）</span></div>`;
+  } else if (p === 'stock' || p === 'indicator') {
+    body = `<div class="cond-row" style="grid-template-columns:1fr 1fr"><select id="presetItemSelect">${itemOpts}</select><select id="presetModeSelect"><option value="below" ${curMode === 'below' ? 'selected' : ''}>低于阈值时${p === 'indicator' ? '点亮' : '开启'}</option><option value="above" ${curMode === 'above' ? 'selected' : ''}>高于阈值时${p === 'indicator' ? '点亮' : '开启'}</option></select></div>
+      <div class="cond-row" style="grid-template-columns:1fr auto"><input id="presetValueInput" type="number" min="0" step="1" value="${curValue}" placeholder="阈值"><button class="btn sm accent" data-act="circuit-preset-apply" data-preset="${p}">应用阈值</button></div>
+      <div class="muted small">附近 4 格箱子/机器内当前库存：<b>${e.stockCount ?? 0}</b> 个 ${escapeHTML(ITEMS[curItem]?.name || curItem)}</div>`;
+  }
+  return `<div class="insp-section circuit-preset-box"><div class="insp-section-title">快捷电路模块（免接线）</div>
+    <div class="insp-btns wrap">
+      <button class="btn sm ${p === 'auto-switch' ? 'primary' : ''}" data-act="circuit-preset" data-preset="auto-switch">自动开关</button>
+      <button class="btn sm ${p === 'stock' ? 'primary' : ''}" data-act="circuit-preset" data-preset="stock">库存阈值控制</button>
+      ${canIndicator ? `<button class="btn sm ${p === 'indicator' ? 'primary' : ''}" data-act="circuit-preset" data-preset="indicator">灯光指示</button>` : ''}
+      ${p !== 'none' ? '<button class="btn sm danger-ghost" data-act="circuit-preset" data-preset="none">关闭模块</button>' : ''}
+    </div>
+    <div class="muted small">当前：${p === 'auto-switch' ? '自动开关（周期启停）' : p === 'stock' ? '库存阈值控制' : p === 'indicator' ? '灯光指示' : '未启用'}</div>
+    ${body}
+    <div class="muted small">快捷模块无需红/绿线即可独立运行；需要把库存数量接入组合器网络时仍可使用红/绿线。</div>
+  </div>`;
 }
 function stateSignalsHTML(e) {
   const sig = G.state?.signals?.[e.id];
@@ -2098,6 +2313,29 @@ function initInspectorEvents() {
     else if (act === 'build-ghost') { action({ type: 'build-ghost', x: ent.x, y: ent.y }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'remove-here') { action({ type: 'remove', x: ent.x, y: ent.y }); closeInspector(); }
     else if (act === 'toggle-enable') { action({ type: 'patch', x: ent.x, y: ent.y, field: 'enabled', value: !(ent.enabled !== false) }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'circuit-preset') {
+      const preset = btn.dataset.preset;
+      if (preset === 'auto-switch' || preset === 'none') action({ type: 'apply-circuit-preset', x: ent.x, y: ent.y, preset });
+      else {
+        const item = $('presetItemSelect')?.value;
+        const mode = $('presetModeSelect')?.value;
+        const value = Number($('presetValueInput')?.value);
+        action({ type: 'apply-circuit-preset', x: ent.x, y: ent.y, preset, item, mode, value });
+      }
+      G.lastInspector = 0; setTimeout(renderInspector, 180);
+    }
+    else if (act === 'circuit-preset-apply') {
+      const preset = btn.dataset.preset;
+      const item = $('presetItemSelect')?.value;
+      const mode = $('presetModeSelect')?.value;
+      const value = Number($('presetValueInput')?.value);
+      action({ type: 'apply-circuit-preset', x: ent.x, y: ent.y, preset, item, mode, value });
+      G.lastInspector = 0; setTimeout(renderInspector, 180);
+    }
+    else if (act === 'toggle-auto-resupply') { action({ type: 'patch', x: ent.x, y: ent.y, field: 'autoResupply', value: !(ent.autoResupply !== false) }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'train-mode') { action({ type: 'train-dispatch', id: ent.id, mode: btn.dataset.mode }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
+    else if (act === 'train-depart') { action({ type: 'train-dispatch', id: ent.id, depart: true }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
+    else if (act === 'train-minload') { action({ type: 'train-dispatch', id: ent.id, minLoad: Number($('trainMinLoadInput')?.value) || 0 }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
     else if (act === 'remove-train') { action({ type: 'remove-id', id: ent.id }); closeInspector(); }
     else if (act === 'add-request') {
       const item = $('reqItemSelect')?.value, count = Number($('reqCountInput')?.value) || 0;
@@ -2373,6 +2611,53 @@ function trackerCardHTML(task, entry, trackedId) {
     <div class="quest-actions">${actions}</div>
   </div>`;
 }
+function syncQuestTrackerDrawer() {
+  const el = $('questTracker'), btn = $('questTrackerToggle');
+  if (!el) return;
+  const expanded = !!G.trackerExpanded;
+  el.classList.toggle('collapsed', !expanded);
+  if (btn) {
+    btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    btn.title = expanded ? '收起任务列表' : '展开完整任务列表';
+  }
+  const chev = el.querySelector('.tracker-chev');
+  if (chev) chev.textContent = expanded ? '⌃' : '⌄';
+}
+function updateTrackerSummary(ordered, entries, tracked) {
+  const sum = $('questTrackerSummary');
+  if (!sum) return;
+  const active = ordered.filter(t => entries[t.id]?.status === 'active' || entries[t.id]?.status === 'claimable');
+  const ready = active.filter(t => entries[t.id]?.status === 'claimable').length;
+  const focus = active.find(t => t.id === tracked) || active[0];
+  if (!focus) { sum.textContent = '暂无进行中的任务'; return; }
+  const entry = entries[focus.id] || {}, p = entry.progress ?? 0, target = entry.target ?? taskTarget(focus);
+  const more = active.length > 1 ? ` 等 ${active.length} 项` : '';
+  sum.textContent = `${ready ? `可领取 ${ready} 项 · ` : ''}${focus.name} ${p}/${target}${more}`;
+  sum.title = sum.textContent;
+}
+function layoutQuestTracker(force = false) {
+  if (!G.mobileUi || !G.joined) return;
+  const now = performance.now();
+  if (!force && now - G._lastTrackerLayout < 300) return;
+  G._lastTrackerLayout = now;
+  const dock = $('rightDock'), bottomArea = $('bottomArea'), tracker = $('questTracker');
+  if (!dock || !bottomArea || !tracker) return;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 390;
+  const br = bottomArea.getBoundingClientRect();
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;left:-9999px;bottom:0;height:env(safe-area-inset-bottom,0px);pointer-events:none;visibility:hidden';
+  document.body.appendChild(probe);
+  const safeBottom = Math.max(0, probe.getBoundingClientRect().height || 0);
+  probe.remove();
+  const dockBottom = Math.max(6 + safeBottom, Math.ceil(vh - br.top + 8));
+  const top = Math.max(36, Math.ceil(dock.getBoundingClientRect().top));
+  const maxH = Math.max(112, vh - dockBottom - top);
+  dock.style.bottom = `${dockBottom}px`;
+  dock.style.setProperty('--tracker-dock-bottom', `${dockBottom}px`);
+  dock.style.setProperty('--tracker-avail-h', `${maxH}px`);
+  tracker.style.setProperty('--tracker-avail-h', `${maxH}px`);
+  document.documentElement.style.setProperty('--safe-bottom', `${safeBottom}px`);
+}
 function renderQuestTracker() {
   const el = $('questTracker'), bodyEl = $('questTrackerBody');
   if (!el || !bodyEl) return;
@@ -2384,14 +2669,18 @@ function renderQuestTracker() {
   el.classList.remove('hidden');
   const tracked = tk.tracked;
   const ordered = [...list].sort((a, b) => (b.id === tracked ? 1 : 0) - (a.id === tracked ? 1 : 0) || a.order - b.order);
+  updateTrackerSummary(ordered, entries, tracked);
+  syncQuestTrackerDrawer();
   const sig = JSON.stringify([tracked, ordered.map(t => [t.id, entries[t.id].status])]);
   if (sig !== G._trackerSig) {
     G._trackerSig = sig;
     bodyEl.innerHTML = ordered.map(t => trackerCardHTML(t, entries[t.id], tracked)).join('');
     hydrateIcons(bodyEl);
+    layoutQuestTracker(true);
     return;
   }
   refreshTaskProgressDom(bodyEl, false);
+  layoutQuestTracker();
 }
 function refreshTaskProgressDom(root, allowRebuild) {
   if (!root || !G.state) return;
@@ -2905,11 +3194,97 @@ function triggerMetClient(t) {
   if (tr.type === 'send-item-to-orbit') return (st.minedEntities?.['orbit:' + tr.item] || 0) >= (tr.count || 1);
   return false;
 }
+function bpFavSet() {
+  try { return new Set(JSON.parse(localStorage.getItem('sf_bp_favs') || '[]')); } catch (e) { return new Set(); }
+}
+function bpToggleFav(key) {
+  const set = bpFavSet();
+  if (set.has(key)) set.delete(key); else set.add(key);
+  try { localStorage.setItem('sf_bp_favs', JSON.stringify([...set])); } catch (e) { /* ignore */ }
+}
+function bpRecentList() {
+  try { const a = JSON.parse(localStorage.getItem('sf_bp_recent') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+function bpTouchRecent(key) {
+  const list = bpRecentList().filter(k => k !== key);
+  list.unshift(key);
+  try { localStorage.setItem('sf_bp_recent', JSON.stringify(list.slice(0, 24))); } catch (e) { /* ignore */ }
+}
+function bpCatalogRecords() { return G._bpCatalog?.records || []; }
+async function ensureBpCatalog() {
+  if (G._bpCatalog || G._bpCatalogLoading) return;
+  G._bpCatalogLoading = true;
+  try {
+    const r = await fetch('data/blueprint-library.json', { cache: 'no-cache' });
+    if (r.ok) G._bpCatalog = await r.json();
+  } catch (e) { console.warn('load blueprint library failed', e); }
+  finally {
+    G._bpCatalogLoading = false;
+    if (G.modal === 'blueprints' && G.bpTab === 'library') { renderBlueprintsModal($('modalBody')); hydrateIcons($('modalBody')); }
+  }
+}
 function renderBlueprintsModal(body) {
   const st = G.state, bps = Object.values(st.blueprints || {});
-  const list = bps.length ? `<div class="bp-list">${bps.map(bp => `<div class="bp-card"><canvas class="bp-preview" data-bp-preview="${bp.id}" width="440" height="192"></canvas><div class="bp-name">${escapeHTML(bp.name)}</div><div class="bp-meta">${bp.w} × ${bp.h} 格 · ${bp.entities.length} 个建筑</div><div class="bp-actions"><button class="btn sm primary" data-bp-place="${bp.id}">放置蓝图</button><button class="btn sm" data-bp-instant="${bp.id}">直接建造</button><button class="btn sm" data-bp-share="${bp.id}">分享码</button><button class="btn sm danger-ghost" data-bp-delete="${bp.id}">删除</button></div></div>`).join('')}</div>` : '<div class="empty-note">蓝图库是空的。点击上方“框选保存蓝图”，在游戏里拖出一个矩形即可保存；也可以输入别人分享的蓝图码导入。</div>';
+  const favs = bpFavSet(), recents = bpRecentList();
+  const tab = G.bpTab || 'mine';
+  const filter = G.bpFilter || 'all';
+  const tabsHTML = `<div class="modal-tabs bp-tabs">
+    <button class="modal-tab ${tab === 'mine' ? 'active' : ''}" data-bp-tab="mine">我的蓝图 (${bps.length})</button>
+    <button class="modal-tab ${tab === 'library' ? 'active' : ''}" data-bp-tab="library">官方蓝图库 (${bpCatalogRecords().length || '48'})</button>
+    <span class="bp-tab-spacer"></span>
+    <button class="modal-tab ${filter === 'all' ? 'active' : ''}" data-bp-filter="all">全部</button>
+    <button class="modal-tab ${filter === 'fav' ? 'active' : ''}" data-bp-filter="fav">★ 收藏</button>
+    <button class="modal-tab ${filter === 'recent' ? 'active' : ''}" data-bp-filter="recent">最近使用</button>
+  </div>`;
+  let list = '';
+  if (tab === 'mine') {
+    let items = bps.map(bp => {
+      const key = 'own:' + bp.name, fav = favs.has(key), recent = recents.includes(key);
+      return `<div class="bp-card ${fav ? 'fav' : ''}">
+        <canvas class="bp-preview" data-bp-preview="${bp.id}" width="440" height="192"></canvas>
+        <div class="bp-name">${fav ? '★ ' : ''}${escapeHTML(bp.name)}${recent ? ' <span class="bp-recent-tag">最近</span>' : ''}</div>
+        <div class="bp-meta">${bp.w} × ${bp.h} 格 · ${bp.entities.length} 个建筑</div>
+        <div class="bp-actions">
+          <button class="btn sm primary" data-bp-place="${bp.id}">放置蓝图</button>
+          <button class="btn sm" data-bp-instant="${bp.id}">直接建造</button>
+          <button class="btn sm" data-bp-auto="${bp.id}">自动施工</button>
+          <button class="btn sm" data-bp-fav="${escapeHTML(key)}" data-bp-fav-kind="own">${fav ? '★ 已收藏' : '☆ 收藏'}</button>
+          <button class="btn sm" data-bp-share="${bp.id}">分享码</button>
+          <button class="btn sm danger-ghost" data-bp-delete="${bp.id}">删除</button>
+        </div>
+      </div>`;
+    });
+    if (filter === 'fav') items = items.filter(s => s.includes('bp-card fav'));
+    if (filter === 'recent') items = items.filter(s => s.includes('bp-recent-tag'));
+    list = items.length ? `<div class="bp-list">${items.join('')}</div>` : `<div class="empty-note">${filter === 'all' ? '蓝图库是空的。点击上方“框选保存蓝图”，在游戏里拖出一个矩形即可保存；也可以输入别人分享的蓝图码导入，或切到“官方蓝图库”一键导入。' : '这个筛选条件下还没有蓝图。'}</div>`;
+  } else {
+    ensureBpCatalog();
+    let records = bpCatalogRecords();
+    if (!G._bpCatalog) {
+      list = '<div class="empty-note">正在加载官方蓝图库…</div>';
+    } else {
+      if (filter === 'fav') records = records.filter(r => favs.has('cat:' + r.id));
+      else if (filter === 'recent') records = records.filter(r => recents.includes('cat:' + r.id)).sort((a, b) => recents.indexOf('cat:' + a.id) - recents.indexOf('cat:' + b.id));
+      else if (filter !== 'all' && ['前期', '中期', '后期'].includes(filter)) records = records.filter(r => r.stage === filter);
+      list = records.length ? `<div class="bp-list">${records.map(r => {
+        const key = 'cat:' + r.id, fav = favs.has(key), recent = recents.includes(key);
+        return `<div class="bp-card ${fav ? 'fav' : ''}">
+          <canvas class="bp-preview" data-bp-catalog="${escapeHTML(r.id)}" width="440" height="192"></canvas>
+          <div class="bp-name">${fav ? '★ ' : ''}${escapeHTML(r.name)}${recent ? ' <span class="bp-recent-tag">最近</span>' : ''}</div>
+          <div class="bp-meta">${escapeHTML(r.stage || '')} · ${r.w} × ${r.h} 格 · ${r.bp?.entities?.length || 0} 个建筑</div>
+          <div class="bp-meta bp-summary">${escapeHTML(r.summary || '')}</div>
+          <div class="bp-actions">
+            <button class="btn sm primary" data-bp-import-current="${escapeHTML(r.id)}">一键导入当前存档</button>
+            <button class="btn sm" data-bp-fav="${escapeHTML(key)}" data-bp-fav-kind="cat">${fav ? '★ 已收藏' : '☆ 收藏'}</button>
+          </div>
+        </div>`;
+      }).join('')}</div>` : '<div class="empty-note">这个筛选条件下没有官方蓝图。</div>';
+    }
+  }
+  const stageRow = tab === 'library' ? `<div class="bp-stage-row">${['all', '前期', '中期', '后期'].map(s => `<button class="btn sm ${filter === s ? 'primary' : ''}" data-bp-filter="${s}">${s === 'all' ? '全部阶段' : s}</button>`).join('')}</div>` : '';
   body.innerHTML = `<div class="bp-share-row"><input id="bpCodeInput" maxlength="19" placeholder="输入别人的蓝图码，如 abcd-efgh-ijkl-mnop" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><button class="btn accent" data-bp-import>导入蓝图码</button></div>
-    <div class="bp-help"><b>蓝图玩法：</b>点击“框选保存蓝图”后在游戏画面按住左键拖出矩形，松手即可把范围内所有建筑保存成共享蓝图。回到这里点击“放置蓝图”，在空地上左键放置会生成蓝图幽灵，通电的机器人指令中心会派建设机器人从物流供货箱/储存箱取材料自动建造；按住 Shift 左键或点“直接建造”则改为从自己背包立即扣材料建造。<br><b>提示：</b>蓝图会复制传送带方向、机器配方、电路组合器参数、物流需求箱设置。点蓝图卡片上的“分享码”可以生成 16 位蓝图码发给别人，对方离线也能输入导入。</div>
+    ${tabsHTML}${stageRow}
+    <div class="bp-help"><b>蓝图玩法：</b>点击“框选保存蓝图”后在游戏画面按住左键拖出矩形，松手即可把范围内所有建筑保存成共享蓝图。回到这里点击“放置蓝图”，在空地上左键放置会生成蓝图幽灵，通电的机器人指令中心会派建设机器人从物流供货箱/储存箱取材料自动建造；“自动施工”会让蓝图机器人在基地附近自动选址开工并给出缺料清单；按住 Shift 左键或点“直接建造”则改为从自己背包立即扣材料建造。<br><b>提示：</b>“官方蓝图库”内置 48 张前中后期蓝图，可收藏、查看最近使用并一键导入当前存档；分享码带版本与校验，旧版码会给出兼容提示。</div>
     <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap"><button class="btn primary" data-bp-capture>框选保存蓝图</button><button class="btn" id="bpCloseModal">返回游戏</button></div>${list}`;
   $('bpCloseModal')?.addEventListener('click', closeModal);
   const bpCodeInput = $('bpCodeInput');
@@ -2917,6 +3292,7 @@ function renderBlueprintsModal(body) {
     bpCodeInput.addEventListener('blur', () => { bpCodeInput.value = sanitizeShareCode(bpCodeInput.value); });
     bpCodeInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); importBlueprintCodeFromInput(); } });
   }
+  drawAllBlueprintPreviews();
 }
 const _bpIconCanvasCache = new Map();
 function bpItemIconCanvas(itemId) {
@@ -2953,8 +3329,53 @@ function drawBlueprintPreview(canvas, bp) {
     }
   }
 }
+function startBlueprintAuto(id) {
+  const bp = G.state?.blueprints?.[id];
+  if (!bp) { toast('蓝图不存在', 'warn'); return; }
+  bpTouchRecent('own:' + bp.name);
+  action({ type: 'auto-build-blueprint', id: bp.id });
+  playSound('click');
+  closeModal();
+  clearSelection();
+}
 function drawAllBlueprintPreviews() {
   document.querySelectorAll('canvas[data-bp-preview]').forEach(c => { const bp = G.state.blueprints?.[c.dataset.bpPreview]; if (bp) drawBlueprintPreview(c, bp); });
+  document.querySelectorAll('canvas[data-bp-catalog]').forEach(c => {
+    const rec = bpCatalogRecords().find(r => r.id === c.dataset.bpCatalog);
+    if (rec) drawBlueprintPreview(c, rec.bp);
+  });
+}
+function collectDiagnosticsText() {
+  const ver = document.querySelector('meta[name="app-version"]')?.content || '未知版本';
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || {};
+  const st = G.state;
+  const mem = performance.memory ? `${(performance.memory.usedJSHeapSize / 1048576).toFixed(1)} MB / ${(performance.memory.jsHeapSizeLimit / 1048576).toFixed(0)} MB` : '未知';
+  const lines = [
+    '【星核工厂 问题反馈】',
+    `版本：${ver}`,
+    `时间：${new Date().toLocaleString()}`,
+    `设备：${navigator.platform || '未知'} · ${navigator.userAgent}`,
+    `屏幕：${window.screen?.width || 0}×${window.screen?.height || 0} @${window.devicePixelRatio || 1}x · 窗口 ${window.innerWidth}×${window.innerHeight} · 方向 ${Math.abs(window.orientation || 0) === 90 ? '横屏' : '竖屏'}`,
+    `系统语言：${navigator.language || '未知'} · 在线：${navigator.onLine ? '是' : '否'}`,
+    `网络：${conn.effectiveType || '未知'} · 下行 ${conn.downlink ?? '未知'} Mbps · RTT ${conn.rtt ?? '未知'} ms · 联机模式 ${G.netMode || (G.p2p ? 'P2P' : '本地/服务器')}`,
+    `性能：FPS ${Math.round(G.fps || 0)} · 画质 ${localStorage.getItem('sf_quality') || 'high'} · HUD ${G.hudTier || 'standard'} · 内存 ${mem}`,
+    `存档：${st ? `建筑 ${Object.keys(st.entities || {}).length} · 机器人 ${(st.bots || []).length} · 敌人 ${(st.enemies || []).length} · 玩家 ${Object.keys(st.players || {}).length}` : '未进入游戏'}`,
+    '问题描述：（请在这里补充你遇到的问题、操作步骤和期望结果）'
+  ];
+  return lines.join('\n');
+}
+function copyTextFallback(text, okMsg) {
+  const done = () => toast(okMsg || '已复制', 'good');
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      const ok = document.execCommand('copy'); ta.remove();
+      if (ok) done(); else toast('复制失败，请长按文本框手动复制', 'warn');
+    } catch (e) { toast('复制失败，请长按文本框手动复制', 'warn'); }
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(fallback);
+  else fallback();
 }
 function renderHelpModal(body) {
   body.innerHTML = `<div class="help-grid">
@@ -3003,6 +3424,14 @@ function renderHelpModal(body) {
       <li><b>存档码与蓝图码：</b>大厅存档卡片点“存档码”会生成 16 位小写英文数字码（格式 xxxx-xxxx-xxxx-xxxx）；朋友在大厅输入存档码即可把完整存档导入到自己本机。蓝图库每张蓝图卡片点“分享码”可生成蓝图码，别人在蓝图库输入即可导入单个蓝图。分享码保存在公共免费 JSON 存储，分享者离线时也能读取。</li>
       <li><b>同名角色：</b>同名角色再次进入会接管上次的背包与位置。</li>
     </ul>
+    <div class="help-card"><h4>画质与性能 / 问题反馈</h4><ul>
+      <li><b>画质档位：</b>低画质会关闭烟雾、传送带滚动箭头与机器旋转/火焰闪烁动画，大地图只绘制视口内的实体，适合长时间游玩或低配手机；高画质保留完整动画。</li>
+      <li><b>自动保存：</b>房间每 8 秒自动保存；超过 24KB 的存档自动 gzip 压缩落盘，读取时自动识别，无需手动迁移。</li>
+      <li><b>问题反馈：</b>复制下方诊断信息并附上问题描述发给开发者即可定位问题（不含账号密码）。</li>
+    </ul>
+    <div class="cond-row" style="grid-template-columns:1fr auto"><select id="qualitySelect"><option value="high" ${(localStorage.getItem('sf_quality') || 'high') !== 'low' ? 'selected' : ''}>高画质（完整动画）</option><option value="low" ${localStorage.getItem('sf_quality') === 'low' ? 'selected' : ''}>低画质（关闭烟雾/动画）</option></select><button class="btn sm" id="copyDiagBtn">一键复制设备/版本/网络信息</button></div>
+    <textarea id="feedbackText" class="sm-input" rows="4" readonly placeholder="点击“生成反馈信息”后会在这里显示诊断文本"></textarea>
+    <div class="insp-btns"><button class="btn sm accent" id="fillFeedbackBtn">生成反馈信息</button></div></div>
     <div style="display:flex;gap:14px;align-items:center;margin-top:10px;flex-wrap:wrap">
       <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6"><input type="checkbox" id="soundToggle" ${G.soundOn ? 'checked' : ''}> 开启音效</label>
       <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6">音量 <input type="range" id="soundRange" min="0" max="1" step="0.05" value="${G.soundVolume}" style="width:120px;padding:0"></label>
@@ -3024,6 +3453,14 @@ function initModalEvents() {
       return;
     }
     const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'copyDiagBtn' || b.id === 'fillFeedbackBtn') {
+      const text = collectDiagnosticsText();
+      const ta = $('feedbackText');
+      if (ta) { ta.value = text; ta.focus(); ta.select(); }
+      if (b.id === 'copyDiagBtn') copyTextFallback(text, '诊断信息已复制，可直接粘贴发给开发者');
+      else toast('已生成反馈信息，可复制后发送给开发者', 'good');
+      return;
+    }
     if (b.dataset.invTab) {
       const next = b.dataset.invTab === 'craft' ? 'craft' : 'backpack';
       if (G.invTab !== next) {
@@ -3104,7 +3541,9 @@ function initModalEvents() {
           if (!count) return;
           action({ type: 'drop-item', item, count });
           playSound('click');
+          // 丢出由房主/服务端结算，渲染两次：一次本机即时反馈，一次覆盖网络延迟后的权威库存
           setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130);
+          setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 420);
         });
       } else {
         action({ type: 'drop-item', item }); playSound('click');
@@ -3134,8 +3573,26 @@ function initModalEvents() {
       closeModal(); clearSelection(); G.buildCapture = true; G.captureStart = null;
       renderBuildItems(); updateHint(); toast('按住左键在场景中拖出矩形，松手保存蓝图', 'good'); return;
     }
-    if (b.dataset.bpPlace) { const bp = G.state.blueprints[b.dataset.bpPlace]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.mode = 'normal'; renderBuildItems(); updateHint(); } return; }
-    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast(isCreative() ? '直接建造模式：左键放置会立刻生成（创造模式不消耗材料）' : '直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
+    if (b.dataset.bpTab) { G.bpTab = b.dataset.bpTab; G.bpFilter = 'all'; renderModal('blueprints'); hydrateIcons(body); return; }
+    if (b.dataset.bpFilter) { G.bpFilter = b.dataset.bpFilter; renderModal('blueprints'); hydrateIcons(body); return; }
+    if (b.dataset.bpFav) { bpToggleFav(b.dataset.bpFav); renderModal('blueprints'); hydrateIcons(body); return; }
+    if (b.dataset.bpImportCurrent) {
+      const rec = bpCatalogRecords().find(r => r.id === b.dataset.bpImportCurrent);
+      if (rec?.bp) {
+        action({ type: 'import-blueprint', blueprint: { name: rec.name, w: rec.bp.w, h: rec.bp.h, entities: rec.bp.entities } });
+        bpTouchRecent('cat:' + rec.id);
+        toast(`《${rec.name}》已一键导入当前存档，可在“我的蓝图”中放置`, 'good');
+        setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons(body); } }, 220);
+      }
+      return;
+    }
+    if (b.dataset.bpAuto) {
+      const bp = G.state.blueprints[b.dataset.bpAuto];
+      if (bp) { startBlueprintAuto(bp.id); }
+      return;
+    }
+    if (b.dataset.bpPlace) { const bp = G.state.blueprints[b.dataset.bpPlace]; if (bp) { bpTouchRecent('own:' + bp.name); closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.mode = 'normal'; renderBuildItems(); updateHint(); } return; }
+    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { bpTouchRecent('own:' + bp.name); closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast(isCreative() ? '直接建造模式：左键放置会立刻生成（创造模式不消耗材料）' : '直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
     if (b.dataset.bpDelete) { action({ type: 'delete-blueprint', id: b.dataset.bpDelete }); setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons(body); } }, 160); return; }
     if (b.dataset.bpShare) { ensureAudio(); shareBlueprintCode(b.dataset.bpShare, b); return; }
     if (b.dataset.bpImport !== undefined) { ensureAudio(); importBlueprintCodeFromInput(); return; }
@@ -3207,6 +3664,13 @@ function initModalEvents() {
   });
   body.addEventListener('change', e => {
     if (e.target.id === 'soundToggle') { G.soundOn = e.target.checked; localStorage.setItem('sf_sound', G.soundOn ? 'on' : 'off'); if (G.soundOn) playSound('click'); }
+    if (e.target.id === 'qualitySelect') {
+      const q = e.target.value === 'low' ? 'low' : 'high';
+      localStorage.setItem('sf_quality', q);
+      G.quality = q;
+      if (G.renderer) G.renderer.lowQuality = q === 'low';
+      toast(q === 'low' ? '已切换到低画质：关闭烟雾与动画' : '已切换到高画质：完整动画', 'good');
+    }
       if (e.target.matches && e.target.matches('select, input[type=checkbox], input[type=radio], input[type=range]')) {
         try { e.target.blur(); } catch (_) { /* ignore */ }
       }
@@ -3261,6 +3725,12 @@ function initMobileUI() {
     const portrait = h > w;
     document.body.classList.toggle('portrait', portrait);
     document.body.classList.toggle('landscape', !portrait);
+    const tier = w < 700 ? 'minimal' : (w < 900 ? 'compact' : 'standard');
+    G.hudTier = tier;
+    document.body.classList.remove('hud-standard', 'hud-compact', 'hud-minimal');
+    document.body.classList.add('hud-' + tier);
+    document.body.dataset.hudTier = tier;
+    layoutQuestTracker(true);
   };
   update();
   window.addEventListener('resize', () => { update(); if (G.bigMapOpen) drawBigMapNow(); });

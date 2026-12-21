@@ -329,6 +329,13 @@ function serializeSave(state) {
   delete out.signals;
   return out;
 }
+const LOCAL_GZ_PREFIX = '__SFGZ__:';
+async function decodeLocalSaveText(text) {
+  if (typeof text === 'string' && text.startsWith(LOCAL_GZ_PREFIX)) {
+    try { return await gunzipB64ToText(text.slice(LOCAL_GZ_PREFIX.length)); } catch (e) { return text; }
+  }
+  return text;
+}
 function writeLocalSave(state) {
   const id = state.saveId;
   if (!id || !safeId(id)) return Promise.resolve();
@@ -336,15 +343,22 @@ function writeLocalSave(state) {
   state.updatedAt = copy.updatedAt;
   const text = JSON.stringify(copy);
   // 串行写队列：退出房间/快速重开时，读取存档一定会等到最近一次写入完成，避免读到空旧存档
-  const task = saveChain.then(() => idbPut(id, text));
+  const task = saveChain.then(async () => {
+    let payload = text;
+    // 存档自动压缩：大于 24KB 的本地存档用 gzip 压缩后写入 IndexedDB，读取时自动解压
+    if (text.length > 24576) {
+      try { const gz = await gzipTextToB64(text); if (gz) payload = LOCAL_GZ_PREFIX + gz; } catch (e) { /* 保持明文 */ }
+    }
+    await idbPut(id, payload);
+  });
   saveChain = task.catch(() => {});
   return task;
 }
 async function loadLocalSave(id) {
   await saveChain.catch(() => {});
-  const text = await idbGet(id);
-  if (!text) return null;
-  let data = JSON.parse(text);
+  const rawText = await idbGet(id);
+  if (!rawText) return null;
+  let data = JSON.parse(await decodeLocalSaveText(rawText));
   const n = WORLD_W * WORLD_H;
   if (data.w !== WORLD_W || data.h !== WORLD_H || !data.map ||
       data.map.terrain?.length !== n || data.map.ore?.length !== n || data.map.oreAmt?.length !== n) {
@@ -405,12 +419,38 @@ export async function importSharedSaveData(raw) {
   return { id: data.saveId, name: data.name };
 }
 
-async function listLocalSaves() {
+export async function renameLocalSave(id, name) {
+  if (!safeId(id)) throw new Error('存档编号无效');
+  const clean = String(name || '').trim().slice(0, 28);
+  if (!clean) throw new Error('存档名称不能为空');
+  await saveChain.catch(() => {});
+  const text = await idbGet(id);
+  if (!text) throw new Error('找不到这个存档');
+  const data = JSON.parse(await decodeLocalSaveText(text));
+  data.name = clean;
+  data.updatedAt = Date.now();
+  await idbPut(id, JSON.stringify(data));
+  return { id, name: clean };
+}
+export async function duplicateLocalSave(id) {
+  if (!safeId(id)) throw new Error('存档编号无效');
+  await saveChain.catch(() => {});
+  const text = await idbGet(id);
+  if (!text) throw new Error('找不到这个存档');
+  const data = JSON.parse(await decodeLocalSaveText(text));
+  const nid = saveIdNew();
+  data.saveId = nid;
+  data.name = (String(data.name || '未命名存档').slice(0, 24) + ' 副本');
+  data.updatedAt = Date.now();
+  await idbPut(nid, JSON.stringify(data));
+  return { id: nid, name: data.name };
+}
+export async function listLocalSaves() {
   await saveChain.catch(() => {});
   const out = [];
   for (const { id, text } of await idbEntries()) {
     try {
-      const data = typeof text === 'string' ? JSON.parse(text) : text;
+      const data = typeof text === 'string' ? JSON.parse(await decodeLocalSaveText(text)) : text;
       out.push({
         id, name: data.name || '未命名存档', seed: data.seed,
         preset: MAP_PRESETS[data.preset] ? data.preset : 'standard', noEnemies: !!data.noEnemies, creative: !!data.creative,
@@ -427,6 +467,13 @@ async function listLocalSaves() {
   return out;
 }
 
+function hasDuplicateAttempt(room, attemptKey, exceptId) {
+  if (!attemptKey) return false;
+  for (const [cid, cl] of room.clients.entries()) {
+    if (cid !== exceptId && cl && cl.attemptKey === attemptKey) return true;
+  }
+  return false;
+}
 function claimPlayer(room, clientId, name, clientKey = '') {
   const state = room.state;
   state.players = state.players || {};
@@ -492,6 +539,9 @@ export class P2PTransport {
     this._peerDone = false; this._relayDone = false;
     this._peerFailMsg = ''; this._relayFailMsg = '';
     this._presenceTimer = null;
+    this.rtt = 0;
+    this._reconnectInfo = null;
+    this._reconnectTimer = null;
     this.clientKey = getClientKey();
   }
 
@@ -517,9 +567,15 @@ export class P2PTransport {
   }
   _startClientPresence() {
     this._stopClientPresence();
-    const beat = () => { if (this.role === 'client') this._clientSendToHost({ t: 'presence' }); };
+    let tick = 0;
+    const beat = () => {
+      if (this.role !== 'client') return;
+      tick++;
+      if (tick % 2 === 1) this._clientSendToHost({ t: 'ping', ts: Date.now() });
+      this._clientSendToHost({ t: 'presence', rtt: Math.round(this.rtt || 0) });
+    };
     beat();
-    this._presenceTimer = setInterval(beat, 4000);
+    this._presenceTimer = setInterval(beat, 1600);
   }
   _stopClientPresence() {
     if (this._presenceTimer) { clearInterval(this._presenceTimer); this._presenceTimer = null; }
@@ -537,6 +593,8 @@ export class P2PTransport {
     switch (msg.t) {
       case 'list-saves': this._emitListSaves(); return;
       case 'delete-save': this._deleteLocalSave(msg.id); return;
+      case 'rename-save': this._renameLocalSave(msg.id, msg.name); return;
+      case 'duplicate-save': this._duplicateLocalSave(msg.id); return;
       case 'create-room': this._hostCreate(msg); return;
       case 'join-room': this._clientJoin(msg); return;
       case 'action':
@@ -574,6 +632,19 @@ export class P2PTransport {
       await idbDelete(id);
       this._emit({ t: 'saves', saves: await listLocalSaves() });
     } catch (e) { this._error('删除存档失败'); }
+  }
+  async _renameLocalSave(id, name) {
+    if (this.room && this.room.saveId === id) { this._error('这个存档正在房间里使用，请先让房主离开房间再重命名'); return; }
+    try {
+      await renameLocalSave(id, name);
+      this._emit({ t: 'saves', saves: await listLocalSaves() });
+    } catch (e) { this._error(e?.message || '重命名存档失败'); }
+  }
+  async _duplicateLocalSave(id) {
+    try {
+      await duplicateLocalSave(id);
+      this._emit({ t: 'saves', saves: await listLocalSaves() });
+    } catch (e) { this._error(e?.message || '复制存档失败'); }
   }
 
   // ── 房主：创建房间 ───────────────────────────────────────
@@ -709,14 +780,16 @@ export class P2PTransport {
       if (msg.t !== 'join-room') return;
       if (String(msg.code || '').trim().toUpperCase() !== room.code) return;
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
+      const attemptKey = String(msg.attemptKey || '').slice(0, 140);
+      if (hasDuplicateAttempt(room, attemptKey, cid)) return; // 同一轮 WebRTC/中继竞速的第二条通道，忽略即可
       const p = claimPlayer(room, cid, name, msg.clientKey);
-      client = { id: cid, name, conn: null, relay: true, lastSeen: Date.now() };
+      client = { id: cid, name, conn: null, relay: true, lastSeen: Date.now(), rtt: 180, snapAt: 0, attemptKey };
       room.clients.set(cid, client);
       room.dirty = true;
       this._relayHostSendPayload(room, cid, {
         t: 'joined', code: room.code, playerId: cid, host: false,
-        roomName: room.state.name, state: exportFullState(room.state), saveId: room.saveId
-      });
+        roomName: room.state.name, state: this._joinStatePayload(room.state), saveId: room.saveId
+      }).then(() => this._sendMapChunks(room, client, payload => this._relayHostSendPayload(room, cid, payload), 35));
       room.pendingEvents.push({ type: 'toast-all', text: `${p.name} 进入了世界` });
       return;
     }
@@ -725,14 +798,14 @@ export class P2PTransport {
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
       case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
-      case 'presence': break;
+      case 'presence': client.rtt = Math.max(0, Math.min(5000, Number(msg.rtt) || 0)); break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
           this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档已保存到房主浏览器' });
         }).catch(() => this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档保存失败' }));
         break;
       case 'leave-room': this._dropRelayClient(room, client.id, true); break;
-      case 'ping': this._relayHostSendPayload(room, client.id, { t: 'pong' }); break;
+      case 'ping': this._relayHostSendPayload(room, client.id, { t: 'pong', ts: msg.ts }); break;
       default: break;
     }
   }
@@ -747,6 +820,34 @@ export class P2PTransport {
     this._saveRoomAsync(room);
   }
 
+  _joinStatePayload(state) {
+    const s = exportFullState(state);
+    // 地图与迷雾拆成 48×48 分块随后下发，先把玩家、实体和 HUD 尽快交给客户端
+    delete s.map; delete s.fog;
+    return s;
+  }
+  async _sendMapChunks(room, client, sendFn, delayMs = 12) {
+    if (!room || room.closed || !client) return;
+    const gen = (client.mapGen || 0) + 1;
+    client.mapGen = gen;
+    const st = room.state, w = st.w, h = st.h, C = 48;
+    const terrain = st.map.terrain, ore = st.map.ore, oreAmt = st.map.oreAmt, fog = st.fog || new Array(w * h).fill(0);
+    const chunks = [];
+    for (let y0 = 0; y0 < h; y0 += C) for (let x0 = 0; x0 < w; x0 += C) {
+      const cw = Math.min(C, w - x0), ch = Math.min(C, h - y0);
+      const t = [], o = [], a = [], f = [];
+      for (let y = y0; y < y0 + ch; y++) {
+        const off = y * w + x0;
+        for (let i = 0; i < cw; i++) { t.push(terrain[off + i]); o.push(ore[off + i]); a.push(oreAmt[off + i]); f.push(fog ? fog[off + i] : 0); }
+      }
+      chunks.push({ x: x0, y: y0, w: cw, h: ch, terrain: t, ore: o, oreAmt: a, fog: f });
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      if (room.closed || this.room !== room || client.mapGen !== gen || !room.clients.has(client.id)) return;
+      await sendFn({ t: 'map-chunk', ...chunks[i], index: i, total: chunks.length, done: i === chunks.length - 1 });
+      if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+    }
+  }
   async _sendJoinedConn(conn, payload) {
     try {
       const gz = await gzipTextToB64(JSON.stringify(payload));
@@ -775,16 +876,18 @@ export class P2PTransport {
       }
       const id = 'u-' + Date.now().toString(36) + '-' + randToken(4);
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
+      const attemptKey = String(msg.attemptKey || '').slice(0, 140);
+      if (hasDuplicateAttempt(room, attemptKey, id)) { try { conn.close(); } catch (e) { /* ignore */ } return; }
       const p = claimPlayer(room, id, name, msg.clientKey);
-      client = { id, name, conn, lastSeen: Date.now() };
+      client = { id, name, conn, lastSeen: Date.now(), rtt: 60, snapAt: 0, attemptKey };
       conn._sfClient = client;
       room.clients.set(id, client);
       room.dirty = true;
-      // 全量状态 3MB+，WebRTC 直传会卡好几秒；先 gzip 压缩再发（通常 ~130KB），地图加载明显更快
+      // 全量状态 3MB+，WebRTC 直传会卡好几秒；先 gzip 压缩再发，地图按分块随后增量补发
       this._sendJoinedConn(conn, {
         t: 'joined', code: room.code, playerId: id, host: false,
-        roomName: room.state.name, state: exportFullState(room.state), saveId: room.saveId
-      });
+        roomName: room.state.name, state: this._joinStatePayload(room.state), saveId: room.saveId
+      }).then(() => this._sendMapChunks(room, client, payload => { connSend(conn, payload); return Promise.resolve(); }, 10));
       room.pendingEvents.push({ type: 'toast-all', text: `${p.name} 进入了世界` });
       return;
     }
@@ -792,14 +895,14 @@ export class P2PTransport {
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
       case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
-      case 'presence': break;
+      case 'presence': client.rtt = Math.max(0, Math.min(5000, Number(msg.rtt) || 0)); break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
           connSend(conn, { t: 'toast', text: '存档已保存到房主浏览器' });
         }).catch(() => connSend(conn, { t: 'toast', text: '存档保存失败' }));
         break;
       case 'leave-room': this._dropRemote(room, conn, true); break;
-      case 'ping': connSend(conn, { t: 'pong' }); break;
+      case 'ping': connSend(conn, { t: 'pong', ts: msg.ts }); break;
       default: break;
     }
   }
@@ -831,7 +934,24 @@ export class P2PTransport {
     if (!room || room.closed) return;
     const p = room.state.players[pid];
     if (!p || p.dead) return;
-    if (movePlayerOrVehicle(room.state, pid, x, y, dir, face, seq)) room.dirty = true;
+    if (movePlayerOrVehicle(room.state, pid, x, y, dir, face, seq)) {
+      room.dirty = true;
+      this._broadcastMove(room, pid, p);
+    }
+  }
+  _broadcastMove(room, pid, p) {
+    if (!room || room.closed || !p) return;
+    const msg = { t: 'move-remote', id: pid, x: p.x, y: p.y, dir: p.dir, face: p.face, seq: p.moveSeq };
+    let raw = null, hasRelay = false;
+    for (const c of room.clients.values()) {
+      if (c.relay) { hasRelay = true; continue; }
+      try { raw = raw || JSON.stringify(msg); c.conn.send(raw); } catch (e) { /* ignore */ }
+    }
+    const now = Date.now();
+    if (hasRelay && now - (room.lastMoveRelayAt || 0) >= 110) {
+      room.lastMoveRelayAt = now;
+      this._relayHostSendRaw(room, { from: 'host', payload: msg });
+    }
   }
   _hostSaveNow(pid) {
     const room = this.room;
@@ -885,26 +1005,37 @@ export class P2PTransport {
       const m = { t: 'events', events };
       this._emit(m); this._broadcastRemote(room, m);
     }
-    // 直连客户端每秒约 20 帧快照，队友移动更顺滑；MQTT 中继保持约 7 帧/秒，避免公共 Broker 拥塞
-    const directClients = [];
-    let hasRelay = false;
-    for (const c of room.clients.values()) {
-      if (c.relay) hasRelay = true;
-      else if (c.conn) directClients.push(c);
+    // 本机 20Hz 快照；远端按网络质量动态降频：直连正常 45ms / 弱网 140ms，中继正常 160ms / 弱网 320ms
+    if (now - (room.lastLocalSnapAt || 0) >= 45) {
+      room.lastLocalSnapAt = now;
+      this._emit({ t: 'state', state: exportLightState(room.state) });
     }
-    const snapInterval = directClients.length ? 45 : 145;
-    if (now - (room.lastSnapshotAt || 0) >= snapInterval) {
-      room.lastSnapshotAt = now;
+    const now2 = Date.now();
+    const due = [];
+    for (const c of room.clients.values()) {
+      const weak = (c.rtt || 0) > 350;
+      const interval = c.relay ? (weak ? 320 : 160) : (weak ? 140 : 45);
+      if (now2 - (c.snapAt || 0) >= interval) due.push(c);
+    }
+    if (due.length) {
       const m = { t: 'state', state: exportLightState(room.state) };
-      this._emit(m);
       let raw = null;
-      if (directClients.length) {
-        raw = JSON.stringify(m);
-        for (const c of directClients) { try { c.conn.send(raw); } catch (e) { /* ignore */ } }
-      }
-      if (hasRelay && now - (room.lastRelaySnapshotAt || 0) >= 145) {
-        room.lastRelaySnapshotAt = now;
-        this._relayHostSendRaw(room, { from: 'host', payload: m });
+      for (const c of due) {
+        if (c.relay) {
+          if (!room._relaySnapSentAt || room._relaySnapSentAt !== now2) {
+            this._relayHostSendRaw(room, { from: 'host', payload: m });
+            room._relaySnapSentAt = now2;
+          }
+          c.snapAt = now2;
+          continue;
+        }
+        const buffered = c.conn?.dataChannel?.bufferedAmount || 0;
+        if (buffered > 512 * 1024) continue; // 严重拥塞时丢弃视觉快照，保留动作/移动优先通道
+        try {
+          raw = raw || JSON.stringify(m);
+          c.conn.send(raw);
+          c.snapAt = now2;
+        } catch (e) { /* ignore */ }
       }
     }
     if (room.dirty && Date.now() - room.lastSave > 8000) this._saveRoomAsync(room);
@@ -944,14 +1075,58 @@ export class P2PTransport {
     }
     const code = String(msg.code || '').trim().toUpperCase();
     if (!/^[A-Z0-9]{4}$/.test(code)) { this._error('请输入 4 位房间号'); return; }
+    this._reconnectInfo = null;
+    if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
     this.role = 'connecting';
     this._lastJoinMsg = { code, name: msg.name || '玩家', clientKey: msg.clientKey || this.clientKey };
     this._peerDone = false; this._relayDone = false;
     this._peerFailMsg = ''; this._relayFailMsg = '';
+    this._joinNonce = 'j' + Date.now().toString(36) + randToken(4);
     this._emit({ t: 'join-progress', text: `正在连接房间 ${code}…` });
-    // WebRTC 直连与 MQTT 中继同时进行，哪条先连上就用哪条
+    // WebRTC 直连与 MQTT 中继同时进行，哪条先连上就用哪条；两条通道带同一个 attemptKey，房主据此去重
     this._startClientAttempt(code, msg.name || '玩家', 0, this._lastJoinMsg.clientKey);
     this._startRelayJoin(code, msg.name || '玩家', this._lastJoinMsg.clientKey);
+  }
+  _beginReconnect(reason) {
+    if (!this._lastJoinMsg || this.role !== 'client') {
+      this.role = 'lobby'; this.localId = null; this.localCode = null;
+      this._emit({ t: 'room-closed', reason: reason || '与房主的连接已断开' });
+      return;
+    }
+    if (this._reconnectInfo) return;
+    this._reconnectInfo = { ...this._lastJoinMsg, reason: reason || '与房主的连接已断开', attempt: 0 };
+    this._stopClientPresence();
+    this._cancelPeerJoin();
+    this._cancelRelayJoin();
+    this._resetRelayClient();
+    this.conn = null; this.peer = null; this.relayMode = false;
+    this._emit({ t: 'join-progress', text: '连接中断，正在自动重连…', toast: true });
+    this._reconnectStep();
+  }
+  _reconnectStep() {
+    const info = this._reconnectInfo;
+    if (!info) return;
+    info.attempt++;
+    if (info.attempt > 3) { this._reconnectFail(); return; }
+    this.role = 'connecting'; this._peerDone = false; this._relayDone = false;
+    this._peerFailMsg = ''; this._relayFailMsg = '';
+    this._emit({ t: 'join-progress', text: `正在自动重连（${info.attempt}/3）…`, toast: info.attempt === 1 });
+    clearTimeout(this._reconnectTimer);
+    this._reconnectTimer = setTimeout(() => {
+      if (this._reconnectInfo !== info || this.role !== 'connecting') return;
+      this._joinNonce = 'r' + Date.now().toString(36) + randToken(4);
+      this._startClientAttempt(info.code, info.name, 0, info.clientKey);
+      this._startRelayJoin(info.code, info.name, info.clientKey);
+    }, info.attempt === 1 ? 260 : 900);
+  }
+  _reconnectFail() {
+    const info = this._reconnectInfo;
+    this._reconnectInfo = null;
+    clearTimeout(this._reconnectTimer); this._reconnectTimer = null;
+    this._stopClientPresence();
+    this._cancelPeerJoin(); this._cancelRelayJoin(); this._resetRelayClient();
+    this.role = 'lobby'; this.localId = null; this.localCode = null;
+    this._emit({ t: 'room-closed', reason: `自动重连失败：${info?.reason || '连接已断开'}。房主可能已掉线，请重新加入房间。` });
   }
   _clientSendToHost(msg) {
     if (this.relayMode && this._relayBridge) {
@@ -965,6 +1140,7 @@ export class P2PTransport {
     if (this.role !== 'connecting') return;
     this._peerDone = true; this._peerFailMsg = message || '';
     this._cancelPeerJoin();
+    if (!this._relayDone && !this._reconnectInfo) this._emit({ t: 'join-progress', text: 'WebRTC 直连失败，正在尝试备用中继线路…', toast: true });
     this._maybeJoinFail();
   }
   _onRelayJoinFail(message) {
@@ -975,6 +1151,7 @@ export class P2PTransport {
   }
   _maybeJoinFail() {
     if (this.role !== 'connecting' || !this._peerDone || !this._relayDone) return;
+    if (this._reconnectInfo) { this._reconnectStep(); return; }
     const msg = this._peerFailMsg && /不存在|不在线|不支持/.test(this._peerFailMsg)
       ? this._peerFailMsg
       : (this._relayFailMsg || this._peerFailMsg || '连接超时：房号错误、房主不在线或网络不可用');
@@ -1022,6 +1199,11 @@ export class P2PTransport {
   }
   _handleRelayClientPayload(m) {
     if (!m || typeof m !== 'object' || !this.relayMode) return;
+    if (m.t === 'pong') {
+      if (Number.isFinite(Number(m.ts))) this.rtt = Math.max(0, Date.now() - Number(m.ts));
+      this._emit(m);
+      return;
+    }
     if (m.t === 'room-closed') {
       const reason = m.reason || '房主已关闭房间';
       this._resetRelayClient();
@@ -1051,7 +1233,7 @@ export class P2PTransport {
       this._onRelayJoinFail(msg);
     };
     const publishHello = () => {
-      const env = JSON.stringify({ from: cid, payload: { t: 'join-room', code, name, clientKey } });
+      const env = JSON.stringify({ from: cid, payload: { t: 'join-room', code, name, clientKey, attemptKey: `${clientKey || ''}:${this._joinNonce || ''}` } });
       for (const b of bridges) { try { b.publish(env); } catch (e) { /* ignore */ } }
     };
     attempt.timer = setTimeout(() => finishFail('连接超时：房号错误、房主不在线或网络不可用'), 9000);
@@ -1070,15 +1252,13 @@ export class P2PTransport {
           for (const other of bridges) if (other !== b) { try { other.close(); } catch (e) { /* ignore */ } }
           this._relayDone = true; this._peerDone = true;
           this._cancelPeerJoin();
+          this._reconnectInfo = null; clearTimeout(this._reconnectTimer); this._reconnectTimer = null;
           this.role = 'client'; this.localId = m.playerId; this.localCode = code;
           this.relayMode = true; this._relayBridge = b; this._relayCid = cid; this._relayTopic = topic;
           b.onMessage = raw2 => this._onRelayClientMessage(raw2);
           b.onState = alive => {
             if (alive || this._relayBridge !== b || !this.relayMode) return;
-            this._resetRelayClient();
-            this._stopClientPresence();
-            this.role = 'lobby'; this.localId = null; this.localCode = null;
-            this._emit({ t: 'room-closed', reason: '与房主的连接已断开，请重新加入房间' });
+            this._beginReconnect('与房主的连接已断开');
           };
           this._emit(m);
           this._startClientPresence();
@@ -1154,8 +1334,7 @@ export class P2PTransport {
       finished = true;
       cleanup();
       this._stopClientPresence();
-      this.role = 'lobby'; this.localId = null; this.localCode = null;
-      this._emit({ t: 'room-closed', reason });
+      this._beginReconnect(reason || '与房主的连接已断开');
     };
     this.connectTimer = setTimeout(() => {
       if (!connected && active()) {
@@ -1174,7 +1353,7 @@ export class P2PTransport {
       this.conn = conn;
       conn.on('open', () => {
         if (!active()) return;
-        connSend(conn, { t: 'join-room', code, name, clientKey });
+        connSend(conn, { t: 'join-room', code, name, clientKey, attemptKey: `${clientKey || ''}:${this._joinNonce || ''}` });
       });
       conn.on('data', raw => {
         if (!active()) return;
@@ -1188,6 +1367,7 @@ export class P2PTransport {
             this._relayDone = true; this._peerDone = true;
             this._cancelRelayJoin();
             this._resetRelayClient();
+            this._reconnectInfo = null; clearTimeout(this._reconnectTimer); this._reconnectTimer = null;
             this.role = 'client'; this.localId = jm.playerId; this.localCode = code;
             this.relayMode = false;
             this._emit(jm);
@@ -1209,6 +1389,7 @@ export class P2PTransport {
         }
         if (m.t === 'room-closed') { lost(m.reason || '房主已关闭房间'); return; }
         if (m.t === 'joined' || m.t === 'joined-gz') return;
+        if (m.t === 'pong') { if (Number.isFinite(Number(m.ts))) this.rtt = Math.max(0, Date.now() - Number(m.ts)); this._emit(m); return; }
         this._emit(m);
       });
       conn.on('close', () => {
@@ -1233,6 +1414,8 @@ export class P2PTransport {
   _leaveClient() {
     this._joinToken++;
     this._relayToken++;
+    this._reconnectInfo = null;
+    if (this._reconnectTimer) { clearTimeout(this._reconnectTimer); this._reconnectTimer = null; }
     this._stopClientPresence();
     this._cancelRelayJoin();
     const peer = this.peer;

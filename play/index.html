@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261222-fix37">
+  <meta name="app-version" content="20261222-fix38">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261222-fix37">
+  <link rel="stylesheet" href="style.css?v=20261222-fix38">
 </head>
 <body>
 <div id="app">
@@ -68,17 +68,21 @@
     </aside>
 
     <div id="rightDock">
-      <aside id="questTracker" class="hidden">
-        <div class="inspector-head">
-          <div>
-            <span class="inspector-eyebrow">任务追踪</span>
-            <h3>已接取的任务</h3>
-          </div>
+      <aside id="questTracker" class="hidden collapsed">
+        <div class="inspector-head tracker-head">
+          <button class="tracker-toggle" id="questTrackerToggle" type="button" aria-expanded="false" title="展开/收起任务列表">
+            <span class="tracker-title-wrap">
+              <span class="inspector-eyebrow">任务追踪</span>
+              <h3 id="questTrackerTitle">已接取的任务</h3>
+            </span>
+            <span class="tracker-chev" aria-hidden="true">⌄</span>
+          </button>
           <div class="tracker-head-actions">
             <button class="btn sm" id="questOpenPanel" title="打开任务面板">任务面板</button>
             <button class="icon-btn" id="questTrackerClose" title="关闭任务悬浮窗" aria-label="关闭任务悬浮窗">×</button>
           </div>
         </div>
+        <div id="questTrackerSummary" class="tracker-summary">暂无进行中的任务</div>
         <div id="questTrackerBody"></div>
       </aside>
       <aside id="inspector" class="hidden">
@@ -264,6 +268,19 @@
     </div>
   </div>
 
+  <div id="sharePreviewDialog" class="share-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="sharePreviewTitle">
+    <div class="share-dialog-backdrop" data-preview-cancel></div>
+    <div class="share-dialog-card share-preview-card">
+      <button class="icon-btn share-dialog-close" id="sharePreviewClose" type="button" aria-label="取消">×</button>
+      <h3 id="sharePreviewTitle">导入预览</h3>
+      <div id="sharePreviewBody" class="share-preview-body"></div>
+      <div class="share-preview-actions">
+        <button class="btn" id="sharePreviewCancel" type="button">取消</button>
+        <button class="btn primary" id="sharePreviewConfirm" type="button">确认导入</button>
+      </div>
+    </div>
+  </div>
+
   <div id="qtyDialog" class="qty-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="qtyTitle">
     <div class="qty-backdrop" data-qty-cancel></div>
     <div class="qty-card">
@@ -346,6 +363,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261222-fix37"></script>
+<script type="module" src="js/main.js?v=20261222-fix38"></script>
 </body>
 </html>

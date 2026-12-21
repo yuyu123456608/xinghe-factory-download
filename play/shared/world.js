@@ -1988,10 +1988,39 @@ function pickInserterItem(state, src, dst) {
   for (const c of ordered) if (destinationAcceptsItem(state, dst, c.it)) return c;
   return null;
 }
+// ── 电路快捷模块（自动开关 / 库存阈值 / 灯光指示）──────────
+function countStockNear(state, e, item) {
+  if (!item) return 0;
+  let n = (e.inv?.[item] || 0) + (e.out?.[item] || 0);
+  const ex = Math.floor(e.x), ey = Math.floor(e.y);
+  for (let y = ey - 4; y <= ey + 4; y++) for (let x = ex - 4; x <= ex + 4; x++) {
+    if (x === ex && y === ey) continue;
+    const o = entityAt(state, x, y);
+    if (!o || o.ghost || !o.inv) continue;
+    const od = BUILDINGS[o.type];
+    if (!(od?.chest || od?.logistic || od?.machine || od?.turret || od?.lab || od?.reactor)) continue;
+    n += o.inv[item] || 0;
+  }
+  return n;
+}
+function circuitPresetAllows(state, e) {
+  if (!e || !e.circuitPreset || e.circuitPreset === 'none') return true;
+  if (e.circuitPreset === 'auto-switch') {
+    const period = Math.max(0.5, Number(e.presetPeriod) || 2);
+    return (Math.floor((state.time || 0) / period) % 2) === 0;
+  }
+  if (e.circuitPreset === 'stock') {
+    const c = countStockNear(state, e, e.presetItem);
+    e.stockCount = c;
+    return e.presetMode === 'above' ? c >= (e.presetValue || 0) : c < (e.presetValue || 0);
+  }
+  return true;
+}
 function updateInserter(state, e, dt, events) {
   const def = BUILDINGS[e.type];
   const ins = def.inserter;
   if (!ins.fuel && (e.sat ?? 0) <= 0.02) { e.working = false; return; }
+  if (!circuitPresetAllows(state, e)) { e.working = false; return; }
   if (def.inserter.fuel) {
     const src = containerAt(state, inserterTile(e, ins.reach, -1).x, inserterTile(e, ins.reach, -1).y);
     // 热能机械臂没燃料时从来源容器里找燃料
@@ -2093,7 +2122,7 @@ function updatePower(state, dt, events) {
     if (def.pole) poles.push(e);
     if (def.electric) consumers.push(e);
     if (def.solar || def.wind || def.steamEngine || def.accumulator) producers.push(e);
-    if (def.powerSwitch && e.enabled === false) offSwitches.push(e);
+    if (def.powerSwitch && (e.enabled === false || !circuitPresetAllows(state, e))) offSwitches.push(e);
   }
   // 断开的电源开关会切断其连接的电杆网络（不是只关掉身边 1.5 格内的设备）。
   const nearOffSwitch = e => offSwitches.some(s => dist(e.x, e.y, s.x, s.y) <= 1.5);
@@ -2563,6 +2592,14 @@ function updateMiner(state, e, dt, events, player) {
   if (!def.miner || e.ghost) return;
   const mods = getModuleStats(state, e);
   const target = minerOreTarget(state, e);
+  if (!target) {
+    if (!e.oreDepletedNotified) {
+      e.oreDepletedNotified = true;
+      events?.push({ type: 'toast-all', text: `采矿机（${e.x}, ${e.y}）下方矿脉已耗尽，请拆除或搬到新的矿脉上` });
+    }
+    e.working = false; return;
+  }
+  if (e.oreDepletedNotified) e.oreDepletedNotified = false;
   // 自动向面前一格输出
   if (invTotal(e.out) > 0) {
     const d = DIRS[e.dir];
@@ -2975,7 +3012,13 @@ export function applyAction(state, playerId, a, events) {
       const e = entityAt(state, a.x, a.y);
       if (!e || e.ghost) return;
       const def = BUILDINGS[e.type];
-      if (a.field === 'stationName' && def.railStop) e.stationName = String(a.value || '车站').slice(0, 20);
+      if (['circuitPreset', 'presetItem', 'presetMode'].includes(a.field)) {
+        e[a.field] = String(a.value || '').slice(0, 32);
+      } else if (['presetValue', 'presetPeriod'].includes(a.field)) {
+        e[a.field] = clamp(Number(a.value) || 0, 0, 999999);
+      } else if (def.turret && a.field === 'autoResupply') {
+        e.autoResupply = !(a.value === false || a.value === 'false' || a.value === '0' || a.value === 0);
+      } else if (a.field === 'stationName' && def.railStop) e.stationName = String(a.value || '车站').slice(0, 20);
       else if (def.circuitOut) {
         const allowed = ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'mode'];
         if (allowed.includes(a.field)) e[a.field] = (a.field === 'value' || a.field === 'bConst' || a.field === 'outValue') ? clamp(Number(a.value) || 0, -9999, 9999) : a.value;
@@ -3259,6 +3302,11 @@ export function applyAction(state, playerId, a, events) {
             if (ITEMS[ik] && Number.isFinite(Number(iv))) copy.requests[ik] = Math.max(0, Math.floor(Number(iv)));
           }
         }
+        if (['auto-switch', 'stock', 'indicator'].includes(be.circuitPreset)) copy.circuitPreset = be.circuitPreset;
+        if (typeof be.presetItem === 'string' && ITEMS[be.presetItem]) copy.presetItem = be.presetItem;
+        if (be.presetMode === 'above' || be.presetMode === 'below') copy.presetMode = be.presetMode;
+        if (Number.isFinite(Number(be.presetValue))) copy.presetValue = Number(be.presetValue);
+        if (Number.isFinite(Number(be.presetPeriod))) copy.presetPeriod = Number(be.presetPeriod);
         clean.push(copy);
       }
       if (!clean.length) {
@@ -3291,7 +3339,7 @@ export function applyAction(state, playerId, a, events) {
         const opts = { ghost: !a.instant };
         if (be.recipe) opts.recipe = be.recipe;
         if (be.stationName) opts.stationName = be.stationName;
-        for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
+        for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
         if (a.instant && !state.creative) {
           if (invCount(p.inv, BUILDINGS[be.type].item) <= 0) continue;
           invRemove(p.inv, BUILDINGS[be.type].item, 1);
@@ -3300,6 +3348,108 @@ export function applyAction(state, playerId, a, events) {
         placed++;
       }
       if (placed) events.push({ type: 'sfx', name: 'place' });
+      break;
+    }
+    case 'apply-circuit-preset': {
+      const e = entityAt(state, a.x, a.y);
+      if (!e || e.ghost) return;
+      const def = BUILDINGS[e.type];
+      const preset = a.preset || 'none';
+      const supported = !!(def.inserter || def.machine || def.miner || def.pumpjack || def.boiler || def.turret || def.powerSwitch || def.gate || def.lamp);
+      if (preset === 'none') {
+        delete e.circuitPreset; delete e.presetItem; delete e.presetMode; delete e.presetValue; delete e.presetPeriod; delete e.stockCount; delete e.controlling;
+        events.push({ type: 'toast', text: '已关闭快捷电路模块', to: playerId });
+        events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
+        return;
+      }
+      if (!supported) { events.push({ type: 'toast', text: '这个建筑不支持快捷电路模块（支持机械臂、机器、采矿机、抽油机、锅炉、炮塔、电源开关、大门和信号灯）', to: playerId }); return; }
+      if (preset === 'indicator' && !def.lamp) { events.push({ type: 'toast', text: '灯光指示模块只能应用在信号灯上', to: playerId }); return; }
+      if (!['auto-switch', 'stock', 'indicator'].includes(preset)) return;
+      e.circuitPreset = preset;
+      if (preset === 'auto-switch') {
+        e.presetPeriod = clamp(Number(a.value) || 2, 0.5, 60);
+        delete e.presetItem; delete e.presetMode; delete e.presetValue;
+        events.push({ type: 'toast', text: `已启用「自动开关」：每 ${e.presetPeriod} 秒自动循环启停一次`, to: playerId });
+      } else {
+        e.presetItem = (a.item && ITEMS[a.item]) ? a.item : ((e.presetItem && ITEMS[e.presetItem]) ? e.presetItem : 'iron-plate');
+        e.presetMode = a.mode === 'above' ? 'above' : 'below';
+        const defVal = preset === 'indicator' ? 10 : 50;
+        e.presetValue = clamp(Number(a.value) || defVal, 0, 99999);
+        e.stockCount = countStockNear(state, e, e.presetItem);
+        const on = e.presetMode === 'above' ? e.stockCount >= e.presetValue : e.stockCount < e.presetValue;
+        if (preset === 'indicator') e.lit = on;
+        events.push({ type: 'toast', text: `已启用「${preset === 'indicator' ? '灯光指示' : '库存阈值控制'}」：附近${ITEMS[e.presetItem]?.name || e.presetItem} ${e.stockCount} ${e.presetMode === 'above' ? '≥' : '<'} ${e.presetValue} 时${preset === 'indicator' ? '点亮' : '开启'}`, to: playerId });
+      }
+      events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
+      break;
+    }
+    case 'auto-build-blueprint': {
+      const bp = state.blueprints?.[a.id];
+      if (!bp || !Array.isArray(bp.entities) || !bp.entities.length) { events.push({ type: 'toast', text: '蓝图不存在或为空', to: playerId }); return; }
+      const rps = Object.values(state.entities).filter(e => e && !e.ghost && e.type === 'roboport' && (e.sat ?? 0) > 0.05);
+      if (!rps.length) { events.push({ type: 'toast', text: '自动施工需要至少一座通电的机器人指令中心（并装入建设机器人）', to: playerId }); return; }
+      const anchor = p ? { x: Math.floor(p.x), y: Math.floor(p.y) } : { x: Math.floor(rps[0].x), y: Math.floor(rps[0].y) };
+      const canAt = (x0, y0) => {
+        if (x0 < 1 || y0 < 1 || x0 + bp.w >= W - 1 || y0 + bp.h >= H - 1) return false;
+        for (const be of bp.entities) {
+          if (be.type === 'train' || be.type === 'rail') return false;
+          if (!canPlaceType(state, be.type, x0 + be.dx, y0 + be.dy, be.dir).ok) return false;
+        }
+        return true;
+      };
+      const cx = anchor.x - Math.floor(bp.w / 2), cy = anchor.y - Math.floor(bp.h / 2);
+      let start = null;
+      for (let rad = 0; rad <= 30 && !start; rad++) {
+        for (let dy = -rad; dy <= rad && !start; dy++) for (let dx = -rad; dx <= rad && !start; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+          if (canAt(cx + dx, cy + dy)) { start = { x: cx + dx, y: cy + dy }; break; }
+        }
+      }
+      if (!start) { events.push({ type: 'toast', text: '基地附近 30 格内找不到能放下整张蓝图的空地，请清理障碍或靠近空地再试', to: playerId }); return; }
+      let placed = 0;
+      for (const be of bp.entities) {
+        const x = start.x + be.dx, y = start.y + be.dy;
+        if (!inMap(x, y) || entityAt(state, x, y) || !canPlaceType(state, be.type, x, y, be.dir).ok) continue;
+        const opts = { ghost: true };
+        for (const k of ['recipe', 'stationName', 'signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
+        addEntity(state, be.type, x, y, be.dir, opts);
+        placed++;
+      }
+      const need = {};
+      for (const be of bp.entities) { const it = BUILDINGS[be.type]?.item; if (it) need[it] = (need[it] || 0) + 1; }
+      const supplyChests = Object.values(state.entities).filter(c => c && !c.ghost && ['provider-chest', 'active-provider-chest', 'storage-chest', 'buffer-chest'].includes(c.type));
+      const missing = [];
+      for (const [it, n] of Object.entries(need)) {
+        const have = supplyChests.reduce((s, c) => s + (c.inv?.[it] || 0), 0);
+        if (have < n) missing.push({ item: it, name: ITEMS[it]?.name || it, need: n, have });
+      }
+      const robots = rps.reduce((s, rp) => s + ((rp.robotCounts?.construction) || 0), 0);
+      const missText = missing.length ? `缺料：${missing.slice(0, 4).map(m => `${m.name} ${m.have}/${m.need}`).join('、')}${missing.length > 4 ? ` 等 ${missing.length} 项` : ''}` : '材料齐备，建设机器人会自动取料施工';
+      events.push({ type: 'blueprint-auto-started', id: bp.id, name: bp.name, x: start.x, y: start.y, placed, missing, robots, to: playerId });
+      events.push({ type: 'toast', text: `蓝图机器人已在（${start.x}, ${start.y}）开工：${placed} 个建筑幽灵；${missText}${robots ? `（可用建设机器人 ${robots} 台）` : '（尚未装入建设机器人）'}`, to: playerId });
+      events.push({ type: 'sfx', name: 'place' });
+      break;
+    }
+    case 'train-dispatch': {
+      const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
+      if (!e || e.ghost || e.type !== 'train') return;
+      if (a.mode === 'hold' || a.mode === 'auto') {
+        e.dispatchMode = a.mode;
+        events.push({ type: 'toast', text: a.mode === 'hold' ? '列车已切换为「站内等待」，装卸完成后不会自动发车' : '列车已切换为「自动调度」，装卸 6 秒后自动发车', to: playerId });
+      }
+      if (a.minLoad !== undefined) {
+        e.minLoad = clamp(Math.round(Number(a.minLoad) || 0), 0, 5000);
+        if (e.minLoad > 0) e.dispatchMode = 'auto';
+        events.push({ type: 'toast', text: e.minLoad > 0 ? `已设置满载发车阈值：货厢总载货 ≥ ${e.minLoad} 才自动发车` : '已取消满载发车阈值', to: playerId });
+      }
+      if (a.depart) {
+        if (e.staticWagon) return;
+        if (e.state === 'loading' || (e.state === 'idle' && (e.fuel || 0) > 0 && trainStations(state).length)) {
+          departTrain(state, e);
+          events.push({ type: 'toast', text: '列车已手动发车', to: playerId });
+        } else events.push({ type: 'toast', text: '列车当前无法发车（需要在车站且有燃料）', to: playerId });
+      }
+      events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
       break;
     }
     case 'build-ghost': {
@@ -3896,8 +4046,22 @@ function shootVehicle(state, player, veh, tx, ty, events) {
 }
 
 // ── 主循环 ──────────────────────────────────────────────────
-// 维修站：通电后持续修复半径内受损的己方建筑
-function updateRepairStations(state, dt) {
+function takeRepairPack(state, st) {
+  let best = null, bd = 7;
+  for (const id in state.entities) {
+    const c = state.entities[id];
+    if (!c || c === st || c.ghost || c._removed || !c.inv) continue;
+    if (!(BUILDINGS[c.type]?.chest || BUILDINGS[c.type]?.logistic)) continue;
+    if ((c.inv['repair-pack'] || 0) <= 0) continue;
+    const d = dist(c.x + 0.5, c.y + 0.5, st.x + 0.5, st.y + 0.5);
+    if (d < bd) { bd = d; best = c; }
+  }
+  if (!best) return false;
+  invRemove(best.inv, 'repair-pack', 1);
+  return true;
+}
+// 维修站：通电后优先修复城墙/大门，其次炮塔，再其次其他建筑；附近箱子有维修包时修复速度 +50%
+function updateRepairStations(state, dt, events) {
   const stations = [];
   for (const id in state.entities) {
     const e = state.entities[id];
@@ -3908,18 +4072,46 @@ function updateRepairStations(state, dt) {
     st.working = false;
     if ((st.sat ?? 0) <= 0.05) continue;
     const spec = BUILDINGS[st.type].repairStation;
-    const r = spec.radius ?? 9, heal = (spec.hpPerSec ?? 20) * dt;
+    const r = spec.radius ?? 9;
     const scx = st.x + 0.5, scy = st.y + 0.5;
+    const targets = [];
     for (const id in state.entities) {
       const t = state.entities[id];
       if (!t || t === st || t.ghost || t._removed) continue;
       if (!Number.isFinite(t.hp) || !Number.isFinite(t.maxHp) || t.hp >= t.maxHp || t.hp <= 0) continue;
       const tdef = BUILDINGS[t.type];
       if (!tdef || tdef.ruin || tdef.tombstone) continue;
-      if (dist(t.x + 0.5, t.y + 0.5, scx, scy) > r) continue;
-      t.hp = Math.min(t.maxHp, t.hp + heal);
+      const d = dist(t.x + 0.5, t.y + 0.5, scx, scy);
+      if (d > r) continue;
+      const isWall = !!(tdef.wall || tdef.gate || t.type === 'wall' || t.type === 'reinforced-wall' || t.type === 'gate');
+      const tier = isWall ? 0 : (tdef.turret ? 1 : 2);
+      targets.push({ t, tier, d, ratio: t.hp / t.maxHp });
+    }
+    if (!targets.length) { if (st.packLeft > 0) st.packLeft = Math.max(0, st.packLeft - dt); continue; }
+    // 维修包：每包持续 25 秒，期间修复速度 ×1.5
+    if (st.packLeft > 0) {
+      st.packLeft = Math.max(0, st.packLeft - dt);
+    } else if (takeRepairPack(state, st)) {
+      st.packLeft = 25;
+      st.packsUsed = (st.packsUsed || 0) + 1;
+      events?.push({ type: 'toast-all', text: `维修站（${st.x}, ${st.y}）消耗了 1 个维修包，修复速度提升 50%` });
+    }
+    st.usingPack = st.packLeft > 0;
+    const speedMult = st.usingPack ? 1.5 : 1;
+    const perTick = (spec.hpPerSec ?? 20) * dt * speedMult;
+    targets.sort((a, b) => (a.tier - b.tier) || (a.ratio - b.ratio) || (a.d - b.d));
+    // 同时最多维修 3 个目标：预算优先给城墙/大门，其次炮塔，再其次其他建筑
+    let budget = perTick * 3;
+    const maxTargets = 3;
+    for (let i = 0; i < targets.length && i < maxTargets && budget > 1e-6; i++) {
+      const t = targets[i].t;
+      const add = Math.min(budget, perTick, t.maxHp - t.hp);
+      if (add <= 0) continue;
+      t.hp = Math.min(t.maxHp, t.hp + add);
+      budget -= add;
       st.working = true;
     }
+    st.healedTotal = (st.healedTotal || 0) + (perTick * maxTargets - budget);
   }
 }
 
@@ -4149,11 +4341,17 @@ function departTrain(state, e) {
     e.state = 'idle';
   }
 }
+function trainCargoTotal(e) {
+  let n = 0;
+  for (const car of e.cars || []) for (const v of Object.values(car.inv || {})) n += v || 0;
+  return n;
+}
 function updateTrains(state, dt, events) {
   for (const id in state.entities) {
     const e = state.entities[id];
     if (!e || e.ghost || e.type !== 'train') continue;
     if (e.staticWagon) { updateTrainCarPositions(state, e); continue; }
+    if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
     const def = BUILDINGS.train;
     if (e.state === 'moving' && e.route && e.route.length) {
       if ((e.fuel || 0) > 0) {
@@ -4163,7 +4361,11 @@ function updateTrains(state, dt, events) {
         if (e.dist >= len) {
           e.dist = len;
           const st = state.entities[e.stationId];
-          if (st && !st.ghost && BUILDINGS[st.type]?.railStop) { e.state = 'loading'; e.waitTimer = 6; }
+          if (st && !st.ghost && BUILDINGS[st.type]?.railStop) {
+            e.state = 'loading'; e.waitTimer = 6;
+            e._arriveCargo = trainCargoTotal(e);
+            e._waitingCargoNotice = false;
+          }
           else { e.state = 'idle'; e.route = null; e.stationId = null; }
         }
       } else {
@@ -4171,8 +4373,29 @@ function updateTrains(state, dt, events) {
         e.route = null; e.dist = 0; e.stationId = null;
       }
     } else if (e.state === 'loading') {
-      e.waitTimer -= dt;
-      if (e.waitTimer <= 0) departTrain(state, e);
+      if (e.dispatchMode === 'hold') {
+        // 站内等待：保持停靠，不自动发车；等待玩家在列车面板点“立即发车”或切回自动调度
+        e.waitTimer = 0;
+      } else {
+        e.waitTimer -= dt;
+        const cargo = trainCargoTotal(e);
+        const minLoad = Math.max(0, Number(e.minLoad) || 0);
+        if (e.waitTimer <= 0) {
+          if (cargo >= minLoad) {
+            const before = e._arriveCargo ?? cargo;
+            if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
+            e.cargoStats.trips += 1;
+            e.cargoStats.loaded += Math.max(0, cargo - before);
+            e.cargoStats.unloaded += Math.max(0, before - cargo);
+            e.lastCargoDelta = cargo - before;
+            e._arriveCargo = cargo;
+            departTrain(state, e);
+          } else if (!e._waitingCargoNotice) {
+            e._waitingCargoNotice = true;
+            events.push({ type: 'toast-all', text: `列车在「${state.entities[e.stationId]?.stationName || '车站'}」等待装货：当前 ${cargo} / 目标 ${minLoad}` });
+          }
+        }
+      }
     } else {
       e.cd = Math.max(0, (e.cd || 0) - dt);
       if (e.cd <= 0 && trainStations(state).length) {
@@ -4195,7 +4418,7 @@ function updateTrains(state, dt, events) {
       e.railSignalState = occupied ? 'red' : 'green';
       e.working = !occupied;
     } else if (BUILDINGS[e.type]?.gate) {
-      e.open = players.some(p => !p.dead && dist(p.x, p.y, e.x + 0.5, e.y + 0.5) <= 2.4);
+      e.open = (e.enabled !== false) && circuitPresetAllows(state, e) && players.some(p => !p.dead && dist(p.x, p.y, e.x + 0.5, e.y + 0.5) <= 2.4);
     }
   }
 }
@@ -4285,12 +4508,22 @@ function updateCircuits(state, dt, events = []) {
       }
     }
   }
+  // 快捷电路模块：灯光指示（根据附近库存阈值点亮/熄灭信号灯）
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || e.circuitPreset !== 'indicator' || !BUILDINGS[e.type]?.lamp) continue;
+    const c = countStockNear(state, e, e.presetItem);
+    e.stockCount = c;
+    const on = e.presetMode === 'above' ? c >= (e.presetValue || 0) : c < (e.presetValue || 0);
+    e.controlling = on;
+    e.lit = on;
+  }
   // 没连线的常量信号器和灯
   for (const id in state.entities) {
     const e = state.entities[id];
     if (!e || e.ghost || signals[id]) continue;
     if (e.type === 'constant-combinator') { signals[id] = { [e.signal]: e.value || 0 }; e.lastOut = signals[id]; }
-    if (BUILDINGS[e.type]?.lamp) e.lit = false;
+    if (BUILDINGS[e.type]?.lamp && e.circuitPreset !== 'indicator') e.lit = false;
   }
   state.signals = signals;
 }
@@ -4332,7 +4565,7 @@ function updateRobots(state, dt, events) {
   const chests = Object.values(state.entities).filter(e => !e.ghost && chestHasForLogistic(e, e));
   const requesters = Object.values(state.entities).filter(e => !e.ghost && ['requester', 'buffer'].includes(BUILDINGS[e.type]?.logistic));
   const ghosts = Object.values(state.entities).filter(e => e.ghost);
-  const botCount = (rpId, kind) => state.bots.reduce((s, b) => s + (b.homeId === rpId && b.kind === kind ? 1 : 0), 0);
+  const botCount = (rpId, kind) => state.bots.reduce((s, b) => s + (b.homeId === rpId && (b.kind === kind || (kind === 'logistic' && b.kind === 'resupply')) ? 1 : 0), 0);
   // 建设机器人优先：建造范围 55 格，取货箱位于该中心的物流范围 25 格内
   for (const g of ghosts) {
     const item = BUILDINGS[g.type]?.item;
@@ -4394,6 +4627,43 @@ function updateRobots(state, dt, events) {
       if (deficit <= 0) break;
     }
   }
+  // 炮塔弹药自动补给：弹药不足的实弹炮塔会由附近指令中心派物流机器人从供货箱/储存箱补弹
+  const turrets = Object.values(state.entities).filter(e => e && !e.ghost && BUILDINGS[e.type]?.turret && !BUILDINGS[e.type].turret.laser && !BUILDINGS[e.type].turret.flame && e.autoResupply !== false);
+  for (const e of turrets) {
+    const t = BUILDINGS[e.type].turret;
+    const opts = [...new Set([t.ammo3, t.ammo2, t.ammo].filter(Boolean))];
+    const targetStock = e.type === 'artillery-turret' ? 6 : 20;
+    const have = opts.reduce((s, k) => s + (e.inv?.[k] || 0), 0) + (e.loadedMag ? 1 : 0);
+    const inflight = state.bots.reduce((s, b) => s + (b.kind === 'resupply' && b.turretId === e.id ? b.qty : 0), 0);
+    let deficit = targetStock - have - inflight;
+    if (deficit <= 0) continue;
+    if (invTotal(e.inv || {}) >= 500) continue;
+    let bestRp = null, bd = 1e9;
+    for (const rp of roboports) {
+      if (botCount(rp.id, 'logistic') >= (rp.robotCounts?.logistic || 0)) continue;
+      const d = dist(rp.x + 0.5, rp.y + 0.5, e.x + 0.5, e.y + 0.5);
+      if (d <= rpRanges(rp).logistic && d < bd) { bd = d; bestRp = rp; }
+    }
+    if (!bestRp) continue;
+    const inRange = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= rpRanges(bestRp).logistic);
+    for (const k of opts) {
+      if (deficit <= 0) break;
+      const availChests = inRange.filter(c => (c.inv?.[k] || 0) > 0);
+      if (!availChests.length) continue;
+      const got = takeReserved(state, availChests, k, Math.min(deficit, botCargo));
+      if (!got) continue;
+      const src = got.chest;
+      const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
+      const d2 = dist(src.x + 0.5, src.y + 0.5, e.x + 0.5, e.y + 0.5);
+      state.bots.push({
+        id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'resupply', phase: 0, t: 0,
+        from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: e.x + 0.5, y: e.y + 0.5 },
+        dur1: Math.max(0.15, d1 / (8 * botSpeed)), dur2: Math.max(0.15, d2 / (8 * botSpeed)), item: k, qty: got.qty, turretId: e.id,
+        px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#ffb24a'
+      });
+      deficit -= got.qty;
+    }
+  }
 }
 function updateBotsFlying(state, dt) {
   for (let i = state.bots.length - 1; i >= 0; i--) {
@@ -4420,6 +4690,13 @@ function updateBotsFlying(state, dt) {
       } else if (b.kind === 'logistic') {
         const req = state.entities[b.reqId];
         if (req && !req.ghost) invAdd(req.inv, b.item, b.qty);
+      } else if (b.kind === 'resupply') {
+        const tur = state.entities[b.turretId];
+        if (tur && !tur.ghost) {
+          tur.inv = tur.inv || {};
+          invAdd(tur.inv, b.item, b.qty);
+          state.effects.push({ type: 'ring', x: tur.x + 0.5, y: tur.y + 0.5, ttl: 0.35, color: '#ffb24a' });
+        }
       }
       state.bots.splice(i, 1);
     }
@@ -5038,6 +5315,7 @@ function updateCombat(state, dt, events) {
     if (!e || e.ghost || !BUILDINGS[e.type]?.turret) continue;
     const def = BUILDINGS[e.type];
     const t = def.turret;
+    if (!circuitPresetAllows(state, e)) continue;
     e.cd = Math.max(0, (e.cd || 0) - dt);
     const isArtillery = e.type === 'artillery-turret';
     const range = t.range * (isArtillery ? (1 + (turretTech.artilleryRange || 0)) : 1);

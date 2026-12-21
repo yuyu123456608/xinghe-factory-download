@@ -1019,3 +1019,92 @@ body.mobile-ui #questTracker .task-reward { font-size: 9px; gap: 3px; }
 body.mobile-ui #questTracker .task-reward .inv-chip canvas { width: 15px; height: 15px; }
 body.mobile-ui #questTracker .quest-actions { gap: 4px; }
 body.mobile-ui #questTracker .quest-actions .btn { min-height: 24px; padding: 2px 6px; font-size: 9px; }
+
+/* 20261222-fix38：P0 任务追踪抽屉 + P2 移动端 HUD 三档自适应 */
+#questTracker .tracker-toggle { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#questTracker .tracker-title-wrap { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+#questTracker .tracker-chev { flex: 0 0 auto; color: var(--accent-2); font-size: 13px; line-height: 1; opacity: .85; }
+#questTrackerSummary { flex: 0 0 auto; padding: 5px 10px 4px; border-top: 1px solid rgba(255,255,255,.05); font-size: 11px; color: #b9cde0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
+#questTracker.collapsed { max-height: none !important; }
+#questTracker.collapsed #questTrackerBody { display: none; }
+#questTracker:not(.collapsed) #questTrackerBody { display: flex; }
+#questTracker .tracker-head-actions { flex: 0 0 auto; }
+
+body.mobile-ui #rightDock { bottom: var(--tracker-dock-bottom, 92px); }
+body.mobile-ui #questTracker { max-height: var(--tracker-avail-h, calc(100vh - 120px)); }
+body.mobile-ui #rightDock.has-inspector #questTracker { max-height: min(42%, var(--tracker-avail-h, 42vh)); }
+body.mobile-ui #questTracker .tracker-head { align-items: center; padding: 4px 6px; gap: 4px; min-height: 0; }
+body.mobile-ui #questTracker .tracker-title-wrap { flex-direction: row; align-items: baseline; gap: 4px; }
+body.mobile-ui #questTracker .inspector-eyebrow { display: none; }
+body.mobile-ui #questTracker .inspector-head h3 { margin: 0; font-size: 11px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.mobile-ui #questTracker .tracker-chev { font-size: 11px; }
+body.mobile-ui #questTracker .tracker-head-actions { gap: 3px; }
+body.mobile-ui #questTracker .tracker-head-actions .btn { min-height: 24px; padding: 2px 6px; font-size: 9.5px; white-space: nowrap; }
+body.mobile-ui #questTracker .tracker-head-actions .icon-btn { width: 24px; height: 24px; min-height: 0; font-size: 16px; }
+body.mobile-ui #questTrackerSummary { padding: 4px 7px; font-size: 9.5px; }
+body.mobile-ui #questTrackerBody { padding: 6px 7px 8px; gap: 6px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
+body.mobile-ui #questTracker.collapsed { display: flex; }
+body.mobile-ui #questTracker.collapsed #questTrackerSummary { border-bottom: 0; }
+
+/* HUD 档位：标准（≥900px）、紧凑（700–899px，沿用原手机布局）、极简（<700px） */
+body.mobile-ui.hud-standard #topbar { height: 36px; gap: 5px; padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); }
+body.mobile-ui.hud-standard #researchPill { min-width: 100px; height: 27px; padding: 0 8px; font-size: 10.5px; }
+body.mobile-ui.hud-standard .top-actions { gap: 4px; }
+body.mobile-ui.hud-standard .top-actions .btn { padding: 4px 7px; min-height: 27px; font-size: 10.5px; }
+body.mobile-ui.hud-standard #playerPanel { top: 42px; width: 168px; padding: 6px 8px; }
+body.mobile-ui.hud-standard #minimapWrap, body.mobile-ui.hud-standard.touch-mode #minimapWrap { top: 42px; width: 120px; }
+body.mobile-ui.hud-standard #minimap { width: 112px; height: 112px; }
+body.mobile-ui.hud-standard #bottomArea { left: 128px; right: 196px; }
+body.mobile-ui.hud-standard #rightDock, body.mobile-ui.hud-standard.touch-mode #rightDock { width: 232px; }
+body.mobile-ui.hud-standard #buildBar { min-height: 86px; }
+
+body.mobile-ui.hud-minimal #topbar { height: 27px; padding: 0 max(3px, env(safe-area-inset-right)) 0 max(3px, env(safe-area-inset-left)); gap: 2px; }
+body.mobile-ui.hud-minimal #topbar .brand { font-size: 9px; gap: 3px; }
+body.mobile-ui.hud-minimal #topbar .brand .brand-full, body.mobile-ui.hud-minimal #topbar .brand small { display: none; }
+body.mobile-ui.hud-minimal #researchPill { min-width: 54px; height: 21px; padding: 0 4px; font-size: 8px; gap: 2px; }
+body.mobile-ui.hud-minimal #worldPills { display: none; }
+body.mobile-ui.hud-minimal .top-actions { gap: 1px; }
+body.mobile-ui.hud-minimal .top-actions .btn { padding: 1px 3px; min-height: 21px; font-size: 8.5px; border-radius: 4px; }
+body.mobile-ui.hud-minimal #playerPanel { top: 30px; left: max(4px, env(safe-area-inset-left)); width: 118px; padding: 3px 4px; }
+body.mobile-ui.hud-minimal #playerPanel .ammo-row, body.mobile-ui.hud-minimal #playerPanel .mag-strip, body.mobile-ui.hud-minimal #playerPanel .player-footer { display: none; }
+body.mobile-ui.hud-minimal #playerPanel #playerName { font-size: 9.5px; }
+body.mobile-ui.hud-minimal #playerPanel #playerCoord { display: none; }
+body.mobile-ui.hud-minimal #minimapWrap, body.mobile-ui.hud-minimal.touch-mode #minimapWrap { top: 30px; width: 76px; padding: 2px; }
+body.mobile-ui.hud-minimal #minimap { width: 70px; height: 70px; }
+body.mobile-ui.hud-minimal .minimap-legend { display: none; }
+body.mobile-ui.hud-minimal #bottomArea { left: 88px; right: 156px; bottom: max(2px, env(safe-area-inset-bottom)); }
+body.mobile-ui.hud-minimal #buildBar { min-height: 76px; padding: 3px; }
+body.mobile-ui.hud-minimal #buildBar .build-tab { font-size: 9px; padding: 2px 5px; }
+body.mobile-ui.hud-minimal #rightDock, body.mobile-ui.hud-minimal.touch-mode #rightDock { width: 164px; right: 5px; }
+body.mobile-ui.hud-minimal #questTracker .tracker-head-actions .btn { max-width: 42px; overflow: hidden; text-overflow: ellipsis; }
+body.mobile-ui.hud-minimal #toasts { top: 30px; }
+
+/* ── fix38：分享预览、蓝图库页签/阶段筛选、收藏与最近使用、存档重命名 ── */
+.share-preview-overlay { position: fixed; inset: 0; z-index: 2600; display: flex; align-items: center; justify-content: center; padding: 14px; background: rgba(4, 10, 16, .66); backdrop-filter: blur(3px); }
+.share-preview-overlay.hidden { display: none; }
+.share-preview-box { width: min(520px, 94vw); max-height: 82vh; overflow: auto; background: linear-gradient(180deg, #17232f, #0f1821); border: 1px solid rgba(120, 180, 230, .32); border-radius: 12px; padding: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, .55); }
+.share-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.share-preview-head h3 { margin: 0; font-size: 15px; color: #e8f4ff; }
+.share-preview-body { font-size: 12px; line-height: 1.65; color: #c7d8e8; }
+.share-preview-body .share-preview-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dashed rgba(130, 170, 205, .16); }
+.share-preview-body .share-preview-row b { color: #eaf5ff; font-weight: 600; text-align: right; }
+.share-preview-body .share-compat { margin-top: 8px; padding: 6px 8px; border-radius: 7px; font-size: 11.5px; background: rgba(120, 200, 140, .12); border: 1px solid rgba(120, 200, 140, .35); color: #a9edc0; }
+.share-preview-body .share-compat.legacy { background: rgba(240, 190, 90, .12); border-color: rgba(240, 190, 90, .38); color: #f4d38a; }
+.share-preview-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.bp-tabs { flex-wrap: wrap; row-gap: 4px; }
+.bp-tab-spacer { flex: 1; min-width: 6px; }
+.bp-stage-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 10px; }
+.bp-summary { color: #9fc3df; font-size: 11.5px; line-height: 1.5; margin-top: 3px; }
+.bp-recent-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 5px; font-size: 10px; color: #10202c; background: #7fd0ff; vertical-align: middle; }
+.save-rename-input { width: 100%; box-sizing: border-box; margin-top: 6px; }
+.save-actions { flex-wrap: wrap; row-gap: 4px; }
+.help-card textarea.sm-input { width: 100%; box-sizing: border-box; margin: 8px 0 6px; resize: vertical; font-size: 11.5px; line-height: 1.5; }
+.circuit-preset-box { border: 1px solid rgba(110, 190, 255, .28); border-radius: 9px; background: rgba(45, 95, 145, .12); padding: 9px; }
+.insp-btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0; }
+.insp-btns.wrap { flex-wrap: wrap; row-gap: 5px; }
+@media (max-width: 760px) {
+  .bp-actions { gap: 4px; }
+  .bp-actions .btn { font-size: 10.5px; padding: 3px 6px; }
+  .share-preview-box { padding: 11px; }
+  .help-card textarea.sm-input { font-size: 11px; }
+}

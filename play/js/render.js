@@ -333,6 +333,7 @@ export class Renderer {
   draw(now, dt) {
     const g = this.game, st = g.state;
     if (!st) return;
+    const lq = this.lowQuality = (g.lowQuality === true || (typeof localStorage !== 'undefined' && localStorage.getItem('sf_quality') === 'low'));
     if (!this.mapBuilt) this.buildMap();
     const dpr = this.dpr, Wpx = window.innerWidth, Hpx = window.innerHeight;
     // 恢复高清晰平滑渲染：直接按设备像素比画到主画布，不再降采样成粗像素块
@@ -373,7 +374,7 @@ export class Renderer {
 
     // 实体列表
     const ents = Object.values(st.entities || {});
-    const ctxObj = { g, st, now, dt, visible, lowRes: true };
+    const ctxObj = { g, st, now, dt, visible, lowRes: true, lowQuality: lq };
     // 酸液弹落点预警：画在地面层，让玩家能看清落点并提前走开
     for (const s of st.acidShots || []) if (visible(s.tx, s.ty, 1)) this.drawAcidWarning(ctx, s, ctxObj);
 
@@ -617,7 +618,7 @@ export class Renderer {
     ctx.strokeStyle = '#46525e'; ctx.lineWidth = 0.04; ctx.stroke();
     roundRect(ctx, -0.5, -0.3, 1.0, 0.6, 0.06); ctx.fillStyle = '#313941'; ctx.fill();
     // 移动箭头纹理
-    const off = (o.now * 1.9) % 0.32;
+    const off = o.lowQuality ? 0 : (o.now * 1.9) % 0.32;
     ctx.strokeStyle = col; ctx.lineWidth = 0.065; ctx.globalAlpha = 0.9; ctx.lineCap = 'round';
     for (let k = -2; k <= 2; k++) {
       const x = -0.55 + k * 0.32 + off;
@@ -647,7 +648,7 @@ export class Renderer {
     roundRect(ctx, -0.5, -0.46, 1.0, 0.92, 0.14); ctx.fillStyle = '#252b32'; ctx.fill(); ctx.strokeStyle = '#52606c'; ctx.lineWidth = 0.045; ctx.stroke();
     roundRect(ctx, -0.44, -0.4, 0.88, 0.8, 0.1); ctx.fillStyle = '#323b44'; ctx.fill();
     ctx.strokeStyle = '#d2b14c'; ctx.lineWidth = 0.06; ctx.lineCap = 'round';
-    const off = (o.now * 1.6) % 0.3;
+    const off = o.lowQuality ? 0 : (o.now * 1.6) % 0.3;
     for (let k = 0; k < 2; k++) { const x = -0.34 + k * 0.32 + off - 0.15; ctx.beginPath(); ctx.moveTo(x, -0.12); ctx.lineTo(x + 0.12, 0); ctx.lineTo(x, 0.12); ctx.stroke(); }
     ctx.strokeStyle = '#e3c45b'; ctx.beginPath(); ctx.moveTo(0.0, 0); ctx.lineTo(0.26, -0.26); ctx.moveTo(0.0, 0); ctx.lineTo(0.26, 0.26); ctx.stroke();
     ctx.fillStyle = '#d2b14c'; ctx.beginPath(); ctx.arc(-0.28, 0, 0.1, 0, 6.28); ctx.fill();
@@ -836,7 +837,7 @@ export class Renderer {
     const ore = o.st.map.ore[e.y * W + e.x];
     ctx.fillStyle = ORE_COLORS[ore] || '#5a646e'; roundRect(ctx, -0.3, -0.26, 0.6, 0.52, 0.06); ctx.fill();
     // 旋转钻头
-    if (e.working) { ctx.save(); ctx.translate(0.03, 0); ctx.rotate(o.now * 4 + e.id); ctx.fillStyle = '#d6dde2'; ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; ctx.lineTo(Math.cos(a) * 0.25, Math.sin(a) * 0.25); ctx.lineTo(Math.cos(a + 0.5) * 0.1, Math.sin(a + 0.5) * 0.1); } ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#5d6973'; ctx.lineWidth = 0.03; ctx.stroke(); ctx.restore(); }
+    if (e.working && !o.lowQuality) { ctx.save(); ctx.translate(0.03, 0); ctx.rotate(o.now * 4 + e.id); ctx.fillStyle = '#d6dde2'; ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; ctx.lineTo(Math.cos(a) * 0.25, Math.sin(a) * 0.25); ctx.lineTo(Math.cos(a + 0.5) * 0.1, Math.sin(a + 0.5) * 0.1); } ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#5d6973'; ctx.lineWidth = 0.03; ctx.stroke(); ctx.restore(); }
     else { ctx.fillStyle = '#c9d2d9'; ctx.beginPath(); ctx.arc(0.03, 0, 0.17, 0, 6.28); ctx.fill(); }
     // 输出方向箭头
     ctx.fillStyle = '#e8c65a'; ctx.beginPath(); ctx.moveTo(0.34, -0.12); ctx.lineTo(0.49, 0); ctx.lineTo(0.34, 0.12); ctx.fill();
@@ -856,7 +857,7 @@ export class Renderer {
       ctx.fillStyle = '#55a9ff'; ctx.beginPath(); ctx.arc(0, -0.05, 0.15, 0, 6.28); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.beginPath(); ctx.arc(-0.05, -0.1, 0.05, 0, 6.28); ctx.fill();
       ctx.fillStyle = '#d4e1ec'; ctx.beginPath(); ctx.moveTo(-0.15, -0.3); ctx.lineTo(0.15, -0.3); ctx.lineTo(0.08, -0.5); ctx.lineTo(-0.08, -0.5); ctx.fill();
     } else {
-      const ang = -0.35 + Math.sin(o.now * 2.4 + e.id) * 0.13;
+      const ang = o.lowQuality ? -0.35 : -0.35 + Math.sin(o.now * 2.4 + e.id) * 0.13;
       ctx.save(); ctx.translate(-0.12, -0.06); ctx.rotate(ang);
       ctx.strokeStyle = '#d9b65b'; ctx.lineWidth = 0.11; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-0.36, 0); ctx.lineTo(0.38, 0); ctx.stroke();
       ctx.fillStyle = '#4c5862'; ctx.beginPath(); ctx.moveTo(0.36, -0.15); ctx.lineTo(0.52, 0); ctx.lineTo(0.36, 0.15); ctx.closePath(); ctx.fill();
@@ -876,7 +877,7 @@ export class Renderer {
     // 炉门与火
     roundRect(ctx, -0.2, 0.03, 0.4, 0.27, 0.05); ctx.fillStyle = '#1a1512'; ctx.fill();
     if (e.working) {
-      const flick = 0.85 + Math.sin(o.now * 13 + e.id) * 0.15;
+      const flick = o.lowQuality ? 0.9 : 0.85 + Math.sin(o.now * 13 + e.id) * 0.15;
       const fg = ctx.createRadialGradient(0, 0.2, 0.01, 0, 0.2, 0.25 * flick); fg.addColorStop(0, '#fff4b0'); fg.addColorStop(0.45, '#ff9a3a'); fg.addColorStop(1, 'rgba(255,80,10,0)');
       ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(0, 0.2, 0.26, 0, 6.28); ctx.fill();
     } else { ctx.fillStyle = '#46342b'; ctx.beginPath(); ctx.arc(0, 0.18, 0.08, 0, 6.28); ctx.fill(); }
@@ -900,7 +901,7 @@ export class Renderer {
     roundRect(ctx, -0.43, -0.4, 0.86, 0.82, 0.11); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.42); ctx.lineWidth = 0.045; ctx.stroke();
     roundRect(ctx, -0.34, -0.3, 0.68, 0.48, 0.06); ctx.fillStyle = 'rgba(15,22,29,.55)'; ctx.fill();
     // 齿轮
-    const rot = e.working ? o.now * 1.6 : 0;
+    const rot = e.working && !o.lowQuality ? o.now * 1.6 : 0;
     ctx.save(); ctx.translate(0.0, -0.06); ctx.rotate(rot);
     ctx.strokeStyle = '#d6c06c'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.arc(0, 0, 0.15, 0, 6.28); ctx.stroke();
     ctx.strokeStyle = '#d6c06c'; ctx.lineWidth = 0.06; for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 0.17, Math.sin(a) * 0.17); ctx.lineTo(Math.cos(a) * 0.25, Math.sin(a) * 0.25); ctx.stroke(); }
@@ -924,7 +925,7 @@ export class Renderer {
       ctx.fillStyle = '#d0dae2'; ctx.fillRect(x - r, -0.08, r * 2, 0.04);
     }
     ctx.strokeStyle = '#c0ccd5'; ctx.lineWidth = 0.04; ctx.beginPath(); ctx.moveTo(-0.1, -0.1); ctx.lineTo(0.28, -0.02); ctx.stroke();
-    if (e.working) { ctx.fillStyle = `rgba(255,150,60,${0.55 + Math.sin(o.now * 8) * 0.25})`; ctx.beginPath(); ctx.arc(0.28, 0.08, 0.06, 0, 6.28); ctx.fill(); }
+    if (e.working) { ctx.fillStyle = o.lowQuality ? 'rgba(255,150,60,.65)' : `rgba(255,150,60,${0.55 + Math.sin(o.now * 8) * 0.25})`; ctx.beginPath(); ctx.arc(0.28, 0.08, 0.06, 0, 6.28); ctx.fill(); }
     if (e.recipe && e.progress > 0) { const p = Math.min(1, e.progress / RECIPES[e.recipe].time); ctx.fillStyle = '#16202a'; roundRect(ctx, -0.4, 0.36, 0.8, 0.07, 0.03); ctx.fill(); ctx.fillStyle = '#c984ff'; roundRect(ctx, -0.4, 0.36, 0.8 * p, 0.07, 0.03); ctx.fill(); }
     ctx.restore();
   }
@@ -1327,7 +1328,7 @@ export class Renderer {
         ctx.fillStyle = 'rgba(140,210,255,.65)'; roundRect(ctx, 0.34, -0.18, 0.08, 0.36, 0.04); ctx.fill();
         ctx.fillStyle = '#ffe9a0'; ctx.beginPath(); ctx.arc(0.53, 0, 0.06, 0, 6.28); ctx.fill();
         ctx.fillStyle = '#323a42'; ctx.fillRect(-0.5, -0.27, 0.3, 0.09); ctx.fillRect(-0.5, 0.18, 0.3, 0.09); ctx.fillRect(-0.12, -0.27, 0.3, 0.09); ctx.fillRect(-0.12, 0.18, 0.3, 0.09);
-        if (e.state === 'moving' && (e.fuel || 0) > 0) {
+        if (e.state === 'moving' && (e.fuel || 0) > 0 && !o.lowQuality) {
           for (let k = 0; k < 3; k++) { const a = 0.25 - ((o.now * 1.5 + k * 0.33) % 1); ctx.fillStyle = `rgba(220,230,240,${0.25 * (a + 0.5)})`; ctx.beginPath(); ctx.arc(-0.6 + a * 0.5, Math.sin(o.now * 5 + k) * 0.08, 0.09 + k * 0.025, 0, 6.28); ctx.fill(); }
         }
         if ((e.fuel || 0) <= 0) { ctx.fillStyle = '#ff7d62'; ctx.beginPath(); ctx.arc(-0.2, 0, 0.055, 0, 6.28); ctx.fill(); }
@@ -1347,7 +1348,7 @@ export class Renderer {
     ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(0.06, 0.22, 0.2, 0.08, 0, 0, 6.28); ctx.fill();
     ctx.strokeStyle = 'rgba(210,230,245,.5)'; ctx.lineWidth = 0.03; const sp = o.now * 30 + b.id.length;
     ctx.beginPath(); ctx.moveTo(-0.22, -0.03); ctx.lineTo(0.22, -0.03 + Math.sin(sp) * 0.02); ctx.stroke();
-    ctx.fillStyle = b.kind === 'build' ? '#f1c45a' : '#69b7ff'; ctx.beginPath(); ctx.arc(0, 0, 0.17, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#1f2830'; ctx.lineWidth = 0.035; ctx.stroke();
+    ctx.fillStyle = b.kind === 'build' ? '#f1c45a' : b.kind === 'resupply' ? '#ffb24a' : '#69b7ff'; ctx.beginPath(); ctx.arc(0, 0, 0.17, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#1f2830'; ctx.lineWidth = 0.035; ctx.stroke();
     ctx.fillStyle = '#39444e'; roundRect(ctx, -0.14, -0.08, 0.28, 0.12, 0.04); ctx.fill();
     ctx.fillStyle = b.kind === 'build' && b.item ? (ITEM_COLORS[b.item] || '#ddd') : '#dce9f4'; roundRect(ctx, -0.09, 0.15, 0.18, 0.15, 0.04); ctx.fill();
     ctx.fillStyle = '#ffe58a'; ctx.beginPath(); ctx.arc(0, -0.05, 0.035, 0, 6.28); ctx.fill();
@@ -1738,6 +1739,10 @@ export class Renderer {
     const scale = fit / W * zoom;
     const cx = opts.cx ?? W / 2, cy = opts.cy ?? H / 2;
     const ox = w / 2 - cx * scale, oy = h / 2 - cy * scale;
+    // 大地图只绘制当前视口内的实体（视野外分块裁剪），降低缩小时的绘制开销
+    const vx0 = big ? Math.max(0, (0 - ox) / scale - 3) : 0, vx1 = big ? Math.min(W, (w - ox) / scale + 3) : W;
+    const vy0 = big ? Math.max(0, (0 - oy) / scale - 3) : 0, vy1 = big ? Math.min(H, (h - oy) / scale + 3) : H;
+    const inView = (x, y) => !big || (x >= vx0 && x <= vx1 && y >= vy0 && y <= vy1);
     const px = (x) => ox + x * scale, py = (y) => oy + y * scale;
     this.ensureMiniMap(st);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
@@ -1753,6 +1758,7 @@ export class Renderer {
     const mw = Math.max(big ? 2.4 : 2, scale * 0.85);
     for (const id in st.entities) {
       const e = st.entities[id]; if (e.ghost) continue;
+      if (!inView(e.x, e.y)) continue;
       if (e.type === 'rail') { ctx.fillStyle = '#9da8b2'; ctx.fillRect(px(e.x), py(e.y), Math.max(1, scale), Math.max(1, scale)); }
       else if (e.type === 'train') { if (e.carPos) for (const cp of e.carPos) { ctx.fillStyle = '#ffd166'; ctx.fillRect(px(cp.x) - mw * 0.7, py(cp.y) - mw * 0.7, mw * 1.4, mw * 1.4); } }
       else {
@@ -1762,7 +1768,7 @@ export class Renderer {
     }
     const prad = big ? Math.max(4.5, fit * 0.009) : 3.2;
     for (const pid in st.players) {
-      const p = st.players[pid]; if (p.online === false || p.dead) continue;
+      const p = st.players[pid]; if (p.online === false || p.dead || !inView(p.x, p.y)) continue;
       const x = px(p.x), y = py(p.y);
       ctx.fillStyle = '#0b1118'; ctx.fillRect(x - prad - 1, y - prad - 1, prad * 2 + 2, prad * 2 + 2);
       ctx.fillStyle = p.color || '#4fa3ff'; ctx.fillRect(x - prad, y - prad, prad * 2, prad * 2);
@@ -1771,12 +1777,13 @@ export class Renderer {
     }
     const nrad = big ? Math.max(3.6, fit * 0.007) : 3;
     for (const n of st.nests || []) {
+      if (!inView(n.x, n.y)) continue;
       const x = px(n.x), y = py(n.y);
       ctx.fillStyle = '#3a1018'; ctx.fillRect(x - nrad - 1, y - nrad - 1, nrad * 2 + 2, nrad * 2 + 2);
       ctx.fillStyle = '#ff5d7a'; ctx.fillRect(x - nrad, y - nrad, nrad * 2, nrad * 2);
     }
     const erad = Math.max(1.5, mw * 0.55);
-    for (const en of st.enemies || []) { ctx.fillStyle = en.kind === 'spitter' ? '#b6e85c' : '#ff9a5c'; ctx.fillRect(px(en.x) - erad, py(en.y) - erad, erad * 2, erad * 2); }
+    for (const en of st.enemies || []) { if (!inView(en.x, en.y)) continue; ctx.fillStyle = en.kind === 'spitter' ? '#b6e85c' : '#ff9a5c'; ctx.fillRect(px(en.x) - erad, py(en.y) - erad, erad * 2, erad * 2); }
     // 迷雾
     if (!this.fogReady) this.buildFog();
     if (this.fogReady && this.fogCanvas) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(this.fogCanvas, ox, oy, W * scale, H * scale); ctx.restore(); }

@@ -1,0 +1,15 @@
+{
+  "current": "20261222-fix38",
+  "releases": [
+    {
+      "version": "20261222-fix38",
+      "releasedAt": "2026-12-22",
+      "note": "任务追踪抽屉化；联机 RTT 动态快照/自动重连/地图分块；分享码 v2 预览校验；蓝图库 48 张官方蓝图/收藏/最近/自动施工；快捷电路模块、列车调度、炮塔自动补给、维修站维修包与城墙优先、勘探雷达与矿脉耗尽提示；HUD 三档、画质档位、存档压缩、反馈诊断与发布回滚记录",
+      "apkName": "XingheFactory-Android-d7f6b42a.apk",
+      "bytes": 353815,
+      "sha256": "d7f6b42a71881a215cc586c9e3a3e9ce856253496cff36a8e150ea9f9d9edd8f",
+      "recordedAt": "2026-12-21T20:37:52.998Z",
+      "rollbackTo": null
+    }
+  ]
+}
