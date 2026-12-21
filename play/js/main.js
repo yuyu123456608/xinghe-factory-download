@@ -31,7 +31,7 @@ const G = {
   state: null, tileMap: new Map(), renderer: null,
   camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
   localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null,
-  keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null,
+  keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null, pointerOverUi: false,
   selected: null, buildDir: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
   inspectorId: null, modal: null, invFilter: 'all', techSelected: null, techSearch: '', techFilter: 'all', techZoom: 0.85, invSearch: '',
@@ -223,7 +223,7 @@ function onJoined(msg) {
   rebuildTileMap();
   const p = localPlayer();
   if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; }
-  G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null;
+  G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null; G.pointerOverUi = false;
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.cameraLocked = false; G.zoom = 1.05;
   G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
   G.effects = [];
@@ -674,7 +674,7 @@ function isTileExplored(x, y) {
 }
 function updateTooltip() {
   const tip = $('tooltip');
-  if (!G.joined || G.modal || !G.state) { tip.classList.add('hidden'); return; }
+  if (!G.joined || G.modal || !G.state || G.pointerOverUi) { tip.classList.add('hidden'); return; }
   if (G.hover && !G.selected && !isTileExplored(G.hover.x, G.hover.y)) { tip.classList.add('hidden'); return; }
   if (G.hover && G.selected?.kind === 'item') {
     const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap);
@@ -865,23 +865,32 @@ function initInput() {
 
   const canvas = $('game');
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+  // HUD/按钮上的触摸或鼠标事件不能改写场景悬停格，避免按下按钮时误操作按钮下面的建筑
+  document.addEventListener('pointerdown', e => {
+    const t = e.target;
+    if (t === canvas) { G.pointerOverUi = false; return; }
+    if (t?.closest && t.closest('#hud')) G.pointerOverUi = true;
+  }, true);
   // 触屏：点击/拖动场景直接瞄准与交互；不依赖鼠标悬停
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
     if (!G.joined || inModal()) return;
     e.preventDefault(); enableTouchMode(); ensureAudio();
+    G.pointerOverUi = false;
     updateMouseFromEvent(e);
     G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
     onLeftDown({ shiftKey: false });
   });
   canvas.addEventListener('pointermove', e => {
     if (e.pointerType !== 'touch' || !G.joined) return;
+    G.pointerOverUi = false;
     updateMouseFromEvent(e);
     G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
   });
   canvas.addEventListener('mousedown', e => {
     if (!G.joined || inModal()) return;
     ensureAudio();
+    G.pointerOverUi = false;
     updateMouseFromEvent(e);
     if (e.button === 0) onLeftDown(e);
     else if (e.button === 2) onRightDown(e);
@@ -889,6 +898,8 @@ function initInput() {
   });
   window.addEventListener('mousemove', e => {
     if (!G.joined) return;
+    if (e.target !== canvas) { G.pointerOverUi = true; return; }
+    G.pointerOverUi = false;
     updateMouseFromEvent(e);
   });
   window.addEventListener('mouseup', e => {

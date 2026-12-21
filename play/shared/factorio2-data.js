@@ -136,7 +136,7 @@ export const F2_ITEMS = [
     "shape": "brick",
     "mag": 0,
     "damage": 0,
-    "desc": "石砖：官方 2.0.77 基础版物品。",
+    "desc": "由石料烧制的基础建材，用于砌墙、铺地和部分建筑。",
     "officialType": "item"
   },
   {
@@ -152,7 +152,7 @@ export const F2_ITEMS = [
     "shape": "wood",
     "mag": 0,
     "damage": 0,
-    "desc": "木材：官方 2.0.77 基础版物品。",
+    "desc": "砍伐树木获得，可作早期燃料，也是部分手搓物品的材料。",
     "officialType": "item"
   },
   {
@@ -168,7 +168,7 @@ export const F2_ITEMS = [
     "shape": "coal",
     "mag": 0,
     "damage": 0,
-    "desc": "煤炭：官方 2.0.77 基础版物品。",
+    "desc": "采矿获得的基础燃料，也用于塑料、硫磺等化工生产。",
     "officialType": "item"
   },
   {
@@ -184,7 +184,7 @@ export const F2_ITEMS = [
     "shape": "ore",
     "mag": 0,
     "damage": 0,
-    "desc": "石料：官方 2.0.77 基础版物品。",
+    "desc": "采矿获得的石料，可烧成石砖，也用于石炉、石墙等基础建筑。",
     "officialType": "item"
   },
   {
@@ -200,7 +200,7 @@ export const F2_ITEMS = [
     "shape": "ore",
     "mag": 0,
     "damage": 0,
-    "desc": "铁矿石：官方 2.0.77 基础版物品。",
+    "desc": "在石炉、钢炉或电炉中冶炼成铁板的原料。",
     "officialType": "item"
   },
   {
@@ -216,7 +216,7 @@ export const F2_ITEMS = [
     "shape": "ore",
     "mag": 0,
     "damage": 0,
-    "desc": "铜矿石：官方 2.0.77 基础版物品。",
+    "desc": "在熔炉中冶炼成铜板，是电路和铜线的原料。",
     "officialType": "item"
   },
   {
@@ -264,7 +264,7 @@ export const F2_ITEMS = [
     "shape": "cable",
     "mag": 0,
     "damage": 0,
-    "desc": "铜线：官方 2.0.77 基础版物品。",
+    "desc": "由铜板制成，用于生产电路板、电动机组等。",
     "officialType": "item"
   },
   {
@@ -280,7 +280,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "铁棒：官方 2.0.77 基础版物品。",
+    "desc": "由铁板压成，用于制作传送带、机械臂和部分工具。",
     "officialType": "item"
   },
   {
@@ -296,7 +296,7 @@ export const F2_ITEMS = [
     "shape": "gear",
     "mag": 0,
     "damage": 0,
-    "desc": "铁齿轮：官方 2.0.77 基础版物品。",
+    "desc": "由铁板制成的基础零件，用于组装机、传送带和机械臂等。",
     "officialType": "item"
   },
   {
@@ -328,7 +328,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "木箱：官方 2.0.77 基础版物品。",
+    "desc": "16 格储物箱，最基础的物品缓存，可由机械臂装卸。",
     "officialType": "item",
     "place": "wooden-chest"
   },
@@ -345,7 +345,7 @@ export const F2_ITEMS = [
     "shape": "furnace",
     "mag": 0,
     "damage": 0,
-    "desc": "石炉：官方 2.0.77 基础版物品。",
+    "desc": "烧煤或木材熔炼矿石，可把铁矿炼成铁板、铜矿炼成铜板、石料烧成石砖。",
     "officialType": "item",
     "place": "stone-furnace"
   },
@@ -362,7 +362,7 @@ export const F2_ITEMS = [
     "shape": "drill",
     "mag": 0,
     "damage": 0,
-    "desc": "热能采矿机：官方 2.0.77 基础版物品。",
+    "desc": "烧燃料的采矿机，放在矿脉上自动采矿，并把矿石吐到正前方一格。",
     "officialType": "item",
     "place": "burner-mining-drill"
   },
@@ -379,7 +379,7 @@ export const F2_ITEMS = [
     "shape": "drill",
     "mag": 0,
     "damage": 0,
-    "desc": "电动采矿机：官方 2.0.77 基础版物品。",
+    "desc": "通电采矿机，不需烧燃料，采矿速度比热能采矿机更快。",
     "officialType": "item",
     "place": "electric-mining-drill"
   },
@@ -396,7 +396,7 @@ export const F2_ITEMS = [
     "shape": "inserter",
     "mag": 0,
     "damage": 0,
-    "desc": "热能机械臂：官方 2.0.77 基础版物品。",
+    "desc": "烧煤或木材的热能机械臂，不用接电，但搬运速度较慢。",
     "officialType": "item",
     "place": "burner-inserter"
   },
@@ -413,7 +413,7 @@ export const F2_ITEMS = [
     "shape": "inserter",
     "mag": 0,
     "damage": 0,
-    "desc": "机械臂：官方 2.0.77 基础版物品。",
+    "desc": "通电机械臂，从身后一格抓 1 件物品放到身前 1 格，用于装卸传送带和机器。",
     "officialType": "item",
     "place": "inserter"
   },
@@ -430,7 +430,7 @@ export const F2_ITEMS = [
     "shape": "inserter",
     "mag": 0,
     "damage": 0,
-    "desc": "快速机械臂：官方 2.0.77 基础版物品。",
+    "desc": "更快的电动机械臂，单次仍搬 1 件，适合速度要求更高的产线。",
     "officialType": "item",
     "place": "fast-inserter"
   },
@@ -447,7 +447,7 @@ export const F2_ITEMS = [
     "shape": "inserter",
     "mag": 0,
     "damage": 0,
-    "desc": "长臂机械臂：官方 2.0.77 基础版物品。",
+    "desc": "长臂机械臂，能从 2 格外抓取并放到 2 格外的位置。",
     "officialType": "item",
     "place": "long-handed-inserter"
   },
@@ -464,7 +464,7 @@ export const F2_ITEMS = [
     "shape": "pumpjack",
     "mag": 0,
     "damage": 0,
-    "desc": "抽水机：官方 2.0.77 基础版物品。",
+    "desc": "放在湖岸边抽水，为锅炉和化工厂提供水源。",
     "officialType": "item",
     "place": "offshore-pump"
   },
@@ -481,7 +481,7 @@ export const F2_ITEMS = [
     "shape": "pipe",
     "mag": 0,
     "damage": 0,
-    "desc": "管道：官方 2.0.77 基础版物品。",
+    "desc": "输送水、蒸汽、原油等流体，连接泵、锅炉和化工厂。",
     "officialType": "item",
     "place": "pipe"
   },
@@ -498,7 +498,7 @@ export const F2_ITEMS = [
     "shape": "boiler",
     "mag": 0,
     "damage": 0,
-    "desc": "锅炉：官方 2.0.77 基础版物品。",
+    "desc": "烧燃料把水加热成蒸汽，为蒸汽机提供动力。",
     "officialType": "item",
     "place": "boiler"
   },
@@ -515,7 +515,7 @@ export const F2_ITEMS = [
     "shape": "engine",
     "mag": 0,
     "damage": 0,
-    "desc": "蒸汽机：官方 2.0.77 基础版物品。",
+    "desc": "消耗锅炉产生的蒸汽发电，是前期最基础的发电机。",
     "officialType": "item",
     "place": "steam-engine"
   },
@@ -532,7 +532,7 @@ export const F2_ITEMS = [
     "shape": "pole",
     "mag": 0,
     "damage": 0,
-    "desc": "小型电线杆：官方 2.0.77 基础版物品。",
+    "desc": "基础电线杆，覆盖范围较小，用来把发电机、机器和电线连成电网。",
     "officialType": "item",
     "place": "small-electric-pole"
   },
@@ -549,7 +549,7 @@ export const F2_ITEMS = [
     "shape": "radar",
     "mag": 0,
     "damage": 0,
-    "desc": "雷达：官方 2.0.77 基础版物品。",
+    "desc": "通电后持续揭开周围迷雾，并扫描更远区域的地图。",
     "officialType": "item",
     "place": "radar"
   },
@@ -566,7 +566,7 @@ export const F2_ITEMS = [
     "shape": "lamp",
     "mag": 0,
     "damage": 0,
-    "desc": "照明灯：官方 2.0.77 基础版物品。",
+    "desc": "夜间或缺光时提供照明，需要接电。",
     "officialType": "item",
     "place": "small-lamp"
   },
@@ -583,7 +583,7 @@ export const F2_ITEMS = [
     "shape": "pipe",
     "mag": 0,
     "damage": 0,
-    "desc": "地下管道：官方 2.0.77 基础版物品。",
+    "desc": "成对放置，让管道从地下穿过地面和障碍，节省空间。",
     "officialType": "item",
     "place": "pipe-to-ground"
   },
@@ -600,7 +600,7 @@ export const F2_ITEMS = [
     "shape": "assembler",
     "mag": 0,
     "damage": 0,
-    "desc": "组装机 1 型：官方 2.0.77 基础版物品。",
+    "desc": "按选定配方自动生产零件，速度较慢，可接传送带和机械臂。",
     "officialType": "item",
     "place": "assembling-machine-1"
   },
@@ -617,7 +617,7 @@ export const F2_ITEMS = [
     "shape": "assembler",
     "mag": 0,
     "damage": 0,
-    "desc": "组装机 2 型：官方 2.0.77 基础版物品。",
+    "desc": "比组装机 1 型更快，并可安装模块。",
     "officialType": "item",
     "place": "assembling-machine-2"
   },
@@ -634,7 +634,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "红线：官方 2.0.77 基础版物品。",
+    "desc": "连线工具，在两个建筑或运算器之间传递红色电路信号。",
     "officialType": "item"
   },
   {
@@ -650,7 +650,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "绿线：官方 2.0.77 基础版物品。",
+    "desc": "连线工具，在两个建筑或运算器之间传递绿色电路信号。",
     "officialType": "item"
   },
   {
@@ -666,7 +666,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "铜线缆：官方 2.0.77 基础版物品。",
+    "desc": "电线材料，用来连接电线杆、输电塔和需要供电的建筑。",
     "officialType": "item"
   },
   {
@@ -699,7 +699,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "修理包：官方 2.0.77 基础版物品。",
+    "desc": "修复受损的建筑或载具，恢复耐久。",
     "officialType": "repair-tool"
   },
   {
@@ -715,7 +715,7 @@ export const F2_ITEMS = [
     "shape": "wall",
     "mag": 0,
     "damage": 0,
-    "desc": "石墙：官方 2.0.77 基础版物品。",
+    "desc": "基础石墙，阻挡虫族前进，为炮塔和工厂争取时间。",
     "officialType": "item",
     "place": "stone-wall"
   },
@@ -732,7 +732,7 @@ export const F2_ITEMS = [
     "shape": "lab",
     "mag": 0,
     "damage": 0,
-    "desc": "研究中心：官方 2.0.77 基础版物品。",
+    "desc": "通电后消耗科技包研究已选择的科技，是科技树推进的核心建筑。",
     "officialType": "item",
     "place": "lab"
   },
@@ -749,7 +749,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "蓝图：官方 2.0.77 基础版物品。",
+    "desc": "记录一片建筑布局，放置为蓝图幽灵后可让建设机器人自动照着重造。",
     "officialType": "blueprint",
     "tool": true
   },
@@ -766,7 +766,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "自动化科技包：官方 2.0.77 基础版物品。",
+    "desc": "红色科技包，用于研究自动化、物流、电力和早期生产科技。",
     "officialType": "tool"
   },
   {
@@ -782,7 +782,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "物流科技包：官方 2.0.77 基础版物品。",
+    "desc": "绿色科技包，用于研究物流、铁路、重型护甲等中期科技。",
     "officialType": "tool"
   },
   {
@@ -814,7 +814,7 @@ export const F2_ITEMS = [
     "shape": "vehicle",
     "mag": 0,
     "damage": 0,
-    "desc": "汽车：官方 2.0.77 基础版物品。",
+    "desc": "需要燃料的越野车，可快速跑图、运输物品，也能撞击或碾过敌人。",
     "officialType": "item-with-entity-data",
     "place": "car"
   },
@@ -831,7 +831,7 @@ export const F2_ITEMS = [
     "shape": "gear",
     "mag": 0,
     "damage": 0,
-    "desc": "发动机：官方 2.0.77 基础版物品。",
+    "desc": "内燃发动机，用于制作汽车、机车等需要燃料动力的设备。",
     "officialType": "item"
   },
   {
@@ -847,7 +847,7 @@ export const F2_ITEMS = [
     "shape": "furnace",
     "mag": 0,
     "damage": 0,
-    "desc": "电炉：官方 2.0.77 基础版物品。",
+    "desc": "通电熔炼矿石，速度比石炉更快，并可安装模块。",
     "officialType": "item",
     "place": "electric-furnace"
   },
@@ -864,7 +864,7 @@ export const F2_ITEMS = [
     "shape": "fuel",
     "mag": 0,
     "damage": 0,
-    "desc": "固体燃料：官方 2.0.77 基础版物品。",
+    "desc": "由重油、轻油或石油气加工的高能固体燃料，可供锅炉、列车等使用。",
     "officialType": "item"
   },
   {
@@ -880,7 +880,7 @@ export const F2_ITEMS = [
     "shape": "fuel",
     "mag": 0,
     "damage": 0,
-    "desc": "火箭燃料：官方 2.0.77 基础版物品。",
+    "desc": "火箭用的高级燃料，由固体燃料和轻油等原料制成。",
     "officialType": "item"
   },
   {
@@ -896,7 +896,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "铁箱：官方 2.0.77 基础版物品。",
+    "desc": "32 格储物箱，容量是木箱的两倍，适合中期储存。",
     "officialType": "item",
     "place": "iron-chest"
   },
@@ -913,7 +913,7 @@ export const F2_ITEMS = [
     "shape": "pole",
     "mag": 0,
     "damage": 0,
-    "desc": "大型输电塔：官方 2.0.77 基础版物品。",
+    "desc": "大型输电塔，供电覆盖范围很大，适合跨区域远距离输电。",
     "officialType": "item",
     "place": "big-electric-pole"
   },
@@ -930,7 +930,7 @@ export const F2_ITEMS = [
     "shape": "pole",
     "mag": 0,
     "damage": 0,
-    "desc": "中型电线杆：官方 2.0.77 基础版物品。",
+    "desc": "中型电线杆，供电范围比小型电线杆大，也能连接更远的线路。",
     "officialType": "item",
     "place": "medium-electric-pole"
   },
@@ -947,7 +947,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "手雷：官方 2.0.77 基础版物品。",
+    "desc": "投掷后范围爆炸的手雷，可快速清理密集的小型虫群。",
     "officialType": "capsule",
     "usable": true
   },
@@ -964,7 +964,7 @@ export const F2_ITEMS = [
     "shape": "furnace",
     "mag": 0,
     "damage": 0,
-    "desc": "钢炉：官方 2.0.77 基础版物品。",
+    "desc": "升级版熔炉，熔炼速度比石炉更快，也更省燃料。",
     "officialType": "item",
     "place": "steel-furnace"
   },
@@ -981,7 +981,7 @@ export const F2_ITEMS = [
     "shape": "wall",
     "mag": 0,
     "damage": 0,
-    "desc": "大门：官方 2.0.77 基础版物品。",
+    "desc": "可自动开合的防御大门，供玩家和车辆通过，虫族需要破坏才能进入。",
     "officialType": "item",
     "place": "gate"
   },
@@ -998,7 +998,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "钢箱：官方 2.0.77 基础版物品。",
+    "desc": "48 格储物箱，容量大，适合长期储存大量物资。",
     "officialType": "item",
     "place": "steel-chest"
   },
@@ -1015,7 +1015,7 @@ export const F2_ITEMS = [
     "shape": "solar",
     "mag": 0,
     "damage": 0,
-    "desc": "太阳能板：官方 2.0.77 基础版物品。",
+    "desc": "白天将阳光转化为电能，不需要燃料，夜间停止发电。",
     "officialType": "item",
     "place": "solar-panel"
   },
@@ -1032,7 +1032,7 @@ export const F2_ITEMS = [
     "shape": "train",
     "mag": 0,
     "damage": 0,
-    "desc": "机车：官方 2.0.77 基础版物品。",
+    "desc": "铁路机车，烧燃料沿铁轨牵引货运或液罐车厢，实现远距离运输。",
     "officialType": "item-with-entity-data",
     "place": "locomotive"
   },
@@ -1049,7 +1049,7 @@ export const F2_ITEMS = [
     "shape": "train",
     "mag": 0,
     "damage": 0,
-    "desc": "货运车厢：官方 2.0.77 基础版物品。",
+    "desc": "挂在机车后面的货运车厢，可储存大量固体物品，供机械臂装卸。",
     "officialType": "item-with-entity-data",
     "place": "cargo-wagon"
   },
@@ -1066,7 +1066,7 @@ export const F2_ITEMS = [
     "shape": "rail",
     "mag": 0,
     "damage": 0,
-    "desc": "铁轨：官方 2.0.77 基础版物品。",
+    "desc": "铺设在地面上的铁轨，列车和车厢只能沿连续铁轨行驶。",
     "officialType": "rail-planner",
     "place": "straight-rail"
   },
@@ -1083,7 +1083,7 @@ export const F2_ITEMS = [
     "shape": "station",
     "mag": 0,
     "damage": 0,
-    "desc": "火车站：官方 2.0.77 基础版物品。",
+    "desc": "建在铁轨旁作为火车站，列车会自动停靠，供机械臂装卸货物。",
     "officialType": "item",
     "place": "train-stop"
   },
@@ -1100,7 +1100,7 @@ export const F2_ITEMS = [
     "shape": "signal",
     "mag": 0,
     "damage": 0,
-    "desc": "铁路信号灯：官方 2.0.77 基础版物品。",
+    "desc": "把铁路分成闭塞区间，自动控制列车通行，避免相撞。",
     "officialType": "item",
     "place": "rail-signal"
   },
@@ -1117,7 +1117,7 @@ export const F2_ITEMS = [
     "shape": "signal",
     "mag": 0,
     "damage": 0,
-    "desc": "铁路连锁信号灯：官方 2.0.77 基础版物品。",
+    "desc": "连锁信号灯，可提前判断前方路口是否畅通，常用于铁路交叉口。",
     "officialType": "item",
     "place": "rail-chain-signal"
   },
@@ -1134,7 +1134,7 @@ export const F2_ITEMS = [
     "shape": "tile",
     "mag": 0,
     "damage": 0,
-    "desc": "混凝土：官方 2.0.77 基础版物品。",
+    "desc": "铺在地面上的混凝土，平整地面并提高行走速度。",
     "officialType": "item"
   },
   {
@@ -1150,7 +1150,7 @@ export const F2_ITEMS = [
     "shape": "tile",
     "mag": 0,
     "damage": 0,
-    "desc": "精制混凝土：官方 2.0.77 基础版物品。",
+    "desc": "精制混凝土，外观更整洁，同样用于铺设高等级地面。",
     "officialType": "item"
   },
   {
@@ -1166,7 +1166,7 @@ export const F2_ITEMS = [
     "shape": "tile",
     "mag": 0,
     "damage": 0,
-    "desc": "危险混凝土：官方 2.0.77 基础版物品。",
+    "desc": "带黄黑警示条纹的混凝土铺地，可标记危险区域或通道。",
     "officialType": "item"
   },
   {
@@ -1182,7 +1182,7 @@ export const F2_ITEMS = [
     "shape": "tile",
     "mag": 0,
     "damage": 0,
-    "desc": "精制危险混凝土：官方 2.0.77 基础版物品。",
+    "desc": "精制危险混凝土，带警示条纹的平整铺地。",
     "officialType": "item"
   },
   {
@@ -1198,7 +1198,7 @@ export const F2_ITEMS = [
     "shape": "tile",
     "mag": 0,
     "damage": 0,
-    "desc": "填海料：官方 2.0.77 基础版物品。",
+    "desc": "填平湖泊或水面，把水域变成可建造、可行走的陆地。",
     "officialType": "item"
   },
   {
@@ -1214,7 +1214,7 @@ export const F2_ITEMS = [
     "shape": "battery",
     "mag": 0,
     "damage": 0,
-    "desc": "蓄电池组：官方 2.0.77 基础版物品。",
+    "desc": "电网储能设备，白天或发电富余时充电，夜间或缺电时放电。",
     "officialType": "item",
     "place": "accumulator"
   },
@@ -1231,7 +1231,7 @@ export const F2_ITEMS = [
     "shape": "ore",
     "mag": 0,
     "damage": 0,
-    "desc": "铀矿石：官方 2.0.77 基础版物品。",
+    "desc": "采矿获得的铀矿石，需要在离心机中加工成铀-235和铀-238。",
     "officialType": "item"
   },
   {
@@ -1247,7 +1247,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "防御无人机胶囊：官方 2.0.77 基础版物品。",
+    "desc": "使用后放出临时防御无人机，自动攻击附近虫族，持续一段时间后消失。",
     "officialType": "capsule",
     "usable": true
   },
@@ -1264,7 +1264,7 @@ export const F2_ITEMS = [
     "shape": "belt",
     "mag": 0,
     "damage": 0,
-    "desc": "传送带：官方 2.0.77 基础版物品。",
+    "desc": "基础传送带，自动把物品向前输送，是自动化产线的主干。",
     "officialType": "item",
     "place": "transport-belt"
   },
@@ -1281,7 +1281,7 @@ export const F2_ITEMS = [
     "shape": "belt",
     "mag": 0,
     "damage": 0,
-    "desc": "高速传送带：官方 2.0.77 基础版物品。",
+    "desc": "高速传送带，运输速度约为普通传送带的两倍。",
     "officialType": "item",
     "place": "fast-transport-belt"
   },
@@ -1298,7 +1298,7 @@ export const F2_ITEMS = [
     "shape": "belt",
     "mag": 0,
     "damage": 0,
-    "desc": "极速传送带：官方 2.0.77 基础版物品。",
+    "desc": "极速传送带，运输速度约为普通传送带的三倍，适合高吞吐产线。",
     "officialType": "item",
     "place": "express-transport-belt"
   },
@@ -1315,7 +1315,7 @@ export const F2_ITEMS = [
     "shape": "inserter",
     "mag": 0,
     "damage": 0,
-    "desc": "集装机械臂：官方 2.0.77 基础版物品。",
+    "desc": "集装机械臂，一次可抓取多件物品，适合高速传送带和机器装卸。",
     "officialType": "item",
     "place": "bulk-inserter"
   },
@@ -1332,7 +1332,7 @@ export const F2_ITEMS = [
     "shape": "assembler",
     "mag": 0,
     "damage": 0,
-    "desc": "组装机 3 型：官方 2.0.77 基础版物品。",
+    "desc": "最高级组装机，生产速度最快，并可安装更多模块。",
     "officialType": "item",
     "place": "assembling-machine-3"
   },
@@ -1349,7 +1349,7 @@ export const F2_ITEMS = [
     "shape": "train",
     "mag": 0,
     "damage": 0,
-    "desc": "液罐车厢：官方 2.0.77 基础版物品。",
+    "desc": "液罐车厢，挂在列车上运输原油、水、硫酸等流体。",
     "officialType": "item-with-entity-data",
     "place": "fluid-wagon"
   },
@@ -1366,7 +1366,7 @@ export const F2_ITEMS = [
     "shape": "train",
     "mag": 0,
     "damage": 0,
-    "desc": "火炮车厢：官方 2.0.77 基础版物品。",
+    "desc": "火炮车厢，停在射程内可远程轰击虫巢，需要火炮弹药。",
     "officialType": "item-with-entity-data",
     "place": "artillery-wagon"
   },
@@ -1383,7 +1383,7 @@ export const F2_ITEMS = [
     "shape": "vehicle",
     "mag": 0,
     "damage": 0,
-    "desc": "坦克：官方 2.0.77 基础版物品。",
+    "desc": "重装甲坦克，装备加农炮，能承受大量伤害并碾过小型敌人。",
     "officialType": "item-with-entity-data",
     "place": "tank"
   },
@@ -1400,7 +1400,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "化工科技包：官方 2.0.77 基础版物品。",
+    "desc": "蓝色科技包，用于研究化工、高级电路、石油加工等科技。",
     "officialType": "tool"
   },
   {
@@ -1416,7 +1416,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "军事科技包：官方 2.0.77 基础版物品。",
+    "desc": "灰色军事科技包，用于研究武器、弹药、炮塔和护甲。",
     "officialType": "tool"
   },
   {
@@ -1432,7 +1432,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "生产科技包：官方 2.0.77 基础版物品。",
+    "desc": "紫色科技包，用于研究高级材料、电炉和火箭相关科技。",
     "officialType": "tool"
   },
   {
@@ -1448,7 +1448,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "效用科技包：官方 2.0.77 基础版物品。",
+    "desc": "黄色科技包，用于研究机器人、核能、激光等高级科技。",
     "officialType": "tool"
   },
   {
@@ -1464,7 +1464,7 @@ export const F2_ITEMS = [
     "shape": "flask",
     "mag": 0,
     "damage": 0,
-    "desc": "太空科技包，在基础版中通过向太空发射火箭获得。",
+    "desc": "太空科技包，把卫星随火箭送入太空后获得。",
     "officialType": "tool"
   },
   {
@@ -1480,7 +1480,7 @@ export const F2_ITEMS = [
     "shape": "belt",
     "mag": 0,
     "damage": 0,
-    "desc": "地下传送带：官方 2.0.77 基础版物品。",
+    "desc": "地下传送带，需成对放置，让物品从地下穿过一格到数格的空间。",
     "officialType": "item",
     "place": "underground-belt"
   },
@@ -1497,7 +1497,7 @@ export const F2_ITEMS = [
     "shape": "belt",
     "mag": 0,
     "damage": 0,
-    "desc": "高速地下传送带：官方 2.0.77 基础版物品。",
+    "desc": "高速地下传送带，运输速度更快，可跨越更远距离。",
     "officialType": "item",
     "place": "fast-underground-belt"
   },
@@ -1514,7 +1514,7 @@ export const F2_ITEMS = [
     "shape": "belt",
     "mag": 0,
     "damage": 0,
-    "desc": "极速地下传送带：官方 2.0.77 基础版物品。",
+    "desc": "极速地下传送带，速度最快，适合高吞吐地下输送。",
     "officialType": "item",
     "place": "express-underground-belt"
   },
@@ -1531,7 +1531,7 @@ export const F2_ITEMS = [
     "shape": "splitter",
     "mag": 0,
     "damage": 0,
-    "desc": "分流器：官方 2.0.77 基础版物品。",
+    "desc": "分流器，把一条传送带上的物品平均分到两条，也可把两条带合并成一条。",
     "officialType": "item",
     "place": "splitter"
   },
@@ -1548,7 +1548,7 @@ export const F2_ITEMS = [
     "shape": "splitter",
     "mag": 0,
     "damage": 0,
-    "desc": "高速分流器：官方 2.0.77 基础版物品。",
+    "desc": "高速分流器，处理速度比普通分流器更快。",
     "officialType": "item",
     "place": "fast-splitter"
   },
@@ -1565,7 +1565,7 @@ export const F2_ITEMS = [
     "shape": "splitter",
     "mag": 0,
     "damage": 0,
-    "desc": "极速分流器：官方 2.0.77 基础版物品。",
+    "desc": "极速分流器，适合极速传送带构成的高吞吐产线。",
     "officialType": "item",
     "place": "express-splitter"
   },
@@ -1614,7 +1614,7 @@ export const F2_ITEMS = [
     "shape": "robot",
     "mag": 0,
     "damage": 0,
-    "desc": "物流机器人：官方 2.0.77 基础版物品。",
+    "desc": "物流机器人，在机器人指令中心范围内，把物品从供货箱送到需求箱。",
     "officialType": "item",
     "place": "logistic-robot"
   },
@@ -1631,7 +1631,7 @@ export const F2_ITEMS = [
     "shape": "robot",
     "mag": 0,
     "damage": 0,
-    "desc": "建设机器人：官方 2.0.77 基础版物品。",
+    "desc": "建设机器人，自动建造蓝图、修复受损建筑并执行拆除规划。",
     "officialType": "item",
     "place": "construction-robot"
   },
@@ -1648,7 +1648,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "被动供货箱：官方 2.0.77 基础版物品。",
+    "desc": "被动供货箱，物流机器人会从这里取货送往需求箱。",
     "officialType": "item",
     "place": "passive-provider-chest"
   },
@@ -1665,7 +1665,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "主动供货箱：官方 2.0.77 基础版物品。",
+    "desc": "主动供货箱，会主动把物品交给物流机器人，常用于清空库存。",
     "officialType": "item",
     "place": "active-provider-chest"
   },
@@ -1682,7 +1682,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "物流储存箱：官方 2.0.77 基础版物品。",
+    "desc": "物流储存箱，作为机器人网络的缓冲仓库，可收货也可供货。",
     "officialType": "item",
     "place": "storage-chest"
   },
@@ -1699,7 +1699,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "物流缓冲箱：官方 2.0.77 基础版物品。",
+    "desc": "物流缓冲箱，在供货和需求之间起缓冲作用，保持库存平衡。",
     "officialType": "item",
     "place": "buffer-chest"
   },
@@ -1716,7 +1716,7 @@ export const F2_ITEMS = [
     "shape": "chest",
     "mag": 0,
     "damage": 0,
-    "desc": "物流需求箱：官方 2.0.77 基础版物品。",
+    "desc": "物流需求箱，按设定的物品和数量向物流机器人请求送货。",
     "officialType": "item",
     "place": "requester-chest"
   },
@@ -1733,7 +1733,7 @@ export const F2_ITEMS = [
     "shape": "silo",
     "mag": 0,
     "damage": 0,
-    "desc": "火箭发射井：官方 2.0.77 基础版物品。",
+    "desc": "制造火箭部件并发射火箭的终极建筑，装齐 100 个部件即可发射通关。",
     "officialType": "item",
     "place": "rocket-silo"
   },
@@ -1750,7 +1750,7 @@ export const F2_ITEMS = [
     "shape": "station",
     "mag": 0,
     "damage": 0,
-    "desc": "货运着陆平台：官方 2.0.77 基础版物品。",
+    "desc": "太空货运着陆平台，用于接收从太空运回的货物与物资。",
     "officialType": "item",
     "place": "cargo-landing-pad"
   },
@@ -1767,7 +1767,7 @@ export const F2_ITEMS = [
     "shape": "roboport",
     "mag": 0,
     "damage": 0,
-    "desc": "机器人指令中心：官方 2.0.77 基础版物品。",
+    "desc": "机器人指令中心，建立物流和建设网络，并为范围内的机器人充电。",
     "officialType": "item",
     "place": "roboport"
   },
@@ -1784,7 +1784,7 @@ export const F2_ITEMS = [
     "shape": "pole",
     "mag": 0,
     "damage": 0,
-    "desc": "变电站：官方 2.0.77 基础版物品。",
+    "desc": "变电站，供电覆盖范围大且可接多条线路，适合密集工厂和机器人网络。",
     "officialType": "item",
     "place": "substation"
   },
@@ -1801,7 +1801,7 @@ export const F2_ITEMS = [
     "shape": "beacon",
     "mag": 0,
     "damage": 0,
-    "desc": "信标：官方 2.0.77 基础版物品。",
+    "desc": "信标，把内部安装的模块效果传播给周围机器，但自身耗电较高。",
     "officialType": "item",
     "place": "beacon"
   },
@@ -1818,7 +1818,7 @@ export const F2_ITEMS = [
     "shape": "tank",
     "mag": 0,
     "damage": 0,
-    "desc": "储液罐：官方 2.0.77 基础版物品。",
+    "desc": "大型储液罐，可储存大量水、原油或其他流体。",
     "officialType": "item",
     "place": "storage-tank"
   },
@@ -1835,7 +1835,7 @@ export const F2_ITEMS = [
     "shape": "pipe",
     "mag": 0,
     "damage": 0,
-    "desc": "泵：官方 2.0.77 基础版物品。",
+    "desc": "管道泵，加快流体在管道中的输送，也用于列车液罐装卸。",
     "officialType": "item",
     "place": "pump"
   },
@@ -1852,7 +1852,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "升级规划器：官方 2.0.77 基础版物品。",
+    "desc": "升级规划器，框选一片区域，让建设机器人把旧建筑升级成指定新建筑。",
     "officialType": "upgrade-item",
     "tool": true
   },
@@ -1869,7 +1869,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "拆除规划器：官方 2.0.77 基础版物品。",
+    "desc": "拆除规划器，框选区域标记拆除，由建设机器人回收建筑。",
     "officialType": "deconstruction-item",
     "tool": true
   },
@@ -1886,7 +1886,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "蓝图簿：官方 2.0.77 基础版物品。",
+    "desc": "蓝图簿，可收纳和管理多张蓝图，方便按类别保存整套工厂设计。",
     "officialType": "blueprint-book",
     "tool": true
   },
@@ -1903,7 +1903,7 @@ export const F2_ITEMS = [
     "shape": "pumpjack",
     "mag": 0,
     "damage": 0,
-    "desc": "抽油机：官方 2.0.77 基础版物品。",
+    "desc": "抽油机，放在原油油田上自动抽取原油，需要供电。",
     "officialType": "item",
     "place": "pumpjack"
   },
@@ -1920,7 +1920,7 @@ export const F2_ITEMS = [
     "shape": "refinery",
     "mag": 0,
     "damage": 0,
-    "desc": "炼油厂：官方 2.0.77 基础版物品。",
+    "desc": "炼油厂，把原油加工成重油、轻油和石油气，是石油化工的起点。",
     "officialType": "item",
     "place": "oil-refinery"
   },
@@ -1937,7 +1937,7 @@ export const F2_ITEMS = [
     "shape": "chemical",
     "mag": 0,
     "damage": 0,
-    "desc": "化工厂：官方 2.0.77 基础版物品。",
+    "desc": "化工厂，用流体和固体原料生产塑料、硫磺、硫酸、电池等化工品。",
     "officialType": "item",
     "place": "chemical-plant"
   },
@@ -1954,7 +1954,7 @@ export const F2_ITEMS = [
     "shape": "powder",
     "mag": 0,
     "damage": 0,
-    "desc": "硫磺：官方 2.0.77 基础版物品。",
+    "desc": "由石油气和水制成的化工原料，用于硫酸、炸药等。",
     "officialType": "item"
   },
   {
@@ -1970,7 +1970,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "桶：官方 2.0.77 基础版物品。",
+    "desc": "用于灌装和运输流体的桶，可把流体作为物品储存或搬运。",
     "officialType": "item"
   },
   {
@@ -1986,7 +1986,7 @@ export const F2_ITEMS = [
     "shape": "bar",
     "mag": 0,
     "damage": 0,
-    "desc": "塑料棒：官方 2.0.77 基础版物品。",
+    "desc": "由石油气和煤炭制成的塑料，用于高级电路、轻质框架等。",
     "officialType": "item"
   },
   {
@@ -2002,7 +2002,7 @@ export const F2_ITEMS = [
     "shape": "gear",
     "mag": 0,
     "damage": 0,
-    "desc": "电动机组：官方 2.0.77 基础版物品。",
+    "desc": "由润滑油、电子零件和铜线制成的电动机组，用于电炉、机器人和火箭部件。",
     "officialType": "item"
   },
   {
@@ -2018,7 +2018,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "炸药：官方 2.0.77 基础版物品。",
+    "desc": "由煤、石油和水合成的炸药，用于制作炮弹、火箭弹和悬崖炸药。",
     "officialType": "item"
   },
   {
@@ -2034,7 +2034,7 @@ export const F2_ITEMS = [
     "shape": "battery",
     "mag": 0,
     "damage": 0,
-    "desc": "蓄电池：官方 2.0.77 基础版物品。",
+    "desc": "由铁板、铜板和硫酸制成的蓄电池，用于蓄电池组和机器人等。",
     "officialType": "item"
   },
   {
@@ -2050,7 +2050,7 @@ export const F2_ITEMS = [
     "shape": "frame",
     "mag": 0,
     "damage": 0,
-    "desc": "飞行机器人框架：官方 2.0.77 基础版物品。",
+    "desc": "由电动机组、电池和钢材制成的机器人框架，是制造机器人的核心部件。",
     "officialType": "item"
   },
   {
@@ -2066,7 +2066,7 @@ export const F2_ITEMS = [
     "shape": "frame",
     "mag": 0,
     "damage": 0,
-    "desc": "轻质框架：官方 2.0.77 基础版物品。",
+    "desc": "由铜板、塑料和钢材制成的轻质高强度框架，用于火箭部件。",
     "officialType": "item"
   },
   {
@@ -2115,7 +2115,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "卫星：官方 2.0.77 基础版物品。",
+    "desc": "装入火箭发射井随火箭升空，可获得 1000 个太空科技包。",
     "officialType": "item"
   },
   {
@@ -2131,7 +2131,7 @@ export const F2_ITEMS = [
     "shape": "vehicle",
     "mag": 0,
     "damage": 0,
-    "desc": "蜘蛛机甲：官方 2.0.77 基础版物品。",
+    "desc": "多足蜘蛛机甲，可跨越悬崖和水面，并发射火箭弹攻击敌人。",
     "officialType": "item-with-entity-data",
     "place": "spidertron"
   },
@@ -2148,7 +2148,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "蜘蛛机甲遥控器：官方 2.0.77 基础版物品。",
+    "desc": "按下后召唤蜘蛛机甲到指定位置，并控制它移动和攻击。",
     "officialType": "spidertron-remote",
     "usable": true
   },
@@ -2165,7 +2165,7 @@ export const F2_ITEMS = [
     "shape": "reactor",
     "mag": 0,
     "damage": 0,
-    "desc": "核反应堆：官方 2.0.77 基础版物品。",
+    "desc": "消耗铀燃料棒释放大量热量，通过换热器和蒸汽涡轮机发电。",
     "officialType": "item",
     "place": "nuclear-reactor"
   },
@@ -2214,7 +2214,7 @@ export const F2_ITEMS = [
     "shape": "centrifuge",
     "mag": 0,
     "damage": 0,
-    "desc": "离心机：官方 2.0.77 基础版物品。",
+    "desc": "处理铀矿石生产铀-235和铀-238，也可回收乏燃料棒。",
     "officialType": "item",
     "place": "centrifuge"
   },
@@ -2231,7 +2231,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "铀燃料棒：官方 2.0.77 基础版物品。",
+    "desc": "核反应堆燃料，由铀-235和铀-238制成，燃尽后变成乏燃料棒。",
     "officialType": "item"
   },
   {
@@ -2247,7 +2247,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "乏铀燃料棒：官方 2.0.77 基础版物品。",
+    "desc": "核反应堆用完后留下的乏燃料棒，可在离心机中回收铀-238。",
     "officialType": "item"
   },
   {
@@ -2263,7 +2263,7 @@ export const F2_ITEMS = [
     "shape": "boiler",
     "mag": 0,
     "damage": 0,
-    "desc": "换热器：官方 2.0.77 基础版物品。",
+    "desc": "把核反应堆的热量传给水，产生高温蒸汽驱动蒸汽涡轮机。",
     "officialType": "item",
     "place": "heat-exchanger"
   },
@@ -2280,7 +2280,7 @@ export const F2_ITEMS = [
     "shape": "engine",
     "mag": 0,
     "damage": 0,
-    "desc": "蒸汽涡轮机：官方 2.0.77 基础版物品。",
+    "desc": "用高温蒸汽发电，适合搭配换热器和核反应堆。",
     "officialType": "item",
     "place": "steam-turbine"
   },
@@ -2297,7 +2297,7 @@ export const F2_ITEMS = [
     "shape": "pipe",
     "mag": 0,
     "damage": 0,
-    "desc": "热管：官方 2.0.77 基础版物品。",
+    "desc": "传递热量的管道，把核反应堆的热量输送给远处的换热器。",
     "officialType": "item",
     "place": "heat-pipe"
   },
@@ -2314,7 +2314,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "速度模块 1：官方 2.0.77 基础版物品。",
+    "desc": "速度模块 1：提高机器生产速度，但会增加耗电。",
     "officialType": "module",
     "module": true
   },
@@ -2331,7 +2331,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "速度模块 2：官方 2.0.77 基础版物品。",
+    "desc": "速度模块 2：更明显地提高机器生产速度，耗电也更高。",
     "officialType": "module",
     "module": true
   },
@@ -2348,7 +2348,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "速度模块 3：官方 2.0.77 基础版物品。",
+    "desc": "速度模块 3：大幅提高机器生产速度，同时大幅增加耗电。",
     "officialType": "module",
     "module": true
   },
@@ -2365,7 +2365,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "节能模块 1：官方 2.0.77 基础版物品。",
+    "desc": "节能模块 1：降低机器耗电，适合电力紧张时使用。",
     "officialType": "module",
     "module": true
   },
@@ -2382,7 +2382,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "节能模块 2：官方 2.0.77 基础版物品。",
+    "desc": "节能模块 2：更大幅度降低机器耗电。",
     "officialType": "module",
     "module": true
   },
@@ -2399,7 +2399,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "节能模块 3：官方 2.0.77 基础版物品。",
+    "desc": "节能模块 3：大幅降低机器耗电。",
     "officialType": "module",
     "module": true
   },
@@ -2416,7 +2416,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "产能模块 1：官方 2.0.77 基础版物品。",
+    "desc": "产能模块 1：让机器额外产出成品，但会降低速度并增加耗电。",
     "officialType": "module",
     "module": true
   },
@@ -2433,7 +2433,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "产能模块 2：官方 2.0.77 基础版物品。",
+    "desc": "产能模块 2：更明显地提高额外产出，速度惩罚也更大。",
     "officialType": "module",
     "module": true
   },
@@ -2450,7 +2450,7 @@ export const F2_ITEMS = [
     "shape": "module",
     "mag": 0,
     "damage": 0,
-    "desc": "产能模块 3：官方 2.0.77 基础版物品。",
+    "desc": "产能模块 3：大幅提高额外产出，适合高价值产品。",
     "officialType": "module",
     "module": true
   },
@@ -2467,7 +2467,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 10,
     "damage": 24,
-    "desc": "铀弹匣：官方 2.0.77 基础版物品。",
+    "desc": "铀弹匣，使用铀-238制成的高伤害穿甲弹药，供冲锋枪和机枪炮塔使用。",
     "officialType": "ammo",
     "splash": 0,
     "splashDamage": 0,
@@ -2492,7 +2492,7 @@ export const F2_ITEMS = [
     "shape": "fuel",
     "mag": 100,
     "damage": 2,
-    "desc": "喷火器燃料：官方 2.0.77 基础版物品。",
+    "desc": "喷火器和喷火炮塔使用的燃料，喷射火焰造成范围持续伤害。",
     "officialType": "ammo",
     "splash": 2.5,
     "splashDamage": 2,
@@ -2515,7 +2515,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 200,
-    "desc": "火箭弹：官方 2.0.77 基础版物品。",
+    "desc": "火箭筒和蜘蛛机甲的弹药，单发高伤害，适合对付大型目标。",
     "officialType": "ammo",
     "splash": 0,
     "splashDamage": 0,
@@ -2539,7 +2539,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 50,
-    "desc": "爆炸火箭弹：官方 2.0.77 基础版物品。",
+    "desc": "爆炸火箭弹，命中后造成范围爆炸伤害，适合清理虫群。",
     "officialType": "ammo",
     "splash": 6.5,
     "splashDamage": 100,
@@ -2563,7 +2563,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 400,
-    "desc": "原子弹：官方 2.0.77 基础版物品。",
+    "desc": "原子弹，由火箭筒发射，产生大范围毁灭性爆炸。",
     "officialType": "ammo",
     "splash": 7,
     "splashDamage": 100,
@@ -2595,7 +2595,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 10,
     "damage": 8,
-    "desc": "穿甲霰弹：官方 2.0.77 基础版物品。",
+    "desc": "穿甲霰弹，多弹丸高伤害，适合近距离对付成群虫族。",
     "officialType": "ammo",
     "splash": 0,
     "splashDamage": 0,
@@ -2619,7 +2619,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 1100,
-    "desc": "加农炮弹：官方 2.0.77 基础版物品。",
+    "desc": "坦克加农炮的穿甲炮弹，单发伤害很高。",
     "officialType": "ammo",
     "splash": 0,
     "splashDamage": 0,
@@ -2653,7 +2653,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 180,
-    "desc": "爆炸加农炮弹：官方 2.0.77 基础版物品。",
+    "desc": "坦克加农炮的爆炸炮弹，命中后造成范围伤害。",
     "officialType": "ammo",
     "splash": 4,
     "splashDamage": 300,
@@ -2683,7 +2683,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 2200,
-    "desc": "铀加农炮弹：官方 2.0.77 基础版物品。",
+    "desc": "铀加农炮弹，穿甲和单发伤害比普通加农炮弹更高。",
     "officialType": "ammo",
     "splash": 0,
     "splashDamage": 0,
@@ -2717,7 +2717,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 350,
-    "desc": "爆炸铀加农炮弹：官方 2.0.77 基础版物品。",
+    "desc": "铀爆炸加农炮弹，兼具高穿甲和范围爆炸伤害。",
     "officialType": "ammo",
     "splash": 4.25,
     "splashDamage": 315,
@@ -2747,7 +2747,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 1,
     "damage": 2000,
-    "desc": "火炮弹药：官方 2.0.77 基础版物品。",
+    "desc": "火炮炮塔和火炮车厢的弹药，远程轰击目标并造成大范围爆炸。",
     "officialType": "ammo",
     "splash": 4,
     "splashDamage": 2000,
@@ -2770,7 +2770,7 @@ export const F2_ITEMS = [
     "shape": "gun",
     "mag": 0,
     "damage": 0,
-    "desc": "喷火器：官方 2.0.77 基础版物品。",
+    "desc": "喷火器，持续喷射火焰灼烧敌人，需要消耗喷火器燃料。",
     "officialType": "gun",
     "gun": true,
     "cooldown": 0.05,
@@ -2794,7 +2794,7 @@ export const F2_ITEMS = [
     "shape": "mine",
     "mag": 0,
     "damage": 0,
-    "desc": "地雷：官方 2.0.77 基础版物品。",
+    "desc": "敌人靠近时自动爆炸的一次性地雷，可布置在防线前方。",
     "officialType": "item",
     "place": "land-mine"
   },
@@ -2811,7 +2811,7 @@ export const F2_ITEMS = [
     "shape": "gun",
     "mag": 0,
     "damage": 0,
-    "desc": "火箭筒：官方 2.0.77 基础版物品。",
+    "desc": "火箭筒，发射火箭弹或原子弹，射程远、单发伤害高。",
     "officialType": "gun",
     "gun": true,
     "cooldown": 1,
@@ -2837,7 +2837,7 @@ export const F2_ITEMS = [
     "shape": "gun",
     "mag": 0,
     "damage": 0,
-    "desc": "战斗霰弹枪：官方 2.0.77 基础版物品。",
+    "desc": "战斗霰弹枪，射速和伤害都优于普通霰弹枪。",
     "officialType": "gun",
     "gun": true,
     "cooldown": 0.5,
@@ -2862,7 +2862,7 @@ export const F2_ITEMS = [
     "shape": "armor",
     "mag": 0,
     "damage": 0,
-    "desc": "模块化护甲：官方 2.0.77 基础版物品。",
+    "desc": "模块化护甲，提供较多装备栏，可安装太阳能板、电池等装备模块。",
     "officialType": "armor",
     "armor": {
       "physical": {
@@ -2896,7 +2896,7 @@ export const F2_ITEMS = [
     "shape": "armor",
     "mag": 0,
     "damage": 0,
-    "desc": "动力装甲：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲，内置电力并拥有更多装备栏，可安装高级装备模块。",
     "officialType": "armor",
     "armor": {
       "physical": {
@@ -2930,7 +2930,7 @@ export const F2_ITEMS = [
     "shape": "armor",
     "mag": 0,
     "damage": 0,
-    "desc": "动力装甲 MK2：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲 MK2，装备栏最多、防御和内置电力最强。",
     "officialType": "armor",
     "armor": {
       "physical": {
@@ -2964,7 +2964,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "集束手雷：官方 2.0.77 基础版物品。",
+    "desc": "集束手雷，爆炸后分裂成多个子弹药，覆盖范围更大。",
     "officialType": "capsule",
     "usable": true
   },
@@ -2981,7 +2981,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "毒气胶囊：官方 2.0.77 基础版物品。",
+    "desc": "毒气胶囊，投掷后释放毒云，对范围内虫族造成持续伤害。",
     "officialType": "capsule",
     "usable": true
   },
@@ -2998,7 +2998,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "减速胶囊：官方 2.0.77 基础版物品。",
+    "desc": "减速胶囊，释放减速气云，降低虫族移动和攻击速度。",
     "officialType": "capsule",
     "usable": true
   },
@@ -3015,7 +3015,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "干扰无人机胶囊：官方 2.0.77 基础版物品。",
+    "desc": "干扰无人机胶囊，放出临时战斗无人机吸引并攻击虫族。",
     "officialType": "capsule",
     "usable": true
   },
@@ -3032,7 +3032,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "毁灭无人机胶囊：官方 2.0.77 基础版物品。",
+    "desc": "毁灭无人机胶囊，放出火力更强、持续时间更长的战斗无人机。",
     "officialType": "capsule",
     "usable": true
   },
@@ -3049,7 +3049,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "悬崖炸药：官方 2.0.77 基础版物品。",
+    "desc": "悬崖炸药，可炸开挡路的悬崖，打通道路或建造空间。",
     "officialType": "capsule",
     "usable": true
   },
@@ -3116,7 +3116,7 @@ export const F2_ITEMS = [
     "shape": "ammo",
     "mag": 10,
     "damage": 8,
-    "desc": "霰弹：官方 2.0.77 基础版物品。",
+    "desc": "霰弹枪的基础弹药，一次射出多颗弹丸，近距离威力大。",
     "officialType": "ammo",
     "splash": 0,
     "splashDamage": 0,
@@ -3140,7 +3140,7 @@ export const F2_ITEMS = [
     "shape": "armor",
     "mag": 0,
     "damage": 0,
-    "desc": "轻型护甲：官方 2.0.77 基础版物品。",
+    "desc": "轻型护甲，提供基础减伤和少量装备栏，适合前期探索。",
     "officialType": "armor",
     "armor": {
       "physical": {
@@ -3174,7 +3174,7 @@ export const F2_ITEMS = [
     "shape": "armor",
     "mag": 0,
     "damage": 0,
-    "desc": "重型护甲：官方 2.0.77 基础版物品。",
+    "desc": "重型护甲，防御更高，并提供比轻型护甲更多的装备栏。",
     "officialType": "armor",
     "armor": {
       "physical": {
@@ -3208,7 +3208,7 @@ export const F2_ITEMS = [
     "shape": "pistol",
     "mag": 0,
     "damage": 0,
-    "desc": "手枪：官方 2.0.77 基础版物品。",
+    "desc": "初始手枪，使用普通或穿甲弹匣，伤害较低但前期够用。",
     "officialType": "gun",
     "gun": true,
     "cooldown": 0.25,
@@ -3234,7 +3234,7 @@ export const F2_ITEMS = [
     "shape": "gun",
     "mag": 0,
     "damage": 0,
-    "desc": "冲锋枪：官方 2.0.77 基础版物品。",
+    "desc": "冲锋枪，射速快、使用子弹弹匣，是前期到中期的常用武器。",
     "officialType": "gun",
     "gun": true,
     "cooldown": 0.1,
@@ -3260,7 +3260,7 @@ export const F2_ITEMS = [
     "shape": "gun",
     "mag": 0,
     "damage": 0,
-    "desc": "霰弹枪：官方 2.0.77 基础版物品。",
+    "desc": "霰弹枪，近距离一次射出多颗弹丸，适合清理近身虫群。",
     "officialType": "gun",
     "gun": true,
     "cooldown": 1,
@@ -3285,7 +3285,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "太阳能板装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，白天为装甲电池充电。",
     "officialType": "item"
   },
   {
@@ -3301,7 +3301,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "裂变反应堆装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，提供大量电力，但需要散热。",
     "officialType": "item"
   },
   {
@@ -3317,7 +3317,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "电池装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，增加装甲的储电上限。",
     "officialType": "item"
   },
   {
@@ -3333,7 +3333,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "电池 MK2 装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，提供更大的储电上限。",
     "officialType": "item"
   },
   {
@@ -3349,7 +3349,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "防传送带装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，让你站在传送带上时不会被带着走。",
     "officialType": "item"
   },
   {
@@ -3365,7 +3365,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "外骨骼装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，提高移动速度，便于快速跑图和走位。",
     "officialType": "item"
   },
   {
@@ -3381,7 +3381,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "个人机器人指令中心装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，提供随身机器人网络，让建设机器人跟随并帮忙。",
     "officialType": "item"
   },
   {
@@ -3397,7 +3397,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "个人机器人指令中心 MK2 装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，覆盖范围和可同时指挥的机器人数量更大。",
     "officialType": "item"
   },
   {
@@ -3413,7 +3413,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "夜视装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，开启后夜间视野更明亮。",
     "officialType": "item"
   },
   {
@@ -3429,7 +3429,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "能量护盾装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，消耗电量形成护盾抵挡伤害。",
     "officialType": "item"
   },
   {
@@ -3445,7 +3445,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "能量护盾 MK2 装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，护盾容量更高，防御更强。",
     "officialType": "item"
   },
   {
@@ -3461,7 +3461,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "个人激光防御装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，自动发射激光攻击靠近的虫族。",
     "officialType": "item"
   },
   {
@@ -3477,7 +3477,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "放电防御装备：官方 2.0.77 基础版物品。",
+    "desc": "动力装甲装备模块，消耗电量电击周围敌人，适合被近身时解围。",
     "officialType": "item"
   },
   {
@@ -3493,7 +3493,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "放电防御遥控器：官方 2.0.77 基础版物品。",
+    "desc": "遥控器，可手动触发已装备的放电防御模块。",
     "officialType": "capsule",
     "usable": true
   },
@@ -3510,7 +3510,7 @@ export const F2_ITEMS = [
     "shape": "turret",
     "mag": 0,
     "damage": 0,
-    "desc": "机枪炮塔：官方 2.0.77 基础版物品。",
+    "desc": "机枪炮塔，消耗子弹弹匣自动射击射程内的虫族。",
     "officialType": "item",
     "place": "gun-turret"
   },
@@ -3527,7 +3527,7 @@ export const F2_ITEMS = [
     "shape": "turret",
     "mag": 0,
     "damage": 0,
-    "desc": "激光炮塔：官方 2.0.77 基础版物品。",
+    "desc": "激光炮塔，通电后自动发射激光，不需要弹药。",
     "officialType": "item",
     "place": "laser-turret"
   },
@@ -3544,7 +3544,7 @@ export const F2_ITEMS = [
     "shape": "turret",
     "mag": 0,
     "damage": 0,
-    "desc": "喷火炮塔：官方 2.0.77 基础版物品。",
+    "desc": "喷火炮塔，消耗喷火器燃料，喷射火焰造成范围伤害。",
     "officialType": "item",
     "place": "flamethrower-turret"
   },
@@ -3561,7 +3561,7 @@ export const F2_ITEMS = [
     "shape": "turret",
     "mag": 0,
     "damage": 0,
-    "desc": "火炮炮塔：官方 2.0.77 基础版物品。",
+    "desc": "火炮炮塔，自动远程轰击射程内的虫巢，需要火炮弹药。",
     "officialType": "item",
     "place": "artillery-turret"
   },
@@ -3578,7 +3578,7 @@ export const F2_ITEMS = [
     "shape": "part",
     "mag": 0,
     "damage": 0,
-    "desc": "火炮瞄准遥控器：官方 2.0.77 基础版物品。",
+    "desc": "火炮瞄准遥控器，点选目标后让射程内的火炮炮塔集火攻击。",
     "officialType": "capsule",
     "usable": true
   },
@@ -3595,7 +3595,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "算术运算器：官方 2.0.77 基础版物品。",
+    "desc": "算术运算器，对输入信号做加、减、乘、除等运算后输出。",
     "officialType": "item",
     "place": "arithmetic-combinator"
   },
@@ -3612,7 +3612,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "判断运算器：官方 2.0.77 基础版物品。",
+    "desc": "判断运算器，按设定条件比较信号，并输出控制信号。",
     "officialType": "item",
     "place": "decider-combinator"
   },
@@ -3629,7 +3629,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "常量信号器：官方 2.0.77 基础版物品。",
+    "desc": "常量信号器，持续输出固定数值的信号，作为电路网络的控制源。",
     "officialType": "item",
     "place": "constant-combinator"
   },
@@ -3646,7 +3646,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "选择运算器：官方 2.0.77 基础版物品。",
+    "desc": "选择运算器，按索引或条件从多个信号或物品中挑选输出。",
     "officialType": "item"
   },
   {
@@ -3662,7 +3662,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "电源开关：官方 2.0.77 基础版物品。",
+    "desc": "电源开关，可通过电路信号远程接通或切断一段电网。",
     "officialType": "item",
     "place": "power-switch"
   },
@@ -3679,7 +3679,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "可编程扬声器：官方 2.0.77 基础版物品。",
+    "desc": "可编程扬声器，根据电路信号播放提示音或警报。",
     "officialType": "item",
     "place": "programmable-speaker"
   },
@@ -3696,7 +3696,7 @@ export const F2_ITEMS = [
     "shape": "combinator",
     "mag": 0,
     "damage": 0,
-    "desc": "显示屏：官方 2.0.77 基础版物品。",
+    "desc": "显示屏，可显示电路信号、物品图标和数值，用于工厂监控。",
     "officialType": "item",
     "place": "display-panel"
   }
