@@ -203,19 +203,21 @@ export class Renderer {
       if (!leftC) { const gl = ctx.createLinearGradient(px, py, px + S * 0.16, py); gl.addColorStop(0, 'rgba(52,46,38,.62)'); gl.addColorStop(1, 'rgba(52,46,38,0)'); ctx.fillStyle = gl; ctx.fillRect(px, py, S * 0.16, S); }
       if (!rightC) { const gr = ctx.createLinearGradient(px + S * 0.84, py, px + S, py); gr.addColorStop(0, 'rgba(140,128,108,0)'); gr.addColorStop(1, 'rgba(150,137,116,.42)'); ctx.fillStyle = gr; ctx.fillRect(px + S * 0.84, py, S * 0.16, S); }
       const nbL = cAt(x - 1, y), nbR = cAt(x + 1, y);
-      const nbCol = ['#425e3d', '#1c426b', '#877b5d', '#4b4538', '#6f6555', '#d8e3e8', '#c9a55f', '#34544c', '#2f4f33', '#5d6266'];
+      const nbCol = ['#425e3d', '#1c426b', '#877b5d', '#4b4538', '#6f6555', '#9c5b45', '#c39a56', '#716f43', '#2f4b34', '#5d6266'];
       if (!leftC && nbL >= 0) { ctx.globalAlpha = 0.4; ctx.fillStyle = nbCol[nbL] || '#4f6a45'; ctx.beginPath(); ctx.ellipse(px, py + S * 0.5, S * 0.11, S * 0.48, 0, 0, 6.283); ctx.fill(); ctx.globalAlpha = 1; }
       if (!rightC && nbR >= 0) { ctx.globalAlpha = 0.35; ctx.fillStyle = nbCol[nbR] || '#4f6a45'; ctx.beginPath(); ctx.ellipse(px + S, py + S * 0.5, S * 0.11, S * 0.48, 0, 0, 6.283); ctx.fill(); ctx.globalAlpha = 1; }
     } else if (t === 5) {
-      // 寒带雪原：冷白积雪底色 + 柔和雪堆 + 蓝灰阴影与冰晶亮点
-      baseFill('#cddbe3');
-      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.22 + h(13) * 0.14, 0.14 + h(14) * 0.10, 'rgba(244,250,253,.55)', h(15) * 3.14);
-      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.34, 0.19 + h(18) * 0.12, 0.12 + h(19) * 0.09, 'rgba(145,174,194,.25)', h(20) * 3.14);
-      strand(0.14 + h(21) * 0.14, 0.35 + h(22) * 0.26, 0.72 + h(23) * 0.12, 0.38 + h(24) * 0.26, 0.46, 0.30, 'rgba(250,254,255,.72)', 1.35);
+      // 红沙漠：原版 Nauvis 红沙漠（Red Desert）底色 + 砂岩明暗 + 风蚀波纹
+      baseFill('#9c5b45');
+      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.36, 0.24 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(188,117,86,.36)', h(15) * 2.4);
+      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.19 + h(18) * 0.12, 0.12 + h(19) * 0.08, 'rgba(112,62,49,.26)', h(20) * 2.4);
+      for (let k = 0; k < 3; k++) {
+        const yy = 0.24 + k * 0.22 + h(91 + k) * 0.07;
+        strand(0.10 + h(101 + k) * 0.14, yy, 0.76 + h(111 + k) * 0.14, yy + (h(121 + k) - 0.5) * 0.09, 0.5, yy - 0.12, k % 2 ? 'rgba(213,142,106,.40)' : 'rgba(105,57,45,.30)', 1.35);
+      }
       for (let k = 0; k < 2; k++) {
-        const ix = 0.24 + h(61 + k) * 0.52, iy = 0.28 + h(71 + k) * 0.44;
-        ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(px + ix * S, py + iy * S, 1.3, 0, 6.283); ctx.fill();
-        ctx.fillStyle = 'rgba(139,180,202,.55)'; ctx.beginPath(); ctx.arc(px + ix * S + 2.1, py + iy * S + 1.2, 0.8, 0, 6.283); ctx.fill();
+        const rx = 0.30 + h(131 + k) * 0.4, ry = 0.34 + h(141 + k) * 0.36;
+        ctx.fillStyle = 'rgba(80,44,37,.38)'; ctx.beginPath(); ctx.ellipse(px + rx * S, py + ry * S, 2.2, 1.5, 0.3, 0, 6.283); ctx.fill();
       }
     } else if (t === 6) {
       // 干旱沙漠：暖金沙地底色 + 沙丘明暗 + 风蚀波纹
@@ -231,18 +233,18 @@ export class Renderer {
         ctx.fillStyle = 'rgba(112,89,55,.38)'; ctx.beginPath(); ctx.ellipse(px + rx * S, py + ry * S, 2.2, 1.5, 0.3, 0, 6.283); ctx.fill();
       }
     } else if (t === 7) {
-      // 潮湿沼泽：暗青苔底色 + 浅水洼 + 香蒲与芦苇
-      baseFill('#35534b');
-      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.23 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(30,71,76,.62)', h(15) * 3.14);
-      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.17 + h(18) * 0.11, 0.11 + h(19) * 0.08, 'rgba(88,124,90,.34)', h(20) * 3.14);
-      strand(0.18 + h(21) * 0.12, 0.38 + h(22) * 0.2, 0.62 + h(23) * 0.18, 0.32 + h(24) * 0.24, 0.44, 0.22, 'rgba(112,162,164,.42)', 1.4);
+      // 干草地：原版沙漠与草地之间的过渡带——暗黄绿底色 + 枯草簇 + 零星裸土
+      baseFill('#716f43');
+      blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.23 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(145,137,79,.36)', h(15) * 3.14);
+      blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.17 + h(18) * 0.11, 0.11 + h(19) * 0.08, 'rgba(72,65,37,.34)', h(20) * 3.14);
+      blob(0.34 + h(22) * 0.30, 0.36 + h(23) * 0.26, 0.14 + h(24) * 0.08, 0.10 + h(25) * 0.05, 'rgba(118,90,54,.30)', h(26) * 3.14);
       for (let k = 0; k < 3; k++) {
         const gx = 0.20 + h(61 + k) * 0.58, gy = 0.30 + h(71 + k) * 0.42;
-        strand(gx, gy + 0.16, gx + (h(81 + k) - 0.5) * 0.05, gy - 0.08, gx + (h(91 + k) - 0.5) * 0.08, gy, 'rgba(91,142,82,.72)', 1.25);
-        ctx.fillStyle = 'rgba(112,78,47,.8)'; ctx.beginPath(); ctx.ellipse(px + gx * S, py + (gy - 0.08) * S, 1.7, 3.2, 0, 0, 6.283); ctx.fill();
+        strand(gx, gy + 0.15, gx + (h(81 + k) - 0.5) * 0.07, gy - 0.09, gx + (h(91 + k) - 0.5) * 0.10, gy, 'rgba(186,172,102,.62)', 1.15);
+        strand(gx + 0.04, gy + 0.14, gx + 0.01 + (h(101 + k) - 0.5) * 0.05, gy - 0.05, gx + 0.02, gy + 0.01, 'rgba(203,189,118,.46)', 1.0);
       }
     } else if (t === 8) {
-      // 湿润森林地表：深绿绒苔底色 + 落叶斑块 + 蕨叶与树根
+      // 林地草地（湿润森林地表）：深绿绒苔底色 + 落叶斑块 + 蕨叶与树根
       baseFill('#2f4b34');
       blob(0.30 + h(11) * 0.40, 0.30 + h(12) * 0.38, 0.23 + h(13) * 0.14, 0.15 + h(14) * 0.10, 'rgba(73,112,66,.36)', h(15) * 3.14);
       blob(0.32 + h(16) * 0.36, 0.36 + h(17) * 0.32, 0.19 + h(18) * 0.12, 0.12 + h(19) * 0.08, 'rgba(23,43,33,.42)', h(20) * 3.14);
@@ -1714,10 +1716,10 @@ export class Renderer {
       else if (t === 2) rgb = [133, 121, 91];
       else if (t === 3) rgb = [73, 67, 54];
       else if (t === 4) rgb = [111, 101, 85];
-      else if (t === 5) rgb = [206, 222, 231];
+      else if (t === 5) rgb = [156, 91, 69];
       else if (t === 6) rgb = [190, 151, 85];
-      else if (t === 7) rgb = [42, 79, 73];
-      else if (t === 8) rgb = [31, 61, 38];
+      else if (t === 7) rgb = [113, 111, 67];
+      else if (t === 8) rgb = [47, 75, 52];
       else if (t === 9) rgb = [102, 110, 114];
       const ore = st.map.ore[i], amt = st.map.oreAmt[i];
       if (ore && amt > 0) {

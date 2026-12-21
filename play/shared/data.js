@@ -8,23 +8,28 @@ export const WORLD_W = 640;
 export const WORLD_H = 640;
 export const TICK_RATE = 20;
 
-// 新存档地图预设（只影响地图生成：水域比例、矿脉规模、虫巢数量与压力）
+// 新存档地图预设（按 Factorio 2.0.77 原版预设校准；只影响地图生成与敌人压力）
+// 原版预设：默认 / 湖泊 / 富矿资源（仅富集程度 200%）/ 死亡世界（敌方频率 200%、规模 200%、起始区 75%、时间因子 200%）
 export const MAP_PRESETS = {
   standard: {
-    id: 'standard', name: '标准', desc: '均衡的湖泊、悬崖、矿脉与虫巢，推荐第一次游玩。',
-    water: 0.325, cliff: 0.028, spitter: 0.18, oreMult: 1, patchMult: 1, nestCount: 10, nestHpMult: 1, attackInterval: 1
+    id: 'standard', name: '默认', desc: '原版默认参数：标准水量、矿脉、悬崖与虫巢，推荐第一次游玩。',
+    water: 0.335, cliff: 0.020, treeCoverage: 1, spitter: 0.14, oreMult: 1, patchMult: 1,
+    nestCount: 6, nestHpMult: 1, attackInterval: 1, evoMult: 1, pollutionEvoMult: 1, startingArea: 1
   },
   lakes: {
-    id: 'lakes', name: '多水', desc: '湖泊更多更大，抽水机容易找水源；陆地被水面分隔，悬崖较少。',
-    water: 0.355, cliff: 0.018, spitter: 0.18, oreMult: 1, patchMult: 1, nestCount: 10, nestHpMult: 1, attackInterval: 1
+    id: 'lakes', name: '湖泊', desc: '原版“湖泊”预设：水量更大、湖泊更成片，树木覆盖率 50%，悬崖更少。',
+    water: 0.375, cliff: 0.012, treeCoverage: 0.5, spitter: 0.14, oreMult: 1, patchMult: 1,
+    nestCount: 6, nestHpMult: 1, attackInterval: 1, evoMult: 1, pollutionEvoMult: 1, startingArea: 1
   },
   rich: {
-    id: 'rich', name: '富矿', desc: '矿脉更大更富，虫巢略少，悬崖较少，适合熟悉自动化流程。',
-    water: 0.315, cliff: 0.022, spitter: 0.12, oreMult: 1.7, patchMult: 1.22, nestCount: 8, nestHpMult: 0.9, attackInterval: 1.25
+    id: 'rich', name: '富矿', desc: '原版“富矿资源”预设：仅矿石富集程度提高到 200%，水域、矿脉大小与敌人都保持默认。',
+    water: 0.335, cliff: 0.020, treeCoverage: 1, spitter: 0.14, oreMult: 2, patchMult: 1,
+    nestCount: 6, nestHpMult: 1, attackInterval: 1, evoMult: 1, pollutionEvoMult: 1, startingArea: 1
   },
   warlike: {
-    id: 'warlike', name: '好战', desc: '虫巢更多、更硬、进攻更频繁，悬崖与喷吐虫更多，适合已经会造防线的玩家。',
-    water: 0.325, cliff: 0.038, spitter: 0.28, oreMult: 1, patchMult: 1, nestCount: 16, nestHpMult: 1.5, attackInterval: 0.65
+    id: 'warlike', name: '死亡世界', desc: '原版“死亡世界”预设：敌方基地频率与规模 200%、起始区 75%、进化时间因子 200%、污染因子 12。',
+    water: 0.335, cliff: 0.020, treeCoverage: 1, spitter: 0.14, oreMult: 1, patchMult: 1,
+    nestCount: 12, nestHpMult: 2, attackInterval: 1, evoMult: 2, pollutionEvoMult: 1.3333, startingArea: 0.75
   }
 };
 

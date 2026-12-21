@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261221-fix34">
+  <meta name="app-version" content="20261222-fix35">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261221-fix34">
+  <link rel="stylesheet" href="style.css?v=20261222-fix35">
 </head>
 <body>
 <div id="app">
@@ -34,7 +34,7 @@
       </div>
       <div class="top-actions">
         <button class="btn ghost" data-open="tasks" title="任务面板 (J)">任务 <kbd>J</kbd></button>
-        <button class="btn ghost" data-open="inventory" title="背包与手搓 (E)">背包 <kbd>E</kbd></button>
+        <button class="btn ghost" data-open="inventory" title="独立背包界面：背包与手搓制作均可搜索 (E)">背包 <kbd>E</kbd></button>
         <button class="btn ghost" data-open="tech" title="科技树 (T)">科技 <kbd>T</kbd></button>
         <button class="btn ghost" data-open="blueprints" title="蓝图库 (B)">蓝图 <kbd>B</kbd></button>
         <button class="btn ghost" data-open="help" title="操作说明 (H)">说明</button>
@@ -200,18 +200,18 @@
             <div class="new-save-row">
               <input id="newSaveName" maxlength="28" placeholder="存档名称，例如：第一工厂" value="第一工厂">
               <input id="newSaveSeed" type="number" placeholder="地图种子（可留空）">
-              <select id="newSavePreset" title="地图预设">
-                <option value="standard">标准地图</option>
-                <option value="lakes">多水地图</option>
-                <option value="rich">富矿地图</option>
-                <option value="warlike">好战地图</option>
+              <select id="newSavePreset" title="地图预设（按 Factorio 2.0 原版预设校准）">
+                <option value="standard">默认</option>
+                <option value="lakes">湖泊</option>
+                <option value="rich">富矿</option>
+                <option value="warlike">死亡世界</option>
               </select>
               <button class="btn primary" id="btnNewSave">新建并开房</button>
             </div>
             <label class="peaceful-toggle"><input type="checkbox" id="newSaveNoEnemies"><span>无怪模式（不生成虫巢和虫族）</span></label>
             <label class="peaceful-toggle"><input type="checkbox" id="newSaveCreative"><span>创造模式（无限物品、免费建造、全部科技已解锁、角色无敌）</span></label>
-            <p class="muted small" id="presetDesc">均衡的湖泊、矿脉与虫巢，推荐第一次游玩。</p>
-            <p class="muted small">新建后会生成 640×640 星球地表：出生点附近有铁矿、铜矿、煤田、石料与一处小湖，远处分布油田、铀矿、大树林和虫巢；勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
+            <p class="muted small" id="presetDesc">原版默认参数：标准水量、矿脉、悬崖与虫巢，推荐第一次游玩。</p>
+            <p class="muted small">新建后会生成 640×640 星球地表（按 Factorio 2.0.77 原版地图规则校准）：出生点附近保底铁矿、铜矿、煤田、石料与一处小湖，外围随机分布同类矿脉、铀矿与成片油田（每片多个油井）；地形为草地、泥地、沙地、红沙漠、黄沙荒漠与成片森林，湖泊和悬崖呈连续自然带；虫巢只在远离起始区的外围生成，会自然产兵（每巢最多 7 只），污染累积到一定程度后发动进攻。勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
           </details>
           <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
         </section>
@@ -314,6 +314,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261221-fix34"></script>
+<script type="module" src="js/main.js?v=20261222-fix35"></script>
 </body>
 </html>

@@ -278,6 +278,24 @@ body.touch-mode #rightDock { bottom: 132px; }
 .inv-layout { display: grid; grid-template-columns: 1.05fr 1fr; gap: 16px; }
 .inv-panel { background: rgba(10, 17, 25, .62); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .inv-panel h4 { margin: 0 0 9px; font-size: 13px; color: #dcebf8; }
+.inv-single { width: 100%; }
+.inv-main-tabs { margin-bottom: 10px; }
+.inv-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+.inv-toolbar .sm-input { flex: 1 1 220px; min-width: 150px; }
+.inv-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.inv-clear-btn { flex: 0 0 auto; }
+.inv-filter-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 9px; }
+.inv-filter-tabs::-webkit-scrollbar { display: none; }
+.inv-filter-tabs .modal-tab { flex: 0 0 auto; white-space: nowrap; }
+.inv-single .inv-grid { max-height: min(430px, 52vh); }
+.inv-single .craft-list { max-height: min(480px, 56vh); }
+.inv-transfer-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 11px; border: 1px solid rgba(240, 182, 74, .38); border-radius: 10px; background: rgba(240, 182, 74, .07); }
+.inv-transfer-context strong { color: #ffe3a6; }
+.storage-transfer-grid.inv-transfer-grid { grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr); }
+.inv-transfer-grid .storage-pane { min-height: 0; }
+.inv-transfer-grid .transfer-grid { max-height: min(400px, 46vh); }
+.inv-transfer-grid .transfer-item { cursor: grab; touch-action: pan-y; }
+.storage-transfer-grid.storage-single { grid-template-columns: minmax(0, 1fr); }
 .inv-subhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 10px 0 5px; font-size: 12px; font-weight: 700; color: #e7d6b0; }
 .mag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 5px; max-height: 196px; overflow: auto; padding-right: 3px; margin-bottom: 10px; }
 .mag-entry { display: flex; align-items: stretch; gap: 4px; min-width: 0; }
@@ -784,7 +802,7 @@ body.mobile-ui .touch-btn.small { width: 46px; height: 33px; font-size: 10px; bo
 body.mobile-ui .touch-btn.fire { width: 62px; height: 62px; font-size: 12px; }
 
 /* 弹窗：贴近全屏、统一内边距，隐藏背后HUD避免按钮重叠 */
-body.mobile-ui #modal { padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+body.mobile-ui #modal { padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
 body.mobile-ui .modal-card { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 10px; }
 body.mobile-ui .modal-head { min-height: 32px; padding: 4px 9px; }
 body.mobile-ui .modal-head h2 { font-size: 13px; letter-spacing: .5px; }
@@ -804,6 +822,25 @@ body.mobile-ui .task-btn-row { gap: 4px; padding-top: 0; }
 body.mobile-ui .inv-layout, body.mobile-ui .bp-layout { gap: 6px; }
 body.mobile-ui .inv-panel { padding: 6px 7px; border-radius: 8px; }
 body.mobile-ui .inv-panel h4 { margin-bottom: 5px; font-size: 11.5px; }
+body.mobile-ui .inv-toolbar { gap: 5px; margin: 3px 0 6px; }
+body.mobile-ui .inv-toolbar .sm-input { min-height: 28px; height: 28px; padding: 3px 7px; font-size: 11px; flex: 1 1 140px; min-width: 110px; }
+body.mobile-ui .inv-clear-btn { min-height: 26px; height: 26px; padding: 1px 7px; font-size: 10px; }
+body.mobile-ui .inv-filter-tabs { margin-bottom: 5px; gap: 3px; }
+body.mobile-ui .inv-filter-tabs .modal-tab { padding: 2px 7px; font-size: 9.5px; min-height: 26px; }
+body.mobile-ui .inv-subhead { margin: 5px 0 3px; font-size: 10px; }
+body.mobile-ui .inv-transfer-context { padding: 4px 7px; gap: 5px; margin-bottom: 5px; border-radius: 7px; font-size: 10px; }
+body.mobile-ui .inv-transfer-context strong { font-size: 11px; }
+body.mobile-ui .inv-transfer-context .btn { min-height: 26px; padding: 2px 7px; font-size: 10px; }
+body.mobile-ui .storage-transfer-grid.inv-transfer-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 5px; }
+body.mobile-ui .inv-transfer-grid .transfer-grid { max-height: 36vh; grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); }
+body.mobile-ui .inv-transfer-grid .storage-pane-title span { display: none; }
+body.mobile-ui .inv-single .inv-grid { max-height: none; }
+body.mobile-ui .inv-single .craft-list { max-height: none; }
+@media (orientation: landscape) and (max-height: 480px) {
+  body.mobile-ui #modalBody { padding: 4px 6px 5px; }
+  body.mobile-ui .inv-main-tabs { margin-bottom: 5px; }
+  body.mobile-ui .inv-transfer-grid .transfer-grid { max-height: 34vh; }
+}
 body.mobile-ui .inv-grid { grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); gap: 4px; max-height: none; }
 body.mobile-ui .inv-cell { gap: 4px; padding: 3px 5px; border-radius: 6px; }
 body.mobile-ui .inv-cell canvas { width: 22px; height: 22px; }
