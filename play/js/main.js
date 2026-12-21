@@ -310,6 +310,7 @@ function returnToLobby() {
   document.body.classList.remove('storage-panel-open', 'transfer-dragging'); $('rightDock')?.classList.remove('storage-wide');
   $('questTracker')?.classList.add('hidden'); G._trackerSig = '';
   $('chatInputRow').classList.add('hidden');
+  rememberPlayerName(G.playerName, { normalizeInput: true });
   wsSend({ t: 'list-saves' });
   loadSaves();
 }
@@ -459,14 +460,44 @@ async function loadServerInfo() {
   } catch (e) { $('lanList').textContent = '无法读取局域网地址'; }
   finally { clearTimeout(timer); }
 }
+function normalizePlayerName(raw, fallback) {
+  const v = String(raw ?? '').trim().replace(/\s+/g, ' ').slice(0, 16);
+  return v || fallback;
+}
+function rememberPlayerName(raw, opts = {}) {
+  const v = normalizePlayerName(raw, G.playerName || '工程师');
+  G.playerName = v;
+  try { localStorage.setItem('sf_name', v); } catch (e) { /* ignore */ }
+  const input = $('lobbyName');
+  if (opts.normalizeInput && input && input.value !== v) input.value = v;
+  return v;
+}
+function commitPlayerNameFromInput() {
+  const input = $('lobbyName');
+  const raw = input && input.value.trim() ? input.value : G.playerName;
+  return rememberPlayerName(raw, { normalizeInput: true });
+}
 function initLobby() {
-  $('lobbyName').value = G.playerName;
-  localStorage.setItem('sf_name', G.playerName);
+  rememberPlayerName(G.playerName, { normalizeInput: true });
   loadServerInfo(); loadSaves();
-  $('lobbyName').addEventListener('change', e => {
-    const v = e.target.value.trim().slice(0, 16) || ('工程师' + Math.floor(1000 + Math.random() * 9000));
-    G.playerName = v; e.target.value = v; localStorage.setItem('sf_name', v);
+  $('lobbyName').addEventListener('input', e => {
+    const v = normalizePlayerName(e.target.value, '');
+    if (v) rememberPlayerName(v);
   });
+  $('lobbyName').addEventListener('change', e => {
+    const v = normalizePlayerName(e.target.value, '');
+    if (!v) e.target.value = '工程师' + Math.floor(1000 + Math.random() * 9000);
+    rememberPlayerName(e.target.value, { normalizeInput: true });
+  });
+  $('lobbyName').addEventListener('blur', e => {
+    if (e.target.value.trim()) rememberPlayerName(e.target.value, { normalizeInput: true });
+  });
+  // 退出页面/切到后台/关闭 APK 前都把当前玩家名字写入本地，下次打开自动恢复
+  const saveNameOnExit = () => commitPlayerNameFromInput();
+  window.addEventListener('pagehide', saveNameOnExit);
+  window.addEventListener('beforeunload', saveNameOnExit);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNameOnExit(); });
+  window.addEventListener('blur', () => { const input = $('lobbyName'); if (input && input.value.trim()) rememberPlayerName(input.value); });
   $('saveList').addEventListener('click', async e => {
     const open = e.target.closest('[data-open-save]'), del = e.target.closest('[data-delete-save]');
     if (open) { ensureAudio(); hostOpenSave(open.dataset.openSave); }
@@ -504,8 +535,9 @@ function initLobby() {
   $('newSaveName').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewSave').click(); });
 }
 function currentName() {
-  const v = $('lobbyName').value.trim().slice(0, 16) || G.playerName;
-  G.playerName = v; localStorage.setItem('sf_name', v); return v;
+  const input = $('lobbyName');
+  const v = normalizePlayerName(input?.value, '') || G.playerName;
+  return rememberPlayerName(v);
 }
 function hostOpenSave(saveId) { sendRoomRequest({ t: 'create-room', saveId, name: currentName() }); }
 function escapeHTML(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -942,7 +974,13 @@ function initInput() {
   let leaveArmedAt = 0;
   const requestLeave = () => {
     const now = Date.now();
-    if (now - leaveArmedAt < 3500) { leaveArmedAt = 0; wsSend({ t: 'leave-room' }); return; }
+    if (now - leaveArmedAt < 3500) {
+      leaveArmedAt = 0;
+      commitPlayerNameFromInput();
+      wsSend({ t: 'leave-room' });
+      return;
+    }
+    commitPlayerNameFromInput();
     leaveArmedAt = now;
     toast(G.host ? '房主离开会保存存档并关闭房间，其他人会被请出。3 秒内再点一次“离开”确认。' : '3 秒内再点一次“离开”确认。', 'warn');
   };
