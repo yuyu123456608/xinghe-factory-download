@@ -2088,6 +2088,7 @@ function openModal(type) {
   G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
   $('modalBody').scrollTop = 0; $('modalBody').scrollLeft = 0;
   if (type === 'tech') { G._techScroll = null; G._techCenterTo = G.techSelected || G.state?.research?.current || null; }
+  document.body.classList.add('modal-open');
   $('modal').classList.remove('hidden');
   renderModal(type); playSound('click');
 }
@@ -2095,7 +2096,7 @@ function closeModal() {
   const ae = document.activeElement;
   if (ae && $('modal').contains(ae) && typeof ae.blur === 'function') ae.blur();
   if (G._techPanCleanup) { G._techPanCleanup(); G._techPanCleanup = null; }
-  G.modal = null; $('modal').classList.add('hidden');
+  G.modal = null; document.body.classList.remove('modal-open'); $('modal').classList.add('hidden');
   document.querySelector('#modal .modal-card')?.classList.remove('tech-modal-wide');
   if (G.joined) { G.lastInspector = 0; }
 }
