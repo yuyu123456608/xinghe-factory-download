@@ -483,12 +483,15 @@ export class Renderer {
   // ── 电线 ────────────────────────────────────────────────
   drawPowerWires(ctx, ents) {
     const poles = ents.filter(e => !e.ghost && BUILDINGS[e.type]?.pole);
+    if (poles.length < 2) return;
     ctx.save(); ctx.lineCap = 'round';
     for (let i = 0; i < poles.length; i++) for (let j = i + 1; j < poles.length; j++) {
       const a = poles[i], b = poles[j];
+      const wa = BUILDINGS[a.type]?.pole?.wire || 0, wb = BUILDINGS[b.type]?.pole?.wire || 0;
+      if (!wa || !wb) continue;
       const ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5;
       const d = Math.hypot(ax - bx, ay - by);
-      if (d > Math.min(a.pole.wire, b.pole.wire) + 0.5) continue;
+      if (d > Math.min(wa, wb) + 0.5) continue;
       const mx = (ax + bx) / 2, my = (ay + by) / 2 + Math.min(0.45, d * 0.05);
       ctx.strokeStyle = 'rgba(8,12,16,.8)'; ctx.lineWidth = 0.055;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(mx, my, bx, by); ctx.stroke();
