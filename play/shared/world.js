@@ -333,11 +333,12 @@ function makeRuinLoot(type, rng) {
   return loot;
 }
 
-export function createGame(seed = 20261219, name = '新的星核', presetId = 'standard') {
+export function createGame(seed = 20261219, name = '新的星核', presetId = 'standard', options = {}) {
   const preset = MAP_PRESETS[presetId] || MAP_PRESETS.standard;
+  const noEnemies = !!(options && (options.noEnemies || options.peaceful));
   const S = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
   const state = {
-    version: 1, seed, name, preset: preset.id,
+    version: 1, seed, name, preset: preset.id, noEnemies,
     createdAt: Date.now(), updatedAt: Date.now(),
     time: 0, dayTime: 0.26,
     w: W, h: H,
@@ -356,7 +357,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     fog: new Array(W * H).fill(0),
     victory: false, rocketsLaunched: 0, rocketPartsMax: 100,
     pollution: 0, evolution: 0,
-    attackTimer: 150 * (preset.attackInterval ?? 1), nestTimer: 8, botTimer: 0, circuitTimer: 0,
+    attackTimer: noEnemies ? 1e9 : 150 * (preset.attackInterval ?? 1), nestTimer: noEnemies ? 1e9 : 8, botTimer: 0, circuitTimer: 0,
     stats: { itemsProduced: 0, enemiesKilled: 0, buildingsBuilt: 0, researchDone: 0 },
     _tileMap: new Map()
   };
@@ -577,7 +578,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   }
 
   // 虫巢：全部位于出生点 46 格以外，方位与半径随种子变化，数量与血量受地图预设影响
-  const nestCount = Math.min(preset.nestCount ?? 10, 18);
+  const nestCount = noEnemies ? 0 : Math.min(preset.nestCount ?? 10, 18);
   const nestHp = Math.round(350 * (preset.nestHpMult ?? 1));
   const nestBaseAng = layoutRng() * TAU;
   for (let i = 0; i < nestCount; i++) {
@@ -659,7 +660,7 @@ export function migrateLegacySave(data) {
   const oldN = oldW * oldH;
   if (data.map.terrain?.length !== oldN || data.map.ore?.length !== oldN || data.map.oreAmt?.length !== oldN) return null;
   const presetId = MAP_PRESETS[data.preset] ? data.preset : 'standard';
-  const fresh = createGame(Number.isFinite(data.seed) ? data.seed : 20261219, data.name || '未命名存档', presetId);
+  const fresh = createGame(Number.isFinite(data.seed) ? data.seed : 20261219, data.name || '未命名存档', presetId, { noEnemies: !!data.noEnemies });
   const dx = Math.floor((W - oldW) / 2), dy = Math.floor((H - oldH) / 2);
   const insideOld = (x, y) => x >= dx && x < dx + oldW && y >= dy && y < dy + oldH;
   const oldFogOk = Array.isArray(data.fog) && data.fog.length === oldN;
@@ -695,7 +696,7 @@ export function migrateLegacySave(data) {
     fresh.entities[e.id] = e;
   }
   const oldNests = Array.isArray(data.nests) ? data.nests : [];
-  for (const nt of oldNests) {
+  for (const nt of (fresh.noEnemies ? [] : oldNests)) {
     const copy = { ...nt };
     copy.x = (Number(copy.x) || 0) + dx; copy.y = (Number(copy.y) || 0) + dy;
     fresh.nests.push(copy);
@@ -709,13 +710,13 @@ export function migrateLegacySave(data) {
     const p = fresh.players[pid];
     p.x = (Number(p.x) || 0) + dx; p.y = (Number(p.y) || 0) + dy;
   }
-  fresh.enemies = Array.isArray(data.enemies) ? data.enemies : [];
+  fresh.enemies = fresh.noEnemies ? [] : (Array.isArray(data.enemies) ? data.enemies : []);
   for (const en of fresh.enemies) {
     en.x = (Number(en.x) || 0) + dx; en.y = (Number(en.y) || 0) + dy;
     if (Number.isFinite(en.nestX)) en.nestX += dx;
     if (Number.isFinite(en.nestY)) en.nestY += dy;
   }
-  fresh.acidShots = Array.isArray(data.acidShots) ? data.acidShots : [];
+  fresh.acidShots = fresh.noEnemies ? [] : (Array.isArray(data.acidShots) ? data.acidShots : []);
   for (const s of fresh.acidShots) {
     for (const k of ['x', 'y', 'sx', 'sy', 'tx', 'ty']) if (Number.isFinite(s[k])) s[k] += k[0] === 'x' || k === 'sx' || k === 'tx' ? dx : dy;
   }
@@ -4611,6 +4612,12 @@ function updateCombat(state, dt, events) {
   state.pollution = Math.max(0, state.pollution + pollRate * dt - state.pollution * 0.0025 * dt);
   state.evolution = clamp((state.evolution || 0) + dt * (0.00035 + state.pollution * 1e-7), 0, 1);
 
+  // 无怪模式：不保留虫巢、虫族和酸液弹，也不进行孵化/进攻判定
+  if (state.noEnemies) {
+    if (state.nests?.length) state.nests = [];
+    if (state.enemies?.length) state.enemies = [];
+    if (state.acidShots?.length) state.acidShots = [];
+  } else {
   // 虫巢孵化
   state.nestTimer -= dt;
   if (state.nestTimer <= 0) {
@@ -4664,6 +4671,7 @@ function updateCombat(state, dt, events) {
     }
   }
 
+  }
   // 炮塔开火（按官方 2.0.77 参数：机枪 18 格/0.1 秒，激光 24 格/0.667 秒/20 伤害，
   // 喷火 30 格/0.2 秒/2.5 格范围/消耗 0.2 原油类流体，火炮 224 格/3.333 秒/半径 4 格 2000 伤害）
   const turretTech = getTechMods(state);
@@ -4878,7 +4886,7 @@ export function exportFullState(state) {
 export function exportLightState(state) {
   const tasks = ensureTasks(state);
   return {
-    version: state.version, seed: state.seed, preset: state.preset || 'standard', name: state.name, createdAt: state.createdAt, updatedAt: state.updatedAt,
+    version: state.version, seed: state.seed, preset: state.preset || 'standard', noEnemies: !!state.noEnemies, name: state.name, createdAt: state.createdAt, updatedAt: state.updatedAt,
     time: state.time, dayTime: state.dayTime, w: state.w, h: state.h, spawn: state.spawn,
     entities: state.entities, nextId: state.nextId, players: state.players,
     research: state.research, unlockedRecipes: state.unlockedRecipes,

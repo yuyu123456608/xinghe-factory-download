@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261221-fix22">
+  <meta name="app-version" content="20261221-fix23">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261221-fix22">
+  <link rel="stylesheet" href="style.css?v=20261221-fix23">
 </head>
 <body>
 <div id="app">
@@ -39,7 +39,6 @@
         <button class="btn ghost" data-open="blueprints" title="蓝图库 (B)">蓝图 <kbd>B</kbd></button>
         <button class="btn ghost" data-open="help" title="操作说明 (H)">说明</button>
         <button class="btn ghost" id="btnSave" title="立即保存存档">保存</button>
-        <button class="btn danger-ghost" id="btnLeave">离开</button>
       </div>
     </header>
 
@@ -200,8 +199,9 @@
               </select>
               <button class="btn primary" id="btnNewSave">新建并开房</button>
             </div>
+            <label class="peaceful-toggle"><input type="checkbox" id="newSaveNoEnemies"><span>无怪模式（不生成虫巢和虫族）</span></label>
             <p class="muted small" id="presetDesc">均衡的湖泊、矿脉与虫巢，推荐第一次游玩。</p>
-            <p class="muted small">新建后会生成 384×384 的星球地表：出生点附近有铁矿、铜矿、煤田、石料与一处小湖，远处分布油田、铀矿、大树林和多处虫巢。</p>
+            <p class="muted small">新建后会生成 640×640 星球地表：出生点附近有铁矿、铜矿、煤田、石料与一处小湖，远处分布油田、铀矿、大树林和虫巢；勾选无怪模式则不生成虫巢与虫族。</p>
           </details>
           <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
         </section>
@@ -290,6 +290,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261221-fix22"></script>
+<script type="module" src="js/main.js?v=20261221-fix23"></script>
 </body>
 </html>

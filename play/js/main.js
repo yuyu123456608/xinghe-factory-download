@@ -431,7 +431,7 @@ function renderSaveList(saves) {
     return `<div class="save-item">
       <div class="save-icon">${s.victory ? '🚀' : '🏭'}</div>
       <div class="save-info">
-        <strong>${escapeHTML(s.name)}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}${migratable ? ' · 旧版地图（打开后自动扩展）' : ''}</strong>
+        <strong>${escapeHTML(s.name)}${s.noEnemies ? ' · 无怪' : ''}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}${migratable ? ' · 旧版地图（打开后自动扩展）' : ''}</strong>
         <div class="save-meta">${migratable ? '旧版 192×192 存档，打开时自动扩展并保留基地 · ' : legacy ? '旧版地图存档，无法读取 · ' : ''}${s.w || '?'}×${s.h || '?'} · ${presetName} · 第 ${day} 天 · 建筑 ${s.buildings} 座 · 科技 ${s.researches} 项 ${s.players?.length ? '· 角色：' + s.players.map(escapeHTML).join('、') : ''} · ${date}</div>
       </div>
       <div class="save-actions">
@@ -480,7 +480,8 @@ function initLobby() {
     const name = $('newSaveName').value.trim() || '新的星核';
     const seedVal = $('newSaveSeed').value.trim();
     const preset = $('newSavePreset')?.value || 'standard';
-    sendRoomRequest({ t: 'create-room', newSaveName: name, seed: seedVal ? Number(seedVal) : undefined, preset, name: currentName() });
+    const noEnemies = !!$('newSaveNoEnemies')?.checked;
+    sendRoomRequest({ t: 'create-room', newSaveName: name, seed: seedVal ? Number(seedVal) : undefined, preset, noEnemies, name: currentName() });
   });
   const presetSelect = $('newSavePreset'), presetDesc = $('presetDesc');
   const syncPresetDesc = () => {
@@ -925,7 +926,7 @@ function initInput() {
     leaveArmedAt = now;
     toast(G.host ? '房主离开会保存存档并关闭房间，其他人会被请出。3 秒内再点一次“离开”确认。' : '3 秒内再点一次“离开”确认。', 'warn');
   };
-  $('btnLeave').addEventListener('click', requestLeave);
+  $('btnLeave')?.addEventListener('click', requestLeave);
   $('btnLeavePanel')?.addEventListener('click', requestLeave);
   $('inspectorClose').addEventListener('click', closeInspector);
   $('questOpenPanel').addEventListener('click', () => openModal('tasks'));
@@ -1535,6 +1536,8 @@ function renderInspector() {
   const stateLine = isGhost ? '等待建设机器人' : (e.working ? '<span class="status-dot on"></span>运行中' : '<span class="status-dot"></span>待机');
   const powerLine = def.electric && !isGhost ? `${(e.sat ?? 1) > 0.05 ? '<span class="status-dot on"></span>' : '<span class="status-dot warn"></span>'}电力 ${Math.round((e.sat ?? 0) * 100)}%` : '';
   html += `<div style="display:flex;gap:10px;align-items:center">${icon}<div style="flex:1;min-width:0"><div style="font-size:12.5px;color:#dce9f4">${stateLine}</div><div style="font-size:11.5px;color:var(--muted);margin-top:3px">${powerLine}${powerLine ? ' · ' : ''}坐标 (${e.x}, ${e.y}) · 耐久 ${Math.ceil(e.hp)}/${e.maxHp}</div></div></div>`;
+  const canQuickDemolish = !isGhost && !def.tombstone && !def.ruin && e.type !== 'train' && !def.vehicle;
+  if (canQuickDemolish) html += `<div class="insp-quick-actions"><button class="btn sm danger-ghost" data-act="remove-here">拆除并回收</button></div>`;
   if (isGhost) {
     html += `<div class="insp-section"><div class="muted small">这一格是蓝图幽灵。附近有通电的机器人指令中心，且物流供货箱/储存箱里有「${escapeHTML(ITEMS[def.item]?.name || def.name)}」时，建设机器人会自动飞来建造。</div><div class="insp-btns"><button class="btn sm primary" data-act="build-ghost">直接建造（消耗背包 1 个）</button><button class="btn sm danger-ghost" data-act="remove-here">移除蓝图</button></div></div>`;
     $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
@@ -1998,7 +2001,7 @@ function renderTasksModal(body) {
     ${taskBadgeHTML('active')}<span>${counts.active} 个</span>
     ${taskBadgeHTML('claimable')}<span>${counts.claimable} 个</span>
     ${taskBadgeHTML('completed')}<span>${counts.completed} 个</span>
-    <span class="muted small">有前置任务的目标会显示为“未解锁”，完成后自动开放接取；每张任务卡都写明目标、当前进度和奖励。接取任务后右侧会出现任务悬浮窗，联机成员共享任务进度。</span>
+    <span class="muted small task-legend-help">有前置任务的目标会显示为“未解锁”，完成后自动开放接取；每张任务卡都写明目标、当前进度和奖励。接取任务后右侧会出现任务悬浮窗，联机成员共享任务进度。</span>
   </div>
   <div class="task-list">${ordered.map(t => taskModalCardHTML(t, entries[t.id], tk.tracked, entries)).join('')}</div>`;
 }

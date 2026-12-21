@@ -371,7 +371,7 @@ async function listLocalSaves() {
       const data = typeof text === 'string' ? JSON.parse(text) : text;
       out.push({
         id, name: data.name || '未命名存档', seed: data.seed,
-        preset: MAP_PRESETS[data.preset] ? data.preset : 'standard',
+        preset: MAP_PRESETS[data.preset] ? data.preset : 'standard', noEnemies: !!data.noEnemies,
         w: data.w, h: data.h,
         time: data.time || 0, updatedAt: data.updatedAt || data.createdAt || 0,
         createdAt: data.createdAt || 0, buildings: Object.keys(data.entities || {}).length,
@@ -537,7 +537,7 @@ export class P2PTransport {
         const saveName = String(msg.newSaveName || '新的星核').slice(0, 28);
         const seed = Number(msg.seed) || Math.floor(Math.random() * 1e9);
         const preset = MAP_PRESETS[msg.preset] ? msg.preset : 'standard';
-        state = createGame(seed, saveName, preset);
+        state = createGame(seed, saveName, preset, { noEnemies: !!msg.noEnemies });
         state.saveId = saveIdNew();
         saveId = state.saveId; isNew = true;
         await writeLocalSave(state);
