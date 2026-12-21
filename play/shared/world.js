@@ -134,6 +134,7 @@ export function ensureStateCompat(state) {
   if (!state.craftCounts) state.craftCounts = {};
   if (!state.minedEntities) state.minedEntities = {};
   if (!Array.isArray(state.followers)) state.followers = [];
+  if (!Array.isArray(state.groundItems)) state.groundItems = [];
   if (!Number.isFinite(state.rngState)) state.rngState = ((state.seed || 1) ^ 0x9e3779b9) >>> 0;
   if (state.compatVersion >= 4) return;
   // 研究完成记录与科技 ID 迁移到官方 2.0 ID
@@ -352,7 +353,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     followers: [], lastUtility: 0,
     nests: [], nextEnemyId: 1,
     enemies: [], acidShots: [], nextShotId: 1, spitterAcc: 0, bots: [], circuits: [], blueprints: {},
-    signals: {}, effects: [], deathMarkers: [], chat: [],
+    signals: {}, effects: [], deathMarkers: [], groundItems: [], chat: [],
     tasks: { tracked: null, entries: {}, stats: { manualHarvest: {} } },
     fog: new Array(W * H).fill(0),
     victory: false, rocketsLaunched: 0, rocketPartsMax: 100,
@@ -678,7 +679,7 @@ export function migrateLegacySave(data) {
   fresh.entities = {};
   fresh.nests = [];
   const oldPlayers = data.players || {};
-  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'acidShots', 'followers', 'deathMarkers', 'nextId']);
+  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'acidShots', 'followers', 'deathMarkers', 'groundItems', 'nextId']);
   for (const key of Object.keys(data)) {
     if (!skip.has(key)) fresh[key] = data[key];
   }
@@ -729,6 +730,11 @@ export function migrateLegacySave(data) {
   for (const m of fresh.deathMarkers) {
     if (Number.isFinite(m.x)) m.x += dx;
     if (Number.isFinite(m.y)) m.y += dy;
+  }
+  fresh.groundItems = Array.isArray(data.groundItems) ? data.groundItems.map(g => ({ ...g })) : [];
+  for (const g of fresh.groundItems) {
+    if (Number.isFinite(g.x)) g.x += dx;
+    if (Number.isFinite(g.y)) g.y += dy;
   }
   fresh._tileMap = new Map();
   rebuildTileMap(fresh);
@@ -2601,6 +2607,48 @@ function taskRewardText(reward) {
   return Object.entries(reward || {}).map(([k, n]) => `${ITEMS[k]?.name || k} ×${n}`).join('、');
 }
 
+function findGroundDropPos(state, p) {
+  const base = Number.isFinite(p.face) ? p.face : ((p.dir || 0) * Math.PI / 2);
+  const spreads = [0, 0.45, -0.45, 0.9, -0.9, 1.57, -1.57, Math.PI];
+  for (const d of [2.1, 1.4, 0.75]) {
+    for (const sp of spreads) {
+      const a = base + sp;
+      const nx = p.x + Math.cos(a) * d, ny = p.y + Math.sin(a) * d;
+      const tx = Math.floor(nx), ty = Math.floor(ny);
+      if (!inMap(tx, ty)) continue;
+      if (isBlockedTerrain(terrainAt(state, tx, ty))) continue;
+      return { x: nx, y: ny };
+    }
+  }
+  return { x: p.x, y: p.y };
+}
+
+function updateGroundItems(state, dt, events) {
+  if (!Array.isArray(state.groundItems)) state.groundItems = [];
+  for (const g of state.groundItems) if (g) g.age = (g.age || 0) + dt;
+  for (let i = state.groundItems.length - 1; i >= 0; i--) {
+    const g = state.groundItems[i];
+    if (!g || !ITEMS[g.item]) { state.groundItems.splice(i, 1); continue; }
+    if ((g.age || 0) < (g.pickupDelay ?? 1.2)) continue;
+    for (const pid in state.players) {
+      const p = state.players[pid];
+      if (!p || p.dead) continue;
+      if (dist(p.x, p.y, g.x, g.y) > 1.05) continue;
+      const n = Math.max(1, Math.floor(Number(g.count) || 1));
+      if (isMagazineItem(g.item)) {
+        const ammo = g.ammo == null ? null : Math.max(1, Math.floor(Number(g.ammo) || 1));
+        for (let k = 0; k < n; k++) addFullMagazine(p, g.item, ammo);
+      } else {
+        invAdd(p.inv, g.item, n);
+      }
+      state.groundItems.splice(i, 1);
+      events.push({ type: 'sfx', name: 'insert' });
+      events.push({ type: 'toast', text: `已拾取 ${ITEMS[g.item]?.name || g.item} ×${n}`, to: pid });
+      break;
+    }
+  }
+}
+
 // ── 交互动作分发 ────────────────────────────────────────────
 export function applyAction(state, playerId, a, events) {
   const p = state.players[playerId];
@@ -2910,6 +2958,61 @@ export function applyAction(state, playerId, a, events) {
       break;
     }
     case 'shoot': shoot(state, p, a.tx, a.ty, events); break;
+    case 'drop-item': {
+      if (p.dead) return;
+      let item = a.item;
+      let count = 0;
+      let ammo = null;
+      if (a.magId) {
+        ensurePlayerMagazines(p);
+        const idx = (p.magazines || []).findIndex(m => m.id === a.magId && m.ammo > 0);
+        if (idx < 0) return;
+        const mag = p.magazines[idx];
+        item = mag.type;
+        count = 1;
+        ammo = mag.ammo;
+        p.magazines.splice(idx, 1);
+        if (p.reloadMagId === mag.id) { p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null; }
+        if (p.activeMagId === mag.id) p.activeMagId = null;
+      } else {
+        if (!ITEMS[item]) return;
+        if (isMagazineItem(item)) {
+          ensurePlayerMagazines(p);
+          const mag = (p.magazines || []).find(m => m.type === item && m.ammo > 0);
+          if (!mag) return;
+          applyAction(state, playerId, { type: 'drop-item', magId: mag.id }, events);
+          return;
+        }
+        const have = invCount(p.inv, item);
+        if (have <= 0) return;
+        const want = a.count == null ? have : clamp(Math.round(Number(a.count) || 1), 1, have);
+        count = invRemove(p.inv, item, want);
+        if (count <= 0) return;
+      }
+      if (!ITEMS[item]) return;
+      if (!Array.isArray(state.groundItems)) state.groundItems = [];
+      const pos = findGroundDropPos(state, p);
+      const stackLim = Math.max(1, Number(ITEMS[item]?.stack) || 100);
+      let merged = false;
+      for (const g of state.groundItems) {
+        if (!g || g.item !== item) continue;
+        if ((g.ammo ?? null) !== (ammo ?? null)) continue;
+        if (dist(g.x, g.y, pos.x, pos.y) > 1.6) continue;
+        if (ammo == null && (Number(g.count) || 0) + count > stackLim) continue;
+        g.count = (Number(g.count) || 0) + count;
+        g.age = 0;
+        g.pickupDelay = Math.max(Number(g.pickupDelay) || 0, 1.2);
+        merged = true;
+        break;
+      }
+      if (!merged) {
+        state.groundItems.push({ id: 'g' + (state.nextId++), item, count, ammo, x: pos.x, y: pos.y, pickupDelay: 1.2, age: 0 });
+      }
+      if (state.groundItems.length > 240) state.groundItems.splice(0, state.groundItems.length - 240);
+      events.push({ type: 'sfx', name: 'place', x: pos.x, y: pos.y });
+      events.push({ type: 'toast', text: `已将 ${ITEMS[item]?.name || item} ×${count} 丢到地上，走近即可自动拾取`, to: playerId });
+      break;
+    }
     case 'select-magazine': {
       if (selectPlayerMagazine(p, a.id)) events.push({ type: 'sfx', name: 'click' });
       break;
@@ -3656,6 +3759,7 @@ export function tickGame(state, dt, events) {
   updateCircuits(state, dt, events);
   updateRobots(state, dt, events);
   updateFollowers(state, dt, events);
+  updateGroundItems(state, dt, events);
   updateCombat(state, dt, events);
   updateBotsFlying(state, dt);
 
@@ -4891,7 +4995,7 @@ export function exportLightState(state) {
     entities: state.entities, nextId: state.nextId, players: state.players,
     research: state.research, unlockedRecipes: state.unlockedRecipes,
     nests: state.nests, nextEnemyId: state.nextEnemyId, enemies: state.enemies, acidShots: state.acidShots || [], bots: state.bots, followers: state.followers || [],
-    deathMarkers: state.deathMarkers || [],
+    deathMarkers: state.deathMarkers || [], groundItems: state.groundItems || [],
     circuits: state.circuits, blueprints: state.blueprints, signals: state.signals,
     tasks,
     victory: state.victory, rocketsLaunched: state.rocketsLaunched,

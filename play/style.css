@@ -279,7 +279,10 @@ body.touch-mode #rightDock { bottom: 132px; }
 .inv-panel { background: rgba(10, 17, 25, .62); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .inv-panel h4 { margin: 0 0 9px; font-size: 13px; color: #dcebf8; }
 .inv-subhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 10px 0 5px; font-size: 12px; font-weight: 700; color: #e7d6b0; }
-.mag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 5px; max-height: 196px; overflow: auto; padding-right: 3px; margin-bottom: 10px; }
+.mag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 5px; max-height: 196px; overflow: auto; padding-right: 3px; margin-bottom: 10px; }
+.mag-entry { display: flex; align-items: stretch; gap: 4px; min-width: 0; }
+.mag-entry .mag-cell { flex: 1; min-width: 0; }
+.mag-drop-btn { flex: 0 0 auto; padding: 0 6px; font-size: 10.5px; }
 .mag-cell { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 8px; background: rgba(38, 31, 23, .72); border: 1px solid rgba(201, 164, 93, .28); color: #e7dcc2; text-align: left; cursor: pointer; min-width: 0; }
 .mag-cell:hover { border-color: rgba(255, 209, 102, .65); }
 .mag-cell.active { border-color: #ffd166; background: rgba(74, 55, 27, .82); box-shadow: 0 0 0 1px rgba(255, 209, 102, .28) inset; }
@@ -293,6 +296,8 @@ body.touch-mode #rightDock { bottom: 132px; }
 .mag-cell.piercing .mg-bar i { background: #ff9c63; }
 .inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; max-height: 420px; overflow: auto; padding-right: 3px; }
 .inv-cell { display: flex; align-items: center; gap: 7px; padding: 5px 7px 5px 5px; border-radius: 8px; background: rgba(24, 35, 47, .7); border: 1px solid var(--line); min-width: 0; }
+.inv-actions { display: flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.inv-drop-btn { padding: 2px 5px; font-size: 10.5px; }
 .inv-cell canvas { width: 30px; height: 30px; flex: 0 0 auto; }
 .inv-cell .ic-name { font-size: 11px; color: var(--muted); line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inv-cell .ic-num { font-size: 13px; font-weight: 700; color: #f1f7fd; }

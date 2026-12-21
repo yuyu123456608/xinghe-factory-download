@@ -2250,10 +2250,10 @@ function renderInventoryModal(body) {
         const it = ITEMS[m.type]; const cap = it?.mag || 0; const pct = clamp(m.ammo / cap * 100, 0, 100);
         const isActive = m.id === activeMag?.id;
         const fits = (it?.weapons || []).includes(weapon) || (weapon === 'pistol' && ['firearm-magazine', 'piercing-rounds-magazine', 'uranium-rounds-magazine'].includes(m.type));
-        return `<button class="mag-cell ${isActive ? 'active' : ''} ${!fits ? 'incompatible' : ''}" data-select-mag="${m.id}" title="每个弹匣独立记录子弹；${fits ? '点击切换为当前弹匣' : '当前武器无法使用这种弹药，切到对应枪械后再选'}">
+        return `<div class="mag-entry"><button class="mag-cell ${isActive ? 'active' : ''} ${!fits ? 'incompatible' : ''}" data-select-mag="${m.id}" title="每个弹匣独立记录子弹；${fits ? '点击切换为当前弹匣' : '当前武器无法使用这种弹药，切到对应枪械后再选'}">
           <span class="mag-ic">${itemIconHTML(m.type, 22)}</span>
           <span class="mag-info"><span class="mg-name">${escapeHTML(it?.name || m.type)}${isActive ? ' · 当前' : ''}${fits ? '' : ' · 不适配'}</span><span class="mg-num">${m.ammo} / ${cap} 发</span><span class="mg-bar"><i style="width:${pct}%"></i></span></span>
-        </button>`;
+        </button><button class="btn xs danger-ghost mag-drop-btn" data-drop-mag="${m.id}" title="把这个弹匣丢到地上（靠近可拾取）">丢</button></div>`;
       }).join('')}</div>`
     : '<div class="empty-note">没有弹匣。用铁板和铜板在右侧手搓普通弹匣或穿甲弹匣；每个弹匣都会独立显示剩余子弹。</div>';
   const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
@@ -2275,7 +2275,7 @@ function renderInventoryModal(body) {
         else if (it?.armor) btn = `<button class="btn xs ${p.armor === k ? 'primary' : ''}" data-equip-armor="${p.armor === k ? '' : k}">${p.armor === k ? '卸下' : '穿戴'}</button>`;
         else if (it?.usable) btn = (k === 'raw-fish' || k === 'repair-pack') ? `<button class="btn xs" data-use-item="${k}">使用</button>` : `<button class="btn xs" data-select-use="${k}">投掷/使用</button>`;
         else if (EQUIPMENT[k]) btn = `<button class="btn xs" data-equip-equipment="${k}">安装</button>`;
-        return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0;flex:1"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${v}</div></div>${btn}</div>`;
+        return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0;flex:1"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${v}</div></div><div class="inv-actions">${btn}<button class="btn xs danger-ghost inv-drop-btn" data-drop-item="${escapeHTML(k)}" title="把整组丢到地上（靠近会自动拾取）">丢</button></div></div>`;
       }).join('') : '<div class="empty-note">这个分类下没有物品</div>'}</div>`}
     </div>
     <div class="inv-panel">
@@ -2509,6 +2509,7 @@ function renderHelpModal(body) {
       <li><kbd>空格</kbd> 或 <kbd>F</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
       <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、拖动平移，点击地图可把镜头移过去；点击右下角小地图可把镜头移过去，按 WASD 回到角色。</li>
       <li><kbd>E</kbd> 背包与手搓，<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
+      <li><b>丢物品：</b>背包里每件物品和每个弹匣右侧都有“丢”按钮，点击后会把整组物品或该弹匣丢到角色面前的地上；走近物品会自动拾取，弹匣会保留剩余子弹数。</li>
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
     <div class="help-card"><h4>自动化核心流程</h4><ul>
@@ -2578,6 +2579,8 @@ function initModalEvents() {
       G.selected = { kind: 'use', item }; updateHint(); playSound('click');
       toast(`已选择「${ITEMS[item]?.name || item}」：在场景中点击目标位置使用`, 'good'); return;
     }
+    if (b.dataset.dropItem) { action({ type: 'drop-item', item: b.dataset.dropItem }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130); return; }
+    if (b.dataset.dropMag) { action({ type: 'drop-item', magId: b.dataset.dropMag }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130); return; }
     if (b.dataset.selectMag) {
       action({ type: 'select-magazine', id: b.dataset.selectMag });
       playSound('click');

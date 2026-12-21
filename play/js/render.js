@@ -11,6 +11,15 @@ const TERRAIN_COLORS = ['#425e3d', '#1d436c', '#877b5d', '#4b4538', '#5b626a'];
 const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: '#79d76a', 6: '#262321', 7: '#5d8a45', 8: '#2f7fa8' };
 const ITEM_COLORS = new Proxy({}, { get: (_, k) => ITEMS[k]?.color || '#aab4bd' });
 const OPP = d => (d + 2) % 4;
+const _groundIconCache = new Map();
+function groundItemIcon(itemId) {
+  if (_groundIconCache.has(itemId)) return _groundIconCache.get(itemId);
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  drawItemIcon(c, itemId, 32);
+  _groundIconCache.set(itemId, c);
+  return c;
+}
 
 function hashTile(x, y, s = 0) {
   let h = Math.imul(x + 13, 374761393) ^ Math.imul(y + 7, 668265263) ^ Math.imul(s + 3, 1442695041);
@@ -391,6 +400,9 @@ export class Renderer {
     for (const e of ents) if (e.type === 'train' && !e.ghost && visible(e.locoX ?? e.x, e.locoY ?? e.y, 8)) this.drawTrain(ctx, e, ctxObj);
     // 蓝图幽灵
     for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55);
+
+    // 丢在地上的物品
+    for (const gi of st.groundItems || []) if (gi && visible(gi.x, gi.y, 1.2)) this.drawGroundItem(ctx, gi, ctxObj);
 
     // 机器人
     for (const b of st.bots || []) if (visible(b.px, b.py, 1)) this.drawBot(ctx, b, ctxObj);
@@ -1432,6 +1444,33 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(220,255,150,.85)'; ctx.lineWidth = 0.035; ctx.beginPath(); ctx.arc(s.x, s.y, 0.095, 0, 6.28); ctx.stroke();
     ctx.restore();
   }
+  drawGroundItem(ctx, gi, o) {
+    const item = ITEMS[gi.item];
+    if (!item) return;
+    const pulse = 0.5 + 0.5 * Math.sin((o.now || 0) * 3.2 + (Number(gi.id.replace?.(/^\D+/, '') || 0)));
+    ctx.save();
+    ctx.translate(gi.x, gi.y);
+    ctx.fillStyle = 'rgba(0,0,0,.32)';
+    ctx.beginPath(); ctx.ellipse(0, 0.23, 0.32, 0.13, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = `rgba(255,216,120,${0.22 + pulse * 0.32})`;
+    ctx.lineWidth = 0.035;
+    ctx.beginPath(); ctx.arc(0, 0, 0.38 + pulse * 0.05, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(15,24,34,.78)';
+    ctx.beginPath(); ctx.arc(0, 0, 0.31, 0, Math.PI * 2); ctx.fill();
+    const ic = groundItemIcon(gi.item);
+    if (ic) ctx.drawImage(ic, 0, 0, ic.width, ic.height, -0.27, -0.31, 0.54, 0.54);
+    const count = Math.max(1, Math.floor(Number(gi.count) || 1));
+    if (count > 1) {
+      ctx.font = 'bold 0.24px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round'; ctx.lineWidth = 0.09; ctx.strokeStyle = 'rgba(8,12,18,.9)';
+      ctx.strokeText('×' + count, 0.14, 0.38);
+      ctx.fillStyle = '#ffe4a3';
+      ctx.fillText('×' + count, 0.14, 0.38);
+    }
+    ctx.restore();
+  }
+
   drawPlayer(ctx, p, isLocal, o) {
     const pos = isLocal ? (this.game.localPos || p) : p;
     const x = pos.x, y = pos.y;
