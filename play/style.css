@@ -890,3 +890,6 @@ body.mobile-ui .task-btn-row { margin-top: 2px; padding-top: 1px; gap: 5px; }
 @media (min-width: 680px) and (orientation: landscape) and (max-height: 520px) {
   body.mobile-ui .task-list { grid-template-columns: 1fr 1fr; }
 }
+
+/* ── 20261221-fix24：恢复退出按钮，并为右上角手机/浏览器悬浮设置留出空间，避免盖住退出 ── */
+body.mobile-ui #topbar { padding-right: max(54px, env(safe-area-inset-right)); }
