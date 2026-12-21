@@ -40,6 +40,7 @@ const G = {
   fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
   mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0,
   touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
+  touchPlacePreview: null,
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
   audio: null, pendingDeleteSave: null, pendingMsgs: [], roomReqAt: 0, lastSnapshotTime: 0, toastTimes: {}, _trackerSig: '', trackerHidden: false,
   blueprintInstant: false, updateBlocked: false, _updateWatchersInstalled: false, _lastUpdateCheckAt: 0,
@@ -537,11 +538,13 @@ function selectBuildItem(itemId) {
   if (!unlocked) { toast(`尚未解锁：需要研究「${TECH_FOR_RECIPE[itemId] || '相关科技'}」`, 'warn'); return; }
   if (G.selected?.kind === 'item' && G.selected.item === itemId) { clearSelection(); return; }
   G.mode = 'normal'; G.wireFrom = null; G.buildCapture = false; G.blueprintInstant = false;
+  G.touchPlacePreview = null;
   G.selected = { kind: 'item', item: itemId, building: ITEM_TO_BUILDING[itemId] };
   renderBuildItems(); updateHint(); playSound('click');
 }
 function clearSelection() {
   G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.buildCapture = false; G.captureStart = null;
+  G.touchPlacePreview = null;
   $('toolWireRed').classList.remove('active'); $('toolWireGreen').classList.remove('active');
   renderBuildItems(); updateHint();
 }
@@ -551,7 +554,13 @@ function updateHint() {
   else if (G.mode === 'wire') text = `电路接线（${G.wireColor === 'red' ? '红线' : '绿线'}）：依次点击两个建筑连接或断开 · 右键或 Esc 取消`;
   else if (G.selected?.kind === 'item') {
     const def = BUILDINGS[G.selected.building];
-    text = `放置「${ITEMS[G.selected.item]?.name}」 · ${G.touchMode ? '点击场景放置' : '左键放置'} · ${G.touchMode ? '右下“旋转”按钮' : 'R 旋转'}（当前 ${DIRS[G.buildDir].name}） · ${G.touchMode ? '“取消”按钮' : '右键或 Esc 取消'}`;
+    if (G.touchMode) {
+      text = G.touchPlacePreview
+        ? `预放置「${ITEMS[G.selected.item]?.name}」 · 再次点击同一格放置 · 右下“旋转”可调整方向（当前 ${DIRS[G.buildDir].name}） · “取消”按钮取消`
+        : `放置「${ITEMS[G.selected.item]?.name}」 · 先点击场景预览位置，再点同一格放置 · 右下“旋转”按钮（当前 ${DIRS[G.buildDir].name}） · “取消”按钮取消`;
+    } else {
+      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · R 旋转（当前 ${DIRS[G.buildDir].name}） · 右键或 Esc 取消`;
+    }
     if (def?.train) text += ' · 只能放在铁轨上';
     else if (def?.miner) text += ' · 只能放在矿脉上';
     else if (def?.pumpjack) text += ' · 只能放在油田上';
@@ -799,7 +808,7 @@ function initTouchControls() {
     if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
     if (!G.hover) { toast('先在场景里点一下目标格', 'warn'); return; }
     updateMouseFromEventFromHover();
-    onLeftDown({ shiftKey: false });
+    onLeftDown({ shiftKey: false, touch: true });
   });
   $('btnTouchCancel').addEventListener('pointerdown', e => {
     e.preventDefault(); enableTouchMode();
@@ -879,7 +888,7 @@ function initInput() {
     G.pointerOverUi = false;
     updateMouseFromEvent(e);
     G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
-    onLeftDown({ shiftKey: false });
+    onLeftDown({ shiftKey: false, touch: true });
   });
   canvas.addEventListener('pointermove', e => {
     if (e.pointerType !== 'touch' || !G.joined) return;
@@ -1094,6 +1103,7 @@ function setBigMapZoom(newZoom, anchor) {
 function startWire(color) {
   if (G.mode === 'wire' && G.wireColor === color) { clearWire(); return; }
   G.selected = null; G.buildCapture = false; G.mode = 'wire'; G.wireColor = color; G.wireFrom = null;
+  G.touchPlacePreview = null;
   $('toolWireRed').classList.toggle('active', color === 'red'); $('toolWireGreen').classList.toggle('active', color === 'green');
   renderBuildItems(); updateHint(); playSound('click');
 }
@@ -1123,6 +1133,20 @@ function onLeftDown(e) {
     const count = invCount(itemId);
     const ghostHere = entityAtTile(x, y);
     if (ghostHere?.ghost) { if (count <= 0) { toast(`背包里没有「${ITEMS[itemId]?.name}」`, 'warn'); return; } action({ type: 'build-ghost', x, y }); return; }
+    if (e?.touch) {
+      const preview = G.touchPlacePreview;
+      const sameTile = !!(preview && preview.item === itemId && preview.x === x && preview.y === y);
+      if (!sameTile) {
+        if (count <= 0) { G.touchPlacePreview = null; toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); updateHint(); return; }
+        G.touchPlacePreview = { item: itemId, x, y };
+        const previewChk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
+        if (!previewChk.ok) toast(previewChk.why, 'warn');
+        updateHint();
+        return;
+      }
+      G.touchPlacePreview = null;
+      updateHint();
+    }
     if (count <= 0) { toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); return; }
     const chk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
     if (!chk.ok) { toast(chk.why, 'warn'); return; }
@@ -1153,6 +1177,7 @@ function onLeftDown(e) {
 }
 function onRightDown(e) {
   if (!G.hover) return;
+  if (G.touchPlacePreview) { G.touchPlacePreview = null; updateHint(); }
   if (G.buildCapture || G.mode === 'wire') { clearSelection(); return; }
   const ent = entityAtTile(G.hover.x, G.hover.y);
   const car = trainCarAt(G.mouse.wx, G.mouse.wy);
@@ -2750,7 +2775,7 @@ if (new URLSearchParams(location.search).has('test')) {
     get state() { return G.state; }, get localPos() { return G.localPos; }, get localFace() { return G.localFace; },
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
-    get transport() { return G.transport; }, act: a => action(a), inspect: id => selectInspector(id)
+    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, act: a => action(a), inspect: id => selectInspector(id)
   };
 }
 initMobileUI();

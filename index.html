@@ -4,7 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>星核工厂 · 下载与联机 · 原创异星自动化建造游戏</title>
-<meta name="description" content="星核工厂网页版与安卓版下载。384×384 异星工厂自动化建造游戏，支持 WebRTC P2P 直连联机。">
+<meta name="description" content="星核工厂下载：手机端安装安卓 APK，电脑端使用网页版。原创异星自动化建造游戏，支持 WebRTC P2P 直连联机。">
+<script>
+(function () {
+  var ua = navigator.userAgent || '';
+  var uaMobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|Windows Phone/i.test(ua);
+  var uaDesktop = /Windows NT|Macintosh|X11|CrOS|Linux x86_64/i.test(ua) && !/Mobile|Android/i.test(ua);
+  var chMobile = !!(navigator.userAgentData && navigator.userAgentData.mobile === true);
+  var coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  var touchSmall = !uaDesktop && coarse && (navigator.maxTouchPoints || 0) > 1 && Math.min(screen.width || 9999, screen.height || 9999) <= 900;
+  var isMobile = uaMobile || chMobile || touchSmall;
+  document.documentElement.classList.add(isMobile ? 'is-mobile' : 'is-desktop');
+})();
+</script>
 <style>
 :root{
   --bg:#070b0f; --panel:#0d151d; --panel-2:#111d28; --line:#213544;
@@ -49,7 +61,8 @@ h1 span{white-space:nowrap; background:linear-gradient(110deg,#fff2d6,var(--ambe
 .btn.primary:hover{transform:translateY(-2px); box-shadow:0 14px 36px rgba(255,138,61,.34)}
 .btn.ghost{background:rgba(13,21,29,.75); color:var(--text)}
 .btn.ghost:hover{border-color:rgba(85,214,232,.55); color:var(--cyan)}
-.btn.small{padding:9px 14px; font-size:13px; border-radius:9px}
+.btn.web{background:linear-gradient(135deg,var(--cyan),#39a9d6); color:#05222b; border-color:transparent; box-shadow:0 10px 32px rgba(85,214,232,.2)}
+.btn.web:hover{transform:translateY(-2px); box-shadow:0 14px 36px rgba(85,214,232,.3)}
 .stats{display:flex; flex-wrap:wrap; gap:26px; margin-top:30px}
 .stat b{display:block; font-size:20px; color:#fff}
 .stat span{font-size:12px; color:var(--faint); letter-spacing:.06em}
@@ -85,13 +98,22 @@ section{padding:48px 0}
 .sec-head{display:flex; align-items:end; justify-content:space-between; gap:20px; margin-bottom:22px}
 .sec-head h2{font-size:28px; margin:0; letter-spacing:.02em}
 .sec-head p{margin:0; color:var(--faint); font-size:14px}
+/* 设备自适应：手机只显示安卓 APK，电脑只显示网页版 */
+.only-mobile,.only-desktop{display:none!important}
+html.is-mobile .only-mobile{display:inline-flex!important}
+html.is-mobile article.only-mobile{display:flex!important}
+html.is-desktop .only-desktop{display:inline-flex!important}
+html.is-desktop article.only-desktop{display:flex!important}
 .download-grid{display:grid; grid-template-columns:1fr 1fr; gap:18px}
-.dl-card{border:1px solid var(--line); border-radius:18px; padding:24px; background:linear-gradient(160deg, rgba(17,29,40,.82), rgba(10,17,24,.92)); display:flex; flex-direction:column; gap:14px; position:relative; overflow:hidden}
+.download-grid.single{grid-template-columns:minmax(0,620px); justify-content:center}
+.dl-card{border:1px solid var(--line); border-radius:18px; padding:26px; background:linear-gradient(160deg, rgba(17,29,40,.82), rgba(10,17,24,.92)); flex-direction:column; gap:14px; position:relative; overflow:hidden}
 .dl-card::before{content:""; position:absolute; inset:0 auto auto 0; width:100%; height:2px; background:linear-gradient(90deg,var(--amber),transparent 65%)}
 .dl-card.android::before{background:linear-gradient(90deg,var(--green),transparent 65%)}
+.dl-card.web::before{background:linear-gradient(90deg,var(--cyan),transparent 65%)}
 .dl-top{display:flex; align-items:center; gap:14px}
 .dl-icon{width:48px; height:48px; border-radius:13px; display:grid; place-items:center; font-size:22px; background:rgba(255,181,71,.1); border:1px solid rgba(255,181,71,.25); flex:none}
 .android .dl-icon{background:rgba(110,231,168,.09); border-color:rgba(110,231,168,.24)}
+.web .dl-icon{background:rgba(85,214,232,.09); border-color:rgba(85,214,232,.24)}
 .dl-top h3{margin:0; font-size:19px}
 .dl-top small{color:var(--faint); font-size:12px}
 .dl-desc{margin:0; color:var(--dim); font-size:14px; min-height:66px}
@@ -100,8 +122,7 @@ section{padding:48px 0}
 .dl-meta b{display:block; color:var(--dim); font-weight:600; margin-bottom:2px}
 .sha{grid-column:1/-1; white-space:nowrap; text-overflow:ellipsis; font-family:ui-monospace,Consolas,monospace; font-size:11px}
 .dl-actions{display:flex; gap:10px; align-items:center; margin-top:auto; flex-wrap:wrap}
-.text-btn{background:none; border:none; color:var(--faint); font-size:12px; cursor:pointer; padding:6px 2px}
-.text-btn:hover{color:var(--cyan)}
+.dl-actions .btn{width:100%; padding:14px 20px; font-size:16px}
 .cols{display:grid; grid-template-columns:1.05fr .95fr; gap:18px}
 .panel{border:1px solid var(--line); border-radius:18px; background:rgba(11,19,27,.78); padding:24px}
 .panel h3{margin:0 0 12px; font-size:18px}
@@ -118,12 +139,6 @@ summary::-webkit-details-marker{display:none}
 summary::after{content:"+"; color:var(--amber); font-weight:400; font-size:18px; line-height:1}
 details[open] summary::after{content:"−"}
 details p{margin:0 0 14px; font-size:13px; color:var(--dim)}
-.try-banner{
-  border:1px solid rgba(85,214,232,.25); border-radius:18px; padding:24px 26px; display:flex; align-items:center; justify-content:space-between; gap:22px; flex-wrap:wrap;
-  background:linear-gradient(120deg, rgba(85,214,232,.09), rgba(13,21,29,.92) 55%);
-}
-.try-banner h3{margin:0 0 6px; font-size:20px}
-.try-banner p{margin:0; color:var(--dim); font-size:14px; max-width:680px}
 footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px solid rgba(255,255,255,.055); margin-top:26px; display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap}
 @media (max-width:860px){
   .hero{grid-template-columns:1fr; padding-top:26px}
@@ -143,7 +158,6 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
       <a href="#download">下载</a>
       <a href="#multiplayer">联机方式</a>
       <a href="#faq">常见问题</a>
-      <a href="https://xinghe.foo.ng/play/">在线试玩</a>
     </div>
   </nav>
 
@@ -153,9 +167,8 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
       <h1>在荒芜星球<br>点亮你的<span>星核工厂</span></h1>
       <p class="sub">采集矿石、规划传送带、冶炼钢铁、研发科技、搭建电力与铁路，清理虫巢并在 384×384 的星球上建立完整工业体系。支持浏览器 WebRTC P2P 直连联机，房主开房、4 位房间号加入。</p>
       <div class="hero-actions">
-        <a class="btn primary" href="downloads/XingheFactory-Windows-f3fe59ec.zip" download>⬇ 下载 Windows 版 ZIP</a>
-        <a class="btn ghost" href="downloads/XingheFactory-Android-39d93dbb.apk" download>下载安卓 APK</a>
-        <a class="btn ghost" href="https://xinghe.foo.ng/play/">在线试玩 →</a>
+        <a class="btn primary only-mobile" href="downloads/XingheFactory-Android-39d93dbb.apk" download>⬇ 下载安卓 APK</a>
+        <a class="btn web only-desktop" href="https://xinghe.foo.ng/play/">打开网页版 →</a>
       </div>
       <div class="stats">
         <div class="stat"><b>384×384</b><span>完整地图</span></div>
@@ -175,27 +188,11 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
 
   <section id="download">
     <div class="sec-head">
-      <h2>下载安装包</h2>
-      <p>两个版本都只包含游戏程序，不包含任何存档、密钥或公网工具。构建时间：2026-12-21 17:32</p>
+      <h2>获取游戏</h2>
+      <p>已根据当前设备自动切换入口：手机端提供安卓 APK，电脑端提供网页版 · 构建时间：2026-12-21 18:14</p>
     </div>
-    <div class="download-grid">
-      <article class="dl-card">
-        <div class="dl-top">
-          <div class="dl-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 5.5l8-1.1v7.1H3V5.5zM12 4.2l9-1.2v8.5h-9V4.2zM3 12.5h8v7.1l-8-1.1v-6zM12 12.5h9v8.5l-9-1.2v-7.3z" fill="#ffb547"/></svg></div>
-          <div><h3>星核工厂 · Windows 版</h3><small>ZIP 解压即用 · 使用系统自带 PowerShell</small></div>
-        </div>
-        <p class="dl-desc">解压后双击「启动游戏.bat」，自动用默认浏览器打开本地静态游戏页面。压缩包只包含游戏文件和轻量 PowerShell 页面启动器，不需要另外安装 Node。</p>
-        <div class="dl-meta">
-          <div><b>文件大小</b>267.7 KB</div>
-          <div><b>压缩包内容</b>游戏文件 + 启动器</div>
-          <div class="sha" title="f3fe59ec690d506b78808bb72bdb09c4f5af6aabb2f8255a0e08f3c6a5f7da86">SHA-256：f3fe59ec690d506b78808bb72bdb09c4f5af6aabb2f8255a0e08f3c6a5f7da86</div>
-        </div>
-        <div class="dl-actions">
-          <a class="btn primary" href="downloads/XingheFactory-Windows-f3fe59ec.zip" download>下载 Windows ZIP</a>
-          <button class="text-btn" data-copy="f3fe59ec690d506b78808bb72bdb09c4f5af6aabb2f8255a0e08f3c6a5f7da86">复制校验值</button>
-        </div>
-      </article>
-      <article class="dl-card android">
+    <div class="download-grid single">
+      <article class="dl-card android only-mobile">
         <div class="dl-top">
           <div class="dl-icon">🤖</div>
           <div><h3>星核工厂 · 安卓版</h3><small>APK 安装包 · WebView P2P 客户端</small></div>
@@ -207,8 +204,22 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
           <div class="sha" title="39d93dbb8f1dc183b13c1918d6fa4d38a5402e21b209ff5bf48e9ad1d1c7d373">SHA-256：39d93dbb8f1dc183b13c1918d6fa4d38a5402e21b209ff5bf48e9ad1d1c7d373</div>
         </div>
         <div class="dl-actions">
-          <a class="btn primary" href="downloads/XingheFactory-Android-39d93dbb.apk" download>下载安卓 APK</a>
-          <button class="text-btn" data-copy="39d93dbb8f1dc183b13c1918d6fa4d38a5402e21b209ff5bf48e9ad1d1c7d373">复制校验值</button>
+          <a class="btn primary" href="downloads/XingheFactory-Android-39d93dbb.apk" download>⬇ 下载安卓 APK</a>
+        </div>
+      </article>
+      <article class="dl-card web only-desktop">
+        <div class="dl-top">
+          <div class="dl-icon">🌐</div>
+          <div><h3>星核工厂 · 网页版</h3><small>浏览器直接游玩 · 无需安装</small></div>
+        </div>
+        <p class="dl-desc">在电脑浏览器中直接打开即可游玩，无需下载安装。支持新建存档、开房当房主，或输入 4 位房间号加入好友；房主保持页面打开即可联机。</p>
+        <div class="dl-meta">
+          <div><b>版本</b>在线最新版</div>
+          <div><b>运行方式</b>现代电脑浏览器</div>
+          <div><b>游戏入口</b>xinghe.foo.ng/play/</div>
+        </div>
+        <div class="dl-actions">
+          <a class="btn web" href="https://xinghe.foo.ng/play/">打开网页版 →</a>
         </div>
       </article>
     </div>
@@ -223,8 +234,8 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
       <div class="panel">
         <h3>联机步骤</h3>
         <ol class="steps">
-          <li><div><b>房主开房</b>：打开网页版或 Windows/安卓客户端，在大厅新建存档并点「新建并开房」，进入游戏后记下顶部显示的 4 位房间号。</div></li>
-          <li><div><b>朋友加入</b>：其他人打开同一个网站或安装包，在大厅输入同样的 4 位房间号，点「进入房间」。</div></li>
+          <li><div><b>房主开房</b>：打开网页版或安卓客户端，在大厅新建存档并点「新建并开房」，进入游戏后记下顶部显示的 4 位房间号。</div></li>
+          <li><div><b>朋友加入</b>：其他人打开网页版或安装安卓 APK，在大厅输入同样的 4 位房间号，点「进入房间」。</div></li>
           <li><div><b>WebRTC 直连</b>：双方通过 PeerJS 公共信令找到彼此，浏览器之间建立 P2P 数据通道；普通网络直接点对点传输，受限网络自动尝试公共 TURN 中继。</div></li>
           <li><div><b>一起建设</b>：房主浏览器运行游戏模拟，其他玩家只上传操作并接收状态快照，所有人看到同一座工厂。房主点「保存」或每 8 秒自动保存到房主浏览器。</div></li>
         </ol>
@@ -254,44 +265,24 @@ footer{padding:36px 0 46px; color:var(--faint); font-size:12px; border-top:1px s
     </div>
   </section>
 
-  <section>
-    <div class="try-banner">
-      <div>
-        <h3>不想先下载？直接在线玩</h3>
-        <p>本页面本身就是纯静态网站，打开在线试玩即可在大厅建房或输入房间号加入；和下载版使用同一套 P2P 联机代码。</p>
-      </div>
-      <a class="btn ghost" href="https://xinghe.foo.ng/play/">打开在线试玩 →</a>
-    </div>
-  </section>
-
   <section id="faq" style="padding-top:18px">
-    <div class="sec-head"><h2>安装说明</h2><p>解压与安装注意事项</p></div>
+    <div class="sec-head"><h2>使用说明</h2><p>电脑网页版与安卓客户端注意事项</p></div>
     <div class="cols">
       <div class="panel">
-        <h3>Windows 版</h3>
-        <p class="note" style="margin-top:0">把 ZIP 解压到任意非系统目录，进入文件夹后双击 <strong>启动游戏.bat</strong>。脚本会用 Windows 自带的 PowerShell 启动只读本地静态站，并自动打开默认浏览器访问 <code>http://localhost:端口</code>（默认 8080，占用时自动换下一个端口）。不需要安装 Node；关闭命令行窗口即停止本地页面服务。</p>
+        <h3>网页版</h3>
+        <p class="note" style="margin-top:0">电脑浏览器打开 <strong>xinghe.foo.ng/play/</strong> 即可游玩，无需下载或安装。进入大厅后新建存档就能开房，把 4 位房间号告诉朋友即可加入；游戏存档保存在当前浏览器的 IndexedDB 中。</p>
       </div>
       <div class="panel">
         <h3>安卓版</h3>
-        <p class="note" style="margin-top:0">下载 APK 后，在手机文件管理器中点击安装，需要临时允许「安装未知来源应用」。应用使用 WebView 加载静态游戏页面，所有游戏数据走 P2P，不会读取你的通讯录、相册或定位。手机作为房主时建议保持屏幕常亮并停留在游戏页面。</p>
+        <p class="note" style="margin-top:0">下载 APK 后，在手机文件管理器中点击安装，需要临时允许「安装未知来源应用」。应用使用 WebView 加载游戏页面，所有游戏数据走 P2P，不会读取你的通讯录、相册或定位。手机作为房主时建议保持屏幕常亮并停留在游戏页面。</p>
       </div>
     </div>
   </section>
 
   <footer>
     <span>星核工厂 · 原创网页自动化建造游戏</span>
-    <span>纯静态站点 · P2P 联机依赖公共 PeerJS 信令与 STUN/TURN · 构建 2026-12-21 17:32</span>
+    <span>纯静态站点 · P2P 联机依赖公共 PeerJS 信令与 STUN/TURN · 构建 2026-12-21 18:14</span>
   </footer>
 </div>
-<script>
-document.querySelectorAll('[data-copy]').forEach(btn => {
-  btn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(btn.dataset.copy);
-      const old = btn.textContent; btn.textContent = '已复制'; setTimeout(() => btn.textContent = old, 1400);
-    } catch (e) { btn.textContent = '复制失败'; setTimeout(() => btn.textContent = '复制校验值', 1400); }
-  });
-});
-</script>
 </body>
 </html>
