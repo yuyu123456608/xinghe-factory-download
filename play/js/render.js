@@ -34,6 +34,7 @@ export class Renderer {
     this.ctx = canvas.getContext('2d');
     this.game = game;
     this.mapChunks = new Map(); // key "cx,cy" -> 离屏画布；Map 的插入顺序兼作 LRU
+    this.remoteRender = new Map(); // 队友位置平滑：快照到达后在帧间插值，避免 20Hz 一跳一跳
     this.mapBuilt = false;
     this.fogReady = false;
     this.fogCanvas = null;
@@ -413,11 +414,18 @@ export class Renderer {
       if (en.kind === 'spitter') this.drawSpitter(ctx, en, ctxObj); else this.drawBiter(ctx, en, ctxObj);
     }
     // 玩家
+    for (const pid in this.remoteRender) { if (!st.players || !st.players[pid] || st.players[pid].online === false || st.players[pid].dead) this.remoteRender.delete(pid); }
     for (const pid in st.players) {
       const p = st.players[pid];
       if (p.online === false || p.dead) continue;
-      if (!visible(p.x, p.y, 2)) continue;
-      this.drawPlayer(ctx, p, pid === g.playerId, ctxObj);
+      if (pid === g.playerId) {
+        if (!visible(p.x, p.y, 2)) continue;
+        this.drawPlayer(ctx, p, true, ctxObj);
+      } else {
+        const sm = this.smoothRemote(pid, p, dt);
+        if (!visible(sm.x, sm.y, 2)) continue;
+        this.drawPlayer(ctx, { ...p, x: sm.x, y: sm.y, face: sm.face }, false, ctxObj);
+      }
     }
     // 战斗胶囊召唤的跟随无人机
     for (const f of st.followers || []) {
@@ -465,7 +473,7 @@ export class Renderer {
     for (const pid in st.players) {
       const p = st.players[pid];
       if (p.online === false || p.dead) continue;
-      const pos = pid === g.playerId ? (g.localPos || p) : p;
+      const pos = pid === g.playerId ? (g.localPos || p) : (this.remoteRender.get(pid) || p);
       if (!o.visible(pos.x, pos.y, 2)) continue;
       ctx.font = 'bold 0.32px "Microsoft YaHei", sans-serif';
       ctx.lineJoin = 'round'; ctx.lineWidth = 0.1; ctx.strokeStyle = 'rgba(8,12,18,.88)';
@@ -1471,6 +1479,28 @@ export class Renderer {
     ctx.restore();
   }
 
+  // 队友位置/朝向平滑：目标点随快照更新，实际绘制位置逐帧逼近目标；远距离传送直接吸附
+  smoothRemote(pid, p, dt) {
+    const face = Number.isFinite(p.face) ? p.face : (p.dir || 0) * Math.PI / 2;
+    let r = this.remoteRender.get(pid);
+    if (!r) { r = { x: p.x, y: p.y, tx: p.x, ty: p.y, face, tface: face }; this.remoteRender.set(pid, r); return r; }
+    if (r.tx !== p.x || r.ty !== p.y) {
+      const jump = Math.hypot(p.x - r.tx, p.y - r.ty);
+      r.tx = p.x; r.ty = p.y;
+      if (jump > 6) { r.x = p.x; r.y = p.y; }
+    }
+    r.tface = face;
+    const step = Math.max(0.001, Math.min(0.08, dt || 0.016));
+    const k = 1 - Math.exp(-step * 26);
+    r.x += (r.tx - r.x) * k;
+    r.y += (r.ty - r.y) * k;
+    let df = r.tface - r.face;
+    while (df > Math.PI) df -= Math.PI * 2;
+    while (df < -Math.PI) df += Math.PI * 2;
+    r.face += df * k;
+    if (Math.hypot(r.tx - r.x, r.ty - r.y) < 0.003) { r.x = r.tx; r.y = r.ty; }
+    return r;
+  }
   drawPlayer(ctx, p, isLocal, o) {
     const pos = isLocal ? (this.game.localPos || p) : p;
     const x = pos.x, y = pos.y;

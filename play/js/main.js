@@ -3,7 +3,8 @@ import {
   TILE, WORLD_W as W, WORLD_H as H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS, START_RECIPES, MAP_PRESETS, TASKS,
   opposite, rightOf, FLUID_COLORS, BUILD_TABS as DATA_BUILD_TABS, PLACE_ITEMS, MODULES
 } from '../shared/data.js';
-import { P2PTransport } from './p2p.js';
+import { P2PTransport, readLocalSaveForShare, importSharedSaveData } from './p2p.js';
+import { sanitizeShareCode, isValidShareCode, uploadShareCode, downloadShareCode } from './share.js';
 import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } from '../shared/equipment.js';
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
@@ -49,7 +50,8 @@ const G = {
 
 // ── 小工具 ──────────────────────────────────────────────────
 function localPlayer() { return G.state?.players?.[G.playerId] || null; }
-function invCount(item) { const p = localPlayer(); return p?.inv?.[item] || 0; }
+function invCount(item) { const p = localPlayer(); if (G.state?.creative) return 9999; return p?.inv?.[item] || 0; }
+function isCreative() { return !!G.state?.creative; }
 function toast(text, kind = '') {
   const now = Date.now();
   if (G.toastTimes[text] && now - G.toastTimes[text] < 800) return;
@@ -241,6 +243,7 @@ function onJoined(msg) {
   renderBuildTabs(); renderBuildItems(); updateHint(); renderChatLog(); updateHud(true); renderQuestTracker();
   toast(`房间 ${G.code} 已开启${msg.isNew ? '（新存档）' : ''}`, 'good');
   if (!G.host) toast(`已加入房间 ${G.code}，和房主一起建设同一座工厂`, 'good');
+  if (G.state?.creative) toast('创造模式：无限物品、免费建造、全部科技已解锁、角色无敌', 'good');
   playSound('click');
 }
 function onSnapshot(s) {
@@ -380,6 +383,21 @@ function handleEvent(ev) {
       if (G.modal === 'tech') { renderModal('tech'); hydrateIcons($('modalBody')); }
       break;
     case 'blueprint-saved': toast('蓝图已保存到蓝图库', 'good'); if (G.modal === 'blueprints') renderModal('blueprints'); break;
+    case 'blueprint-imported': {
+      // 事件先于快照到达：等状态里出现新蓝图后再刷新蓝图库界面，避免列表停留在导入前
+      const waitAndRefresh = (left) => {
+        const importedName = G.state?.blueprints?.[ev.id]?.name;
+        if (importedName) {
+          if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons($('modalBody')); }
+          return;
+        }
+        if (left > 0) setTimeout(() => waitAndRefresh(left - 1), 60);
+        else if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons($('modalBody')); }
+      };
+      toast(`已导入蓝图${G.state?.blueprints?.[ev.id]?.name ? `「${G.state.blueprints[ev.id].name}」` : ''}到蓝图库`, 'good');
+      waitAndRefresh(20);
+      break;
+    }
     case 'task-ready': toast(`任务目标达成：「${ev.name}」，可以在任务面板或右侧悬浮窗领取奖励`, 'good'); liveUpdateTasksUI(); break;
     case 'task-claimed': toast(ev.text || `任务「${ev.name}」奖励已领取`, 'good'); liveUpdateTasksUI(); break;
     case 'fog': {
@@ -439,11 +457,12 @@ function renderSaveList(saves) {
     return `<div class="save-item">
       <div class="save-icon">${s.victory ? '🚀' : '🏭'}</div>
       <div class="save-info">
-        <strong>${escapeHTML(s.name)}${s.noEnemies ? ' · 无怪' : ''}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}${migratable ? ' · 旧版地图（打开后自动扩展）' : ''}</strong>
+        <strong>${escapeHTML(s.name)}${s.creative ? ' · 创造' : ''}${s.noEnemies ? ' · 无怪' : ''}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}${migratable ? ' · 旧版地图（打开后自动扩展）' : ''}</strong>
         <div class="save-meta">${migratable ? '旧版 192×192 存档，打开时自动扩展并保留基地 · ' : legacy ? '旧版地图存档，无法读取 · ' : ''}${s.w || '?'}×${s.h || '?'} · ${presetName} · 第 ${day} 天 · 建筑 ${s.buildings} 座 · 科技 ${s.researches} 项 ${s.players?.length ? '· 角色：' + s.players.map(escapeHTML).join('、') : ''} · ${date}</div>
       </div>
       <div class="save-actions">
         <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>开房</button>
+        <button class="btn sm" data-share-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>存档码</button>
         <button class="btn sm danger-ghost" data-delete-save="${s.id}">${G.pendingDeleteSave === s.id ? '确认删除' : '删除'}</button>
       </div>
     </div>`;
@@ -505,8 +524,9 @@ function initLobby() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNameOnExit(); });
   window.addEventListener('blur', () => { const input = $('lobbyName'); if (input && input.value.trim()) rememberPlayerName(input.value); });
   $('saveList').addEventListener('click', async e => {
-    const open = e.target.closest('[data-open-save]'), del = e.target.closest('[data-delete-save]');
+    const open = e.target.closest('[data-open-save]'), del = e.target.closest('[data-delete-save]'), share = e.target.closest('[data-share-save]');
     if (open) { ensureAudio(); hostOpenSave(open.dataset.openSave); }
+    else if (share) { ensureAudio(); shareSaveCode(share.dataset.shareSave, share); }
     if (del) {
       const id = del.dataset.deleteSave;
       if (G.pendingDeleteSave === id) { G.pendingDeleteSave = null; wsSend({ t: 'delete-save', id }); setTimeout(loadSaves, 250); }
@@ -519,7 +539,8 @@ function initLobby() {
     const seedVal = $('newSaveSeed').value.trim();
     const preset = $('newSavePreset')?.value || 'standard';
     const noEnemies = !!$('newSaveNoEnemies')?.checked;
-    sendRoomRequest({ t: 'create-room', newSaveName: name, seed: seedVal ? Number(seedVal) : undefined, preset, noEnemies, name: currentName() });
+    const creative = !!$('newSaveCreative')?.checked;
+    sendRoomRequest({ t: 'create-room', newSaveName: name, seed: seedVal ? Number(seedVal) : undefined, preset, noEnemies, creative, name: currentName() });
   });
   const presetSelect = $('newSavePreset'), presetDesc = $('presetDesc');
   const syncPresetDesc = () => {
@@ -544,6 +565,142 @@ function initLobby() {
     el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   });
   $('newSaveName').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewSave').click(); });
+  initShareUi();
+}
+// ── 存档码 / 蓝图码 ─────────────────────────────────────────
+const SHARE_LOCKS = new Set();
+function initShareUi() {
+  if (G._shareUiInit) return;
+  G._shareUiInit = true;
+  const shareInput = $('saveCodeInput');
+  if (shareInput) {
+    shareInput.addEventListener('blur', () => { shareInput.value = sanitizeShareCode(shareInput.value); });
+    shareInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); importSaveCodeFromInput(); } });
+  }
+  $('btnImportSaveCode')?.addEventListener('click', importSaveCodeFromInput);
+  $('shareClose')?.addEventListener('click', closeShareDialog);
+  document.querySelector('[data-close-share]')?.addEventListener('click', closeShareDialog);
+  $('shareCopyBtn')?.addEventListener('click', copyShareCode);
+  $('shareCodeResult')?.addEventListener('focus', e => e.target.select());
+}
+function closeShareDialog() { $('shareDialog')?.classList.add('hidden'); }
+function showShareDialog(title, code, desc) {
+  $('shareTitle').textContent = title;
+  $('shareDesc').textContent = desc || '';
+  $('shareCodeResult').value = code;
+  $('shareDialog').classList.remove('hidden');
+  setTimeout(() => { try { $('shareCodeResult').focus(); $('shareCodeResult').select(); } catch (e) { /* ignore */ } }, 30);
+}
+function copyShareCode() {
+  const input = $('shareCodeResult');
+  const code = input?.value || '';
+  if (!code) return;
+  const fallback = () => {
+    try { input.focus(); input.select(); document.execCommand('copy'); toast('已复制分享码', 'good'); }
+    catch (e) { toast('复制失败，请长按选中分享码手动复制', 'warn'); }
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(code).then(() => toast('已复制分享码', 'good')).catch(fallback);
+  } else fallback();
+}
+function setShareButtonBusy(btn, busy, busyText, normalText) {
+  if (!btn) return;
+  btn.disabled = !!busy;
+  btn.textContent = busy ? busyText : normalText;
+}
+async function shareSaveCode(saveId, btn) {
+  if (!saveId || SHARE_LOCKS.has('save-' + saveId)) return;
+  const normalText = btn?.textContent || '存档码';
+  SHARE_LOCKS.add('save-' + saveId);
+  setShareButtonBusy(btn, true, '生成中…', normalText);
+  try {
+    toast('正在读取存档并生成存档码…');
+    const data = await readLocalSaveForShare(saveId);
+    const result = await uploadShareCode('save', data, { name: data.name || '星核工厂存档' });
+    const buildings = Object.keys(data.entities || {}).length;
+    showShareDialog('存档码', result.code, `《${data.name || '未命名存档'}》 · ${data.w}×${data.h} · 建筑 ${buildings} 座 · 含科技、背包、任务等完整进度`);
+  } catch (err) {
+    console.warn('share save failed', err);
+    toast(err?.message || '生成存档码失败，请稍后重试', 'bad');
+  } finally {
+    SHARE_LOCKS.delete('save-' + saveId);
+    setShareButtonBusy(btn, false, '', normalText);
+  }
+}
+async function importSaveCodeFromInput() {
+  const input = $('saveCodeInput');
+  const btn = $('btnImportSaveCode');
+  if (!input || !btn || SHARE_LOCKS.has('import-save')) return;
+  input.value = sanitizeShareCode(input.value);
+  if (!isValidShareCode(input.value)) {
+    toast('请输入 16 位存档码，格式如 abcd-efgh-ijkl-mnop', 'warn');
+    input.focus();
+    return;
+  }
+  const code = input.value;
+  SHARE_LOCKS.add('import-save');
+  setShareButtonBusy(btn, true, '读取中…', '导入存档');
+  try {
+    toast('正在读取存档码…');
+    const res = await downloadShareCode(code, 'save');
+    const info = await importSharedSaveData(res.data);
+    input.value = '';
+    toast(`已导入存档《${info.name}》，可在存档列表里打开`, 'good');
+    loadSaves();
+  } catch (err) {
+    console.warn('import save code failed', err);
+    toast(err?.message || '导入存档失败，请检查存档码', 'bad');
+  } finally {
+    SHARE_LOCKS.delete('import-save');
+    setShareButtonBusy(btn, false, '', '导入存档');
+  }
+}
+async function shareBlueprintCode(bpId, btn) {
+  const bp = G.state?.blueprints?.[bpId];
+  if (!bp || SHARE_LOCKS.has('bp-' + bpId)) return;
+  const normalText = btn?.textContent || '分享码';
+  SHARE_LOCKS.add('bp-' + bpId);
+  setShareButtonBusy(btn, true, '生成中…', normalText);
+  try {
+    toast('正在生成蓝图码…');
+    const payload = { name: bp.name, w: bp.w, h: bp.h, entities: bp.entities };
+    const result = await uploadShareCode('blueprint', payload, { name: bp.name });
+    showShareDialog('蓝图码', result.code, `《${bp.name}》 · ${bp.w}×${bp.h} · ${bp.entities?.length || 0} 个建筑`);
+  } catch (err) {
+    console.warn('share blueprint failed', err);
+    toast(err?.message || '生成蓝图码失败，请稍后重试', 'bad');
+  } finally {
+    SHARE_LOCKS.delete('bp-' + bpId);
+    setShareButtonBusy(btn, false, '', normalText);
+  }
+}
+async function importBlueprintCodeFromInput() {
+  const input = $('bpCodeInput');
+  const btn = document.querySelector('[data-bp-import]');
+  if (!input || SHARE_LOCKS.has('import-bp')) return;
+  input.value = sanitizeShareCode(input.value);
+  if (!isValidShareCode(input.value)) {
+    toast('请输入 16 位蓝图码，格式如 abcd-efgh-ijkl-mnop', 'warn');
+    input.focus();
+    return;
+  }
+  const code = input.value;
+  SHARE_LOCKS.add('import-bp');
+  setShareButtonBusy(btn, true, '读取中…', '导入蓝图码');
+  try {
+    toast('正在读取蓝图码…');
+    const res = await downloadShareCode(code, 'blueprint');
+    const bp = res.data;
+    if (!bp || typeof bp !== 'object' || !Array.isArray(bp.entities) || !bp.entities.length) throw new Error('蓝图码内容无效或已损坏');
+    action({ type: 'import-blueprint', blueprint: { name: bp.name, w: bp.w, h: bp.h, entities: bp.entities } });
+  } catch (err) {
+    console.warn('import blueprint code failed', err);
+    toast(err?.message || '导入蓝图失败，请检查蓝图码', 'bad');
+  } finally {
+    SHARE_LOCKS.delete('import-bp');
+    const stillBtn = document.querySelector('[data-bp-import]');
+    setShareButtonBusy(stillBtn, false, '', '导入蓝图码');
+  }
 }
 function currentName() {
   const input = $('lobbyName');
@@ -570,7 +727,7 @@ function renderBuildItems() {
     return `<button class="build-item ${sel ? 'selected' : ''} ${unlocked ? '' : 'locked'}" data-build-item="${itemId}" title="${escapeHTML(title)}">
       ${itemIconHTML(itemId, 34)}
       <span class="bi-name">${unlocked ? escapeHTML(item?.name || itemId) : '🔒 未解锁'}</span>
-      <span class="bi-count ${count <= 0 ? 'zero' : ''}">${unlocked ? count : ''}</span>
+      <span class="bi-count ${count <= 0 ? 'zero' : ''}">${unlocked ? (isCreative() ? '∞' : count) : ''}</span>
     </button>`;
   }).join('');
   hydrateIcons($('buildItems'));
@@ -2253,6 +2410,7 @@ function renderModal(type) {
 function invFilterValue() { return G.invFilter || 'all'; }
 const INV_FILTERS = [['all', '全部'], ['raw', '原料'], ['material', '材料'], ['building', '建筑'], ['science', '科技包'], ['module', '模块'], ['ammo', '弹药'], ['tool', '枪械'], ['equipment', '护甲']];
 function ingredientCountOf(p, item) {
+  if (isCreative()) return 9999;
   if ((ITEMS[item]?.mag || 0) > 0) return (p?.magazines || []).filter(m => m.type === item && m.ammo > 0).length;
   return p?.inv?.[item] || 0;
 }
@@ -2262,7 +2420,11 @@ function renderInventoryModal(body) {
   const mags = Array.isArray(p.magazines) ? p.magazines.filter(m => m.ammo > 0) : [];
   const activeMag = mags.find(m => m.id === p.activeMagId) || mags[0] || null;
   const invSearch = (G.invSearch || '').trim().toLowerCase();
-  const invList = Object.entries(p.inv || {}).filter(([k, v]) => v > 0 && f !== 'ammo' && (f === 'all' || ITEMS[k]?.cat === f) && (!invSearch || (ITEMS[k]?.name || k).toLowerCase().includes(invSearch) || k.toLowerCase().includes(invSearch))).sort((a, b) => (ITEMS[a[0]]?.cat || '').localeCompare(ITEMS[b[0]]?.cat || '') || (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || ''));
+  const creative = isCreative();
+  const allInvEntries = creative
+    ? Object.entries(ITEMS).filter(([, it]) => !it?.fluid).map(([k]) => [k, p.inv?.[k] || 9999])
+    : Object.entries(p.inv || {});
+  const invList = allInvEntries.filter(([k, v]) => v > 0 && f !== 'ammo' && (f === 'all' || ITEMS[k]?.cat === f) && (!invSearch || (ITEMS[k]?.name || k).toLowerCase().includes(invSearch) || k.toLowerCase().includes(invSearch))).sort((a, b) => (ITEMS[a[0]]?.cat || '').localeCompare(ITEMS[b[0]]?.cat || '') || (ITEMS[a[0]]?.name || '').localeCompare(ITEMS[b[0]]?.name || ''));
   const totalItems = Object.values(p.inv || {}).reduce((a, b) => a + b, 0) + mags.length;
   const weapon = ITEMS[p.equippedWeapon] ? p.equippedWeapon : 'pistol';
   const armorName = p.armor && ITEMS[p.armor] ? ITEMS[p.armor].name : '无';
@@ -2279,12 +2441,12 @@ function renderInventoryModal(body) {
     : '<div class="empty-note">没有弹匣。用铁板和铜板在右侧手搓普通弹匣或穿甲弹匣；每个弹匣都会独立显示剩余子弹。</div>';
   const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
   handRecipes.sort((a, b) => (canCraft(a) ? 0 : 1) - (canCraft(b) ? 0 : 1) || a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
-  function canCraft(r) { return r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count); }
+  function canCraft(r) { return creative || r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count); }
   const queueHTML = (p.craftQueue || []).length ? `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${p.craftQueue.map((j, qi) => { const r = RECIPES[j.recipe]; const pct = clamp(j.progress / r.time * 100, 0, 100); return `<div class="queue-row" data-q-index="${qi}" data-q-recipe="${j.recipe}">${itemIconHTML(r.results[0].item, 24)}<span class="q-label">${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${pct.toFixed(1)}%"></div></div><span class="q-pct">${Math.floor(pct)}%</span></div>`; }).join('')}</div>` : '';
   G._craftQueueSig = (p.craftQueue || []).map(j => j.recipe + ':' + j.count).join('|');
   body.innerHTML = `<div class="inv-layout">
     <div class="inv-panel">
-      <h4>背包 · 共 ${totalItems} 件 <span class="muted small">（${mags.length} 个弹匣 · 当前武器：${escapeHTML(ITEMS[weapon]?.name || weapon)} · 护甲：${escapeHTML(armorName)}）</span></h4>
+      <h4>背包 · ${creative ? '创造模式（物品无限）' : `共 ${totalItems} 件`} <span class="muted small">（${mags.length} 个弹匣 · 当前武器：${escapeHTML(ITEMS[weapon]?.name || weapon)} · 护甲：${escapeHTML(armorName)}）</span></h4>
       <div class="inv-search-row"><input id="invSearchInput" class="field-input sm-input" type="search" placeholder="搜索物品名称…" value="${escapeHTML(G.invSearch || '')}"></div>
       <div class="modal-tabs">${INV_FILTERS.map(([k, n]) => `<button class="modal-tab ${f === k ? 'active' : ''}" data-inv-filter="${k}">${n}</button>`).join('')}</div>
       <div class="inv-subhead"><span>弹匣</span><span class="muted small">每个弹匣独立显示子弹，点击切换当前弹匣</span></div>
@@ -2296,14 +2458,14 @@ function renderInventoryModal(body) {
         else if (it?.armor) btn = `<button class="btn xs ${p.armor === k ? 'primary' : ''}" data-equip-armor="${p.armor === k ? '' : k}">${p.armor === k ? '卸下' : '穿戴'}</button>`;
         else if (it?.usable) btn = (k === 'raw-fish' || k === 'repair-pack') ? `<button class="btn xs" data-use-item="${k}">使用</button>` : `<button class="btn xs" data-select-use="${k}">投掷/使用</button>`;
         else if (EQUIPMENT[k]) btn = `<button class="btn xs" data-equip-equipment="${k}">安装</button>`;
-        return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0;flex:1"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${v}</div></div><div class="inv-actions">${btn}<button class="btn xs danger-ghost inv-drop-btn" data-drop-item="${escapeHTML(k)}" title="把整组丢到地上（靠近会自动拾取）">丢</button></div></div>`;
+        return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0;flex:1"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${creative ? '∞' : v}</div></div><div class="inv-actions">${btn}<button class="btn xs danger-ghost inv-drop-btn" data-drop-item="${escapeHTML(k)}" title="把整组丢到地上（靠近会自动拾取）">丢</button></div></div>`;
       }).join('') : '<div class="empty-note">这个分类下没有物品</div>'}</div>`}
     </div>
     <div class="inv-panel">
       <h4>手搓制作 <span class="muted small">（手搓速度为基础速度，组装机可按机器速度批量生产）</span></h4>
       <div class="craft-list">${handRecipes.map(r => {
         const ok = canCraft(r);
-        const ings = r.ingredients.map(g => { const have = ingredientCountOf(p, g.item); const lack = have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${have}/${g.count}</span>`; }).join(' · ');
+        const ings = r.ingredients.map(g => { const have = ingredientCountOf(p, g.item); const lack = !creative && have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${creative ? '∞' : have}/${g.count}</span>`; }).join(' · ');
         return `<div class="craft-row">${itemIconHTML(r.results[0].item, 32)}<div class="craft-info"><strong>${escapeHTML(r.name)} <span class="muted small">×${r.results[0].count} · ${r.time}秒</span></strong><div class="craft-ing">${ings}</div></div><div class="craft-btns"><button class="btn sm ${ok ? 'primary' : ''}" data-craft="${r.id}" data-count="1" ${ok ? '' : 'disabled'}>制造</button><button class="btn sm" data-craft="${r.id}" data-count="5" ${ok ? '' : 'disabled'}>×5</button></div></div>`;
       }).join('')}</div>
       ${queueHTML}
@@ -2364,7 +2526,7 @@ function renderTechModal(body) {
   const p = localPlayer();
   const oldWrap = body.querySelector('#techTreeWrap');
   const savedScroll = G._techScroll || (oldWrap ? { left: oldWrap.scrollLeft, top: oldWrap.scrollTop } : null);
-  let top = `<div class="tech-top"><div><div class="muted small">当前研究</div><div class="t-name">${curTech ? escapeHTML(curTech.name) : '未选择科技'}</div></div>`;
+  let top = `<div class="tech-top"><div><div class="muted small">当前研究</div><div class="t-name">${curTech ? escapeHTML(curTech.name) : (st.creative ? '创造模式 · 全部科技已解锁' : '未选择科技')}</div></div>`;
   if (curTech) top += `<div class="t-bar"><div style="width:${clamp(st.research.progress / curTech.time * 100, 0, 100)}%"></div></div><div>${(st.research.progress || 0).toFixed(1)} / ${curTech.time} 秒</div><span class="tech-top-actions"><button class="btn sm danger-ghost" data-cancel-current>取消当前研究</button>${queue.length ? `<button class="btn sm danger-ghost" data-cancel-queue>取消最后一项排队</button><button class="btn sm danger-ghost" data-clear-research>清空队列</button>` : ''}</span>`;
   else if (queue.length) top += `<span class="tech-top-actions"><button class="btn sm danger-ghost" data-clear-research>清空队列</button></span>`;
   top += `</div>`;
@@ -2497,10 +2659,16 @@ function triggerMetClient(t) {
 }
 function renderBlueprintsModal(body) {
   const st = G.state, bps = Object.values(st.blueprints || {});
-  const list = bps.length ? `<div class="bp-list">${bps.map(bp => `<div class="bp-card"><canvas class="bp-preview" data-bp-preview="${bp.id}" width="440" height="192"></canvas><div class="bp-name">${escapeHTML(bp.name)}</div><div class="bp-meta">${bp.w} × ${bp.h} 格 · ${bp.entities.length} 个建筑</div><div class="bp-actions"><button class="btn sm primary" data-bp-place="${bp.id}">放置蓝图</button><button class="btn sm" data-bp-instant="${bp.id}">直接建造</button><button class="btn sm danger-ghost" data-bp-delete="${bp.id}">删除</button></div></div>`).join('')}</div>` : '<div class="empty-note">蓝图库是空的。点击上方“框选保存蓝图”，在游戏里拖出一个矩形即可保存。</div>';
-  body.innerHTML = `<div class="bp-help"><b>蓝图玩法：</b>点击“框选保存蓝图”后在游戏画面按住左键拖出矩形，松手即可把范围内所有建筑保存成共享蓝图。回到这里点击“放置蓝图”，在空地上左键放置会生成蓝图幽灵，通电的机器人指令中心会派建设机器人从物流供货箱/储存箱取材料自动建造；按住 Shift 左键或点“直接建造”则改为从自己背包立即扣材料建造。<br><b>提示：</b>蓝图会复制传送带方向、机器配方、电路组合器参数、物流需求箱设置。</div>
+  const list = bps.length ? `<div class="bp-list">${bps.map(bp => `<div class="bp-card"><canvas class="bp-preview" data-bp-preview="${bp.id}" width="440" height="192"></canvas><div class="bp-name">${escapeHTML(bp.name)}</div><div class="bp-meta">${bp.w} × ${bp.h} 格 · ${bp.entities.length} 个建筑</div><div class="bp-actions"><button class="btn sm primary" data-bp-place="${bp.id}">放置蓝图</button><button class="btn sm" data-bp-instant="${bp.id}">直接建造</button><button class="btn sm" data-bp-share="${bp.id}">分享码</button><button class="btn sm danger-ghost" data-bp-delete="${bp.id}">删除</button></div></div>`).join('')}</div>` : '<div class="empty-note">蓝图库是空的。点击上方“框选保存蓝图”，在游戏里拖出一个矩形即可保存；也可以输入别人分享的蓝图码导入。</div>';
+  body.innerHTML = `<div class="bp-share-row"><input id="bpCodeInput" maxlength="19" placeholder="输入别人的蓝图码，如 abcd-efgh-ijkl-mnop" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><button class="btn accent" data-bp-import>导入蓝图码</button></div>
+    <div class="bp-help"><b>蓝图玩法：</b>点击“框选保存蓝图”后在游戏画面按住左键拖出矩形，松手即可把范围内所有建筑保存成共享蓝图。回到这里点击“放置蓝图”，在空地上左键放置会生成蓝图幽灵，通电的机器人指令中心会派建设机器人从物流供货箱/储存箱取材料自动建造；按住 Shift 左键或点“直接建造”则改为从自己背包立即扣材料建造。<br><b>提示：</b>蓝图会复制传送带方向、机器配方、电路组合器参数、物流需求箱设置。点蓝图卡片上的“分享码”可以生成 16 位蓝图码发给别人，对方离线也能输入导入。</div>
     <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap"><button class="btn primary" data-bp-capture>框选保存蓝图</button><button class="btn" id="bpCloseModal">返回游戏</button></div>${list}`;
   $('bpCloseModal')?.addEventListener('click', closeModal);
+  const bpCodeInput = $('bpCodeInput');
+  if (bpCodeInput) {
+    bpCodeInput.addEventListener('blur', () => { bpCodeInput.value = sanitizeShareCode(bpCodeInput.value); });
+    bpCodeInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); importBlueprintCodeFromInput(); } });
+  }
 }
 function drawBlueprintPreview(canvas, bp) {
   const ctx = canvas.getContext('2d'); const w = canvas.width, h = canvas.height;
@@ -2561,9 +2729,11 @@ function renderHelpModal(body) {
       <li>任务进度由房主的服务端统一计算并写入存档，联机成员共享进度；奖励只发给点击领取的玩家背包。</li>
     </ul></div>
     <div class="help-card"><h4>房间与声音</h4><ul>
-      <li>房主开房后，朋友在同一局域网打开页面并输入 4 位房间号加入，所有人共享世界、建筑、研究和存档。</li>
+      <li><b>房间与声音：</b>房主开房后，朋友在同一局域网打开页面并输入 4 位房间号加入，所有人共享世界、建筑、研究和存档。</li>
+      <li><b>创造模式：</b>新建存档时勾选“创造模式”，背包物品无限、放置建筑和直接建造蓝图不耗材料、手搓立即完成、全部科技直接解锁、角色不会受伤；可在已有创造存档里继续正常联机和保存。</li>
       <li>房主点顶栏“保存”或每 8 秒自动保存；房主离开/关闭网页时也会自动保存并关闭房间。</li>
-      <li>同名角色再次进入会接管上次的背包与位置。</li>
+      <li><b>存档码与蓝图码：</b>大厅存档卡片点“存档码”会生成 16 位小写英文数字码（格式 xxxx-xxxx-xxxx-xxxx）；朋友在大厅输入存档码即可把完整存档导入到自己本机。蓝图库每张蓝图卡片点“分享码”可生成蓝图码，别人在蓝图库输入即可导入单个蓝图。分享码保存在公共免费 JSON 存储，分享者离线时也能读取。</li>
+      <li><b>同名角色：</b>同名角色再次进入会接管上次的背包与位置。</li>
     </ul>
     <div style="display:flex;gap:14px;align-items:center;margin-top:10px;flex-wrap:wrap">
       <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6"><input type="checkbox" id="soundToggle" ${G.soundOn ? 'checked' : ''}> 开启音效</label>
@@ -2624,8 +2794,10 @@ function initModalEvents() {
       renderBuildItems(); updateHint(); toast('按住左键在场景中拖出矩形，松手保存蓝图', 'good'); return;
     }
     if (b.dataset.bpPlace) { const bp = G.state.blueprints[b.dataset.bpPlace]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.mode = 'normal'; renderBuildItems(); updateHint(); } return; }
-    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast('直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
+    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast(isCreative() ? '直接建造模式：左键放置会立刻生成（创造模式不消耗材料）' : '直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
     if (b.dataset.bpDelete) { action({ type: 'delete-blueprint', id: b.dataset.bpDelete }); setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons(body); } }, 160); return; }
+    if (b.dataset.bpShare) { ensureAudio(); shareBlueprintCode(b.dataset.bpShare, b); return; }
+    if (b.dataset.bpImport !== undefined) { ensureAudio(); importBlueprintCodeFromInput(); return; }
     if (b.id === 'bpCloseModal') { closeModal(); return; }
   });
   body.addEventListener('input', e => {
@@ -2666,8 +2838,9 @@ function refreshBuildCounts() {
     const itemId = el.dataset.buildItem;
     const cEl = el.querySelector('.bi-count'); if (!cEl) return;
     const cnt = p.inv?.[itemId] || 0;
-    if (cEl.textContent !== String(cnt)) cEl.textContent = String(cnt);
-    cEl.classList.toggle('zero', cnt <= 0);
+    const txt = isCreative() ? '∞' : String(cnt);
+    if (cEl.textContent !== txt) cEl.textContent = txt;
+    cEl.classList.toggle('zero', !isCreative() && cnt <= 0);
     el.classList.toggle('selected', G.selected?.kind === 'item' && G.selected.item === itemId);
   });
 }

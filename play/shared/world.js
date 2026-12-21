@@ -337,9 +337,10 @@ function makeRuinLoot(type, rng) {
 export function createGame(seed = 20261219, name = '新的星核', presetId = 'standard', options = {}) {
   const preset = MAP_PRESETS[presetId] || MAP_PRESETS.standard;
   const noEnemies = !!(options && (options.noEnemies || options.peaceful));
+  const creative = !!(options && options.creative);
   const S = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
   const state = {
-    version: 1, seed, name, preset: preset.id, noEnemies,
+    version: 1, seed, name, preset: preset.id, noEnemies, creative,
     createdAt: Date.now(), updatedAt: Date.now(),
     time: 0, dayTime: 0.26,
     w: W, h: H,
@@ -362,6 +363,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     stats: { itemsProduced: 0, enemiesKilled: 0, buildingsBuilt: 0, researchDone: 0 },
     _tileMap: new Map()
   };
+  if (creative) unlockCreativeContent(state);
   const rng = mulberry32(seed);
   const layoutRng = mulberry32((seed ^ 0x7f4a7c15) >>> 0);
   const TAU = Math.PI * 2;
@@ -661,7 +663,7 @@ export function migrateLegacySave(data) {
   const oldN = oldW * oldH;
   if (data.map.terrain?.length !== oldN || data.map.ore?.length !== oldN || data.map.oreAmt?.length !== oldN) return null;
   const presetId = MAP_PRESETS[data.preset] ? data.preset : 'standard';
-  const fresh = createGame(Number.isFinite(data.seed) ? data.seed : 20261219, data.name || '未命名存档', presetId, { noEnemies: !!data.noEnemies });
+  const fresh = createGame(Number.isFinite(data.seed) ? data.seed : 20261219, data.name || '未命名存档', presetId, { noEnemies: !!data.noEnemies, creative: !!data.creative });
   const dx = Math.floor((W - oldW) / 2), dy = Math.floor((H - oldH) / 2);
   const insideOld = (x, y) => x >= dx && x < dx + oldW && y >= dy && y < dy + oldH;
   const oldFogOk = Array.isArray(data.fog) && data.fog.length === oldN;
@@ -738,6 +740,7 @@ export function migrateLegacySave(data) {
   }
   fresh._tileMap = new Map();
   rebuildTileMap(fresh);
+  if (fresh.creative) refreshCreativeState(fresh);
   return fresh;
 }
 
@@ -784,6 +787,40 @@ export const STARTER_KIT = {
   'burner-mining-drill': 1, 'stone-furnace': 1, 'iron-plate': 8, pistol: 1
 };
 export const STARTER_MAGAZINE_COUNTS = { 'firearm-magazine': 10 };
+export const CREATIVE_ITEM_COUNT = 9999;
+export function unlockCreativeContent(state) {
+  if (!state) return;
+  state.creative = true;
+  state.unlockedRecipes = Array.from(new Set([...(state.unlockedRecipes || []), ...Object.keys(RECIPES)]));
+  state.research = state.research || { current: null, queue: [], progress: 0, completed: [] };
+  state.research.current = null;
+  state.research.queue = [];
+  state.research.progress = 0;
+  state.research.completed = Object.keys(TECHS);
+  state.stats = state.stats || {};
+  state.stats.researchDone = Math.max(state.stats.researchDone || 0, Object.keys(TECHS).length);
+}
+export function topUpCreativePlayer(player) {
+  if (!player) return;
+  player.inv = player.inv || {};
+  for (const [item, def] of Object.entries(ITEMS)) {
+    if (!def || def.fluid || (def.mag || 0) > 0) continue; // 弹匣走独立弹匣列表，不放进普通物品栏
+    if ((player.inv[item] || 0) < 500) player.inv[item] = CREATIVE_ITEM_COUNT;
+  }
+  ensurePlayerMagazines(player);
+  for (const type of MAGAZINE_ITEM_IDS) {
+    let have = (player.magazines || []).filter(m => m.type === type && m.ammo > 0).length;
+    while (have < 5) { addFullMagazine(player, type); have++; }
+  }
+  if (!player.activeMagId || !(player.magazines || []).some(m => m.id === player.activeMagId && m.ammo > 0)) {
+    player.activeMagId = (player.magazines || []).find(m => m.ammo > 0)?.id || null;
+  }
+}
+export function refreshCreativeState(state) {
+  if (!state?.creative) return;
+  unlockCreativeContent(state);
+  for (const pid in state.players) topUpCreativePlayer(state.players[pid]);
+}
 export function addPlayer(state, id, name, colorIdx = 0) {
   const p = {
     id, name: String(name || '工程师').slice(0, 16), color: PLAYER_COLORS[colorIdx % PLAYER_COLORS.length],
@@ -799,6 +836,7 @@ export function addPlayer(state, id, name, colorIdx = 0) {
   }
   p.activeMagId = p.magazines[0]?.id || null;
   state.players[id] = p;
+  if (state.creative) topUpCreativePlayer(p);
   return p;
 }
 export function removePlayer(state, id) {
@@ -2664,11 +2702,11 @@ export function applyAction(state, playerId, a, events) {
       // 填海：把水面直接变成陆地
       if (def.landfill) {
         if (a.ghost) return;
-        if (invCount(p.inv, car) <= 0) return;
+        if (!state.creative && invCount(p.inv, car) <= 0) return;
         if (terrainAt(state, a.x, a.y) !== 1) { events.push({ type: 'toast', text: '填海料只能铺在水面上', to: playerId }); return; }
         const ex = entityAt(state, a.x, a.y);
         if (ex && !ex.ghost) { events.push({ type: 'toast', text: '水面上已有建筑', to: playerId }); return; }
-        invRemove(p.inv, car, 1);
+        if (!state.creative) invRemove(p.inv, car, 1);
         state.map.terrain[IDX(a.x, a.y)] = 2;
         state.map.ore[IDX(a.x, a.y)] = 0; state.map.oreAmt[IDX(a.x, a.y)] = 0;
         state.stats.buildingsBuilt++;
@@ -2680,23 +2718,23 @@ export function applyAction(state, playerId, a, events) {
         const under = entityAt(state, a.x, a.y);
         if (!under || under.type !== 'rail') { events.push({ type: 'toast', text: '机车与车厢只能放在铁轨上', to: playerId }); return; }
         if (a.ghost) return;
-        if (invCount(p.inv, car) <= 0) return;
+        if (!state.creative && invCount(p.inv, car) <= 0) return;
         if (under.trainOccupied) { events.push({ type: 'toast', text: '这段铁轨上已经停着列车或车厢', to: playerId }); return; }
-        invRemove(p.inv, car, 1);
+        if (!state.creative) invRemove(p.inv, car, 1);
         const opts = { sourceItem: car };
         if (def.trainCar) { opts.cars = [{ km: def.trainCar, inv: {} }]; opts.staticWagon = true; }
         const tr = addTrainOnRail(state, a.x, a.y, dir, opts);
         if (tr) { under.trainOccupied = tr.id; state.stats.buildingsBuilt++; events.push({ type: 'sfx', name: 'place', x: a.x, y: a.y }); }
-        else invAdd(p.inv, car, 1);
+        else if (!state.creative) invAdd(p.inv, car, 1);
         return;
       }
       const existing = entityAt(state, a.x, a.y);
       if (existing && !existing.ghost) return;
       if (!a.ghost) {
-        if (invCount(p.inv, car) <= 0) return;
+        if (!state.creative && invCount(p.inv, car) <= 0) return;
         const chk = canPlaceType(state, a.building, a.x, a.y, dir);
         if (!chk.ok) { events.push({ type: 'toast', text: chk.why, to: playerId }); return; }
-        invRemove(p.inv, car, 1);
+        if (!state.creative) invRemove(p.inv, car, 1);
       } else if (existing) return;
       if (existing && existing.ghost) removeEntityById(state, existing.id);
       const opts = { sourceItem: car };
@@ -2845,6 +2883,14 @@ export function applyAction(state, playerId, a, events) {
     case 'craft': {
       if (p.dead) return;
       const n = clamp(Math.round(a.count || 1), 1, 50);
+      if (state.creative) {
+        const r = RECIPES[a.recipe];
+        if (!r) return;
+        for (let i = 0; i < n; i++) for (const g of r.results || []) givePlayerItem(p, g.item, g.count);
+        state.stats.itemsProduced = (state.stats.itemsProduced || 0) + n;
+        events.push({ type: 'sfx', name: 'craft' });
+        break;
+      }
       let started = 0;
       for (let i = 0; i < n; i++) if (startHandCraft(state, p, a.recipe, 1)) started++; else break;
       if (!started) events.push({ type: 'toast', text: '材料不足或尚未解锁', to: playerId });
@@ -3051,6 +3097,58 @@ export function applyAction(state, playerId, a, events) {
       break;
     }
     case 'delete-blueprint': delete state.blueprints[a.id]; break;
+    case 'import-blueprint': {
+      const raw = a.blueprint;
+      if (!raw || typeof raw !== 'object') return;
+      const w = Math.floor(Number(raw.w)), h = Math.floor(Number(raw.h));
+      const ents = Array.isArray(raw.entities) ? raw.entities : [];
+      if (!(w >= 1 && h >= 1 && w <= 100 && h <= 100 && w * h <= 1600) || ents.length > 1600) {
+        events.push({ type: 'toast', text: '蓝图格式无效或区域过大', to: playerId });
+        return;
+      }
+      const clean = [];
+      for (const be of ents.slice(0, 1600)) {
+        if (!be || !BUILDINGS[be.type] || ['train', 'rail'].includes(be.type)) continue;
+        const dx = Math.floor(Number(be.dx)), dy = Math.floor(Number(be.dy));
+        if (!(dx >= 0 && dy >= 0 && dx < w && dy < h)) continue;
+        const copy = { type: be.type, dx, dy, dir: ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4 };
+        if (BUILDINGS[be.type].machine && be.recipe && RECIPES[be.recipe]) copy.recipe = be.recipe;
+        if (BUILDINGS[be.type].railStop) copy.stationName = String(be.stationName || '').slice(0, 24);
+        if (BUILDINGS[be.type].circuitOut) {
+          for (const k of ['signal', 'aSignal', 'outSignal', 'op', 'cmp']) if (typeof be[k] === 'string') copy[k] = be[k].slice(0, 24);
+          for (const k of ['value', 'bConst', 'outValue']) if (Number.isFinite(Number(be[k]))) copy[k] = Number(be[k]);
+        }
+        if (BUILDINGS[be.type].inserter) {
+          if (typeof be.condSignal === 'string') copy.condSignal = be.condSignal.slice(0, 24);
+          if (typeof be.condOp === 'string') copy.condOp = be.condOp.slice(0, 4);
+          if (Number.isFinite(Number(be.condValue))) copy.condValue = Number(be.condValue);
+        }
+        if (BUILDINGS[be.type].logistic === 'requester' && be.requests && typeof be.requests === 'object') {
+          copy.requests = {};
+          for (const [ik, iv] of Object.entries(be.requests).slice(0, 60)) {
+            if (ITEMS[ik] && Number.isFinite(Number(iv))) copy.requests[ik] = Math.max(0, Math.floor(Number(iv)));
+          }
+        }
+        clean.push(copy);
+      }
+      if (!clean.length) {
+        events.push({ type: 'toast', text: '蓝图里没有可导入的建筑', to: playerId });
+        return;
+      }
+      state.blueprints = state.blueprints || {};
+      if (Object.keys(state.blueprints).length >= 120) {
+        events.push({ type: 'toast', text: '蓝图库已满（最多 120 个），请先删除一些蓝图', to: playerId });
+        return;
+      }
+      const nid = 'bp' + (state.nextId++);
+      state.blueprints[nid] = {
+        id: nid,
+        name: String(raw.name || '导入的蓝图').trim().slice(0, 24) || '导入的蓝图',
+        w, h, entities: clean, createdAt: Date.now()
+      };
+      events.push({ type: 'blueprint-imported', id: nid, to: playerId });
+      break;
+    }
     case 'place-blueprint': {
       const bp = state.blueprints[a.id];
       if (!bp) return;
@@ -3064,7 +3162,7 @@ export function applyAction(state, playerId, a, events) {
         if (be.recipe) opts.recipe = be.recipe;
         if (be.stationName) opts.stationName = be.stationName;
         for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
-        if (a.instant) {
+        if (a.instant && !state.creative) {
           if (invCount(p.inv, BUILDINGS[be.type].item) <= 0) continue;
           invRemove(p.inv, BUILDINGS[be.type].item, 1);
         }
@@ -3078,8 +3176,10 @@ export function applyAction(state, playerId, a, events) {
       const e = entityAt(state, a.x, a.y);
       if (!e || !e.ghost) return;
       const def = BUILDINGS[e.type];
-      if (invCount(p.inv, def.item) <= 0) { events.push({ type: 'toast', text: '背包里没有该建筑', to: playerId }); return; }
-      invRemove(p.inv, def.item, 1);
+      if (!state.creative) {
+        if (invCount(p.inv, def.item) <= 0) { events.push({ type: 'toast', text: '背包里没有该建筑', to: playerId }); return; }
+        invRemove(p.inv, def.item, 1);
+      }
       e.ghost = false;
       initEntityState(state, e, e);
       if (BUILDINGS[e.type]?.underground) pairUnderground(state, e);
@@ -3694,6 +3794,10 @@ function updateRepairStations(state, dt) {
 
 export function tickGame(state, dt, events) {
   ensureStateCompat(state);
+  if (state.creative && state.time - (state._creativeTopAt ?? -99) >= 1) {
+    state._creativeTopAt = state.time;
+    refreshCreativeState(state);
+  }
   if (!Array.isArray(events)) events = [];
   state.time += dt;
   state.dayTime = (state.dayTime + dt / 420) % 1; // 官方 2.0.77 默认昼夜周期 420 秒（白天 250 + 黄昏 50 + 夜晚 70 + 黎明 50）
@@ -4382,7 +4486,7 @@ function secureSpawnAfterRespawn(state, p) {
   if (Array.isArray(state.acidShots)) state.acidShots = state.acidShots.filter(s => s && s.targetP !== p.id);
 }
 function damagePlayer(state, p, dmg, events, kind = 'physical') {
-  if (!p || p.dead) return;
+  if (!p || p.dead || state.creative) return;
   if ((p.spawnGuard || 0) > 0) return;
   // 能量护盾先吸收伤害，每吸收 1 点伤害消耗 1 点护盾
   if (p.equipGrid && p.equipGrid.shield > 0) {
@@ -5013,7 +5117,7 @@ export function exportFullState(state) {
 export function exportLightState(state) {
   const tasks = ensureTasks(state);
   return {
-    version: state.version, seed: state.seed, preset: state.preset || 'standard', noEnemies: !!state.noEnemies, name: state.name, createdAt: state.createdAt, updatedAt: state.updatedAt,
+    version: state.version, seed: state.seed, preset: state.preset || 'standard', noEnemies: !!state.noEnemies, creative: !!state.creative, name: state.name, createdAt: state.createdAt, updatedAt: state.updatedAt,
     time: state.time, dayTime: state.dayTime, w: state.w, h: state.h, spawn: state.spawn,
     entities: state.entities, nextId: state.nextId, players: state.players,
     research: state.research, unlockedRecipes: state.unlockedRecipes,

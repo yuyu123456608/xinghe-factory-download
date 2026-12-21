@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261221-fix32">
+  <meta name="app-version" content="20261221-fix33">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261221-fix32">
+  <link rel="stylesheet" href="style.css?v=20261221-fix33">
 </head>
 <body>
 <div id="app">
@@ -187,6 +187,14 @@
           <div id="saveList" class="save-list">
             <div class="empty-note">正在读取存档…</div>
           </div>
+          <div class="share-box" id="saveShareBox">
+            <div class="share-box-title">存档码</div>
+            <div class="share-row">
+              <input id="saveCodeInput" maxlength="19" placeholder="输入别人的存档码，如 abcd-efgh-ijkl-mnop" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+              <button class="btn accent" id="btnImportSaveCode">导入存档</button>
+            </div>
+            <p class="muted small">输入 16 位小写存档码即可把对方的完整存档保存到本机（地图、建筑、科技、背包、任务进度全部保留）。保存后点存档卡片上的“存档码”可以生成自己的分享码。</p>
+          </div>
           <details class="new-save" open>
             <summary>新建一个存档</summary>
             <div class="new-save-row">
@@ -201,8 +209,9 @@
               <button class="btn primary" id="btnNewSave">新建并开房</button>
             </div>
             <label class="peaceful-toggle"><input type="checkbox" id="newSaveNoEnemies"><span>无怪模式（不生成虫巢和虫族）</span></label>
+            <label class="peaceful-toggle"><input type="checkbox" id="newSaveCreative"><span>创造模式（无限物品、免费建造、全部科技已解锁、角色无敌）</span></label>
             <p class="muted small" id="presetDesc">均衡的湖泊、矿脉与虫巢，推荐第一次游玩。</p>
-            <p class="muted small">新建后会生成 640×640 星球地表：出生点附近有铁矿、铜矿、煤田、石料与一处小湖，远处分布油田、铀矿、大树林和虫巢；勾选无怪模式则不生成虫巢与虫族。</p>
+            <p class="muted small">新建后会生成 640×640 星球地表：出生点附近有铁矿、铜矿、煤田、石料与一处小湖，远处分布油田、铀矿、大树林和虫巢；勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
           </details>
           <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
         </section>
@@ -238,6 +247,20 @@
           <div><b>⑤ 联机</b><p>房主点“保存”可随时落盘；朋友输入 4 位房间号加入。按 <kbd>回车</kbd> 可以聊天。</p></div>
         </div>
       </section>
+    </div>
+  </div>
+
+  <div id="shareDialog" class="share-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <div class="share-dialog-backdrop" data-close-share></div>
+    <div class="share-dialog-card">
+      <button class="icon-btn share-dialog-close" id="shareClose" type="button" aria-label="关闭">×</button>
+      <h3 id="shareTitle">分享码</h3>
+      <p class="muted small" id="shareDesc"></p>
+      <div class="share-code-row">
+        <input id="shareCodeResult" readonly autocomplete="off" spellcheck="false" aria-label="分享码">
+        <button class="btn accent" id="shareCopyBtn" type="button">复制</button>
+      </div>
+      <p class="muted small">把这段码发给别人，对方打开游戏输入即可获得；只要公共存储服务正常，分享者离线也能读取。</p>
     </div>
   </div>
 
@@ -291,6 +314,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261221-fix32"></script>
+<script type="module" src="js/main.js?v=20261221-fix33"></script>
 </body>
 </html>
