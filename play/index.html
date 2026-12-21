@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261221-fix31">
+  <meta name="app-version" content="20261221-fix32">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261221-fix31">
+  <link rel="stylesheet" href="style.css?v=20261221-fix32">
 </head>
 <body>
 <div id="app">
@@ -210,7 +210,7 @@
         <section class="card lobby-join">
           <div class="card-title"><span class="step">2</span> 朋友加入房间</div>
           <div class="join-code-row">
-            <input id="joinCode" maxlength="4" placeholder="4 位房间号" autocomplete="off" spellcheck="false">
+            <input id="joinCode" maxlength="4" placeholder="4 位房间号" autocomplete="off" spellcheck="false" autocapitalize="characters" enterkeyhint="go">
             <button class="btn accent" id="btnJoin">进入房间</button>
           </div>
           <div id="joinStatus" class="join-status hidden" role="status"></div>
@@ -291,6 +291,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261221-fix31"></script>
+<script type="module" src="js/main.js?v=20261221-fix32"></script>
 </body>
 </html>

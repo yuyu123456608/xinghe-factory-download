@@ -537,7 +537,12 @@ function initLobby() {
     if (!sendRoomRequest({ t: 'join-room', code, name: currentName() })) { setJoinBusy(false); setJoinStatus('加入请求没有发出，请检查网络后重试', true); }
   });
   $('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnJoin').click(); });
-  $('joinCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); });
+  // 编辑房间号时不要每次 input 都重写输入框（会导致手机输入法光标跳到最后、前面的字母被改写）；
+  // 显示层用 CSS 转大写，真正提交/离开输入框时再统一清洗为 A-Z0-9 四位。
+  $('joinCode').addEventListener('blur', e => {
+    const el = e.target;
+    el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  });
   $('newSaveName').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewSave').click(); });
 }
 function currentName() {
