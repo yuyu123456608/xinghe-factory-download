@@ -809,6 +809,8 @@ body.mobile-ui .inv-cell { gap: 4px; padding: 3px 5px; border-radius: 6px; }
 body.mobile-ui .inv-cell canvas { width: 22px; height: 22px; }
 body.mobile-ui .inv-cell .ic-name { font-size: 9.5px; }
 body.mobile-ui .inv-cell .ic-num { font-size: 11.5px; }
+body.mobile-ui .inv-actions { gap: 2px; }
+body.mobile-ui .inv-drop-btn, body.mobile-ui .mag-drop-btn { padding: 1px 4px; font-size: 9px; }
 
 /* 科技树：压缩工具栏，树区域和详情区都留出可读空间 */
 body.mobile-ui .modal-card.tech-modal-wide { width: 100% !important; height: 100% !important; max-height: none !important; }
