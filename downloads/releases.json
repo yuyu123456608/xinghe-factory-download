@@ -1,6 +1,16 @@
 {
-  "current": "20261222-fix38",
+  "current": "20261222-fix39",
   "releases": [
+    {
+      "version": "20261222-fix39",
+      "releasedAt": "2026-12-22",
+      "note": "任务追踪抽屉化；联机稳定与地图分块；分享码预览校验与统一公共存储；蓝图库/自动施工；快捷电路/列车调度/炮塔补给/维修站/雷达；HUD 三档与画质档位；炉子等单格容量位置放入燃料时直接放 1 个不再弹数量框",
+      "apkName": "XingheFactory-Android-817202b0.apk",
+      "bytes": 357911,
+      "sha256": "817202b0ef8264d37d1249f79e04f37122d109b0561b11c514af05a1120ff2b7",
+      "recordedAt": "2026-12-21T21:19:39.195Z",
+      "rollbackTo": "20261222-fix38"
+    },
     {
       "version": "20261222-fix38",
       "releasedAt": "2026-12-22",

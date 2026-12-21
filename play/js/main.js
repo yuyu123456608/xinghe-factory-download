@@ -1835,6 +1835,44 @@ function buildingCanAcceptTransfer(e, item) {
   if (e.type === 'train') return { ok: false, msg: '列车只能拖入燃料' };
   return { ok: false, msg: '这个建筑不能存放物品' };
 }
+// 当前建筑本次最多还能接收多少个该物品：用于判断是否只有一个可放位置，只有一个时不弹数量框
+function buildingTransferRemaining(ent, item) {
+  const info = buildingCanAcceptTransfer(ent, item);
+  if (!info.ok) return { ok: false, msg: info.msg, limit: 0 };
+  const p = localPlayer();
+  const have = transferBackpackEntries().find(([k]) => k === item)?.[1] || invEntriesOf(p?.inv || {}).find(([k]) => k === item)?.[1] || 0;
+  if (have <= 0) return { ok: true, limit: 0 };
+  const def = BUILDINGS[ent.type] || {};
+  let limit = have;
+  if (info.kind === 'fuel') {
+    const fmax = ent.fuelMax || (ent.type === 'train' ? 200e6 : def.burner ? def.burner.usage * 20 : def.inserter?.fuel ? def.inserter.energy * 20 : 0);
+    const fv = ITEMS[item]?.fuel || 0;
+    if (fmax <= 0 || fv <= 0) return { ok: true, limit: 0 };
+    let fuel = ent.fuel || 0, n = 0;
+    while (n < have && n < 500) {
+      const room = fmax - fuel;
+      if (room < fv * 0.25) break;
+      fuel = Math.min(fmax, fuel + fv);
+      n++;
+    }
+    limit = n;
+  } else if (info.kind === 'robot') {
+    const kind = item === 'logistic-robot' ? 'logistic' : 'construction';
+    limit = Math.min(have, Math.max(0, 50 - (ent.robotCounts?.[kind] || 0)));
+  } else if (def.turret) {
+    limit = Math.min(have, Math.max(0, 200 - (ent.inv?.[item] || 0)));
+  } else if (ent.type === 'lab') {
+    limit = Math.min(have, Math.max(0, 50 - (ent.inv?.[item] || 0)));
+  } else if (def.reactor) {
+    limit = Math.min(have, Math.max(0, 10 - (ent.inv?.[item] || 0)));
+  } else if (def.rocketSilo && item === 'satellite') {
+    limit = Math.min(have, Math.max(0, 1 - (ent.inv?.[item] || 0)));
+  } else if (def.machine && ent.recipe) {
+    const ing = RECIPES[ent.recipe]?.ingredients?.find(g => g.item === item && !ITEMS[g.item]?.fluid);
+    if (ing) limit = Math.min(have, Math.max(0, ing.count * 10 - (ent.inv?.[item] || 0)));
+  }
+  return { ok: true, limit };
+}
 function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
   const def = BUILDINGS[e.type] || {};
   const dragAttr = dragFrom ? ` data-drag-from="${dragFrom}"` : '';
@@ -3490,11 +3528,12 @@ function initModalEvents() {
     if (b.dataset.transferDeposit) {
       const item = b.dataset.transferDeposit;
       const ent = modalTransferEntity(); if (!ent) return;
-      const info = buildingCanAcceptTransfer(ent, item);
-      if (!info.ok) { toast(info.msg || '不能存入这个建筑', 'warn'); return; }
-      const max = parseDisplayedCount(b.closest('.transfer-item')) || (transferBackpackEntries().find(([k]) => k === item)?.[1] || 0);
-      if (max <= 1) { attemptStorageTransfer('inv', 'building', item); return; }
-      openQuantityDialog({ title: '存入数量', item, max, confirmLabel: '存入' }).then(count => {
+      const room = buildingTransferRemaining(ent, item);
+      if (!room.ok) { toast(room.msg || '不能存入这个建筑', 'warn'); return; }
+      if (room.limit <= 0) { toast(ent.type === 'stone-furnace' || ent.type === 'steel-furnace' ? '炉子燃料已经满了，每台炉子一次只能放 1 份燃料' : '这里已经放不下了', 'warn'); return; }
+      // 只能放 1 个的位置（炉子/燃烧设备燃料、发射井卫星等）直接放入，不再弹数量框
+      if (room.limit === 1) { attemptStorageTransfer('inv', 'building', item, 1); return; }
+      openQuantityDialog({ title: '存入数量', item, max: room.limit, confirmLabel: '存入' }).then(count => {
         if (!count) return;
         attemptStorageTransfer('inv', 'building', item, count);
       });
