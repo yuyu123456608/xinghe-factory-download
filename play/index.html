@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261222-fix35">
+  <meta name="app-version" content="20261222-fix36">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261222-fix35">
+  <link rel="stylesheet" href="style.css?v=20261222-fix36">
 </head>
 <body>
 <div id="app">
@@ -264,6 +264,38 @@
     </div>
   </div>
 
+  <div id="qtyDialog" class="qty-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="qtyTitle">
+    <div class="qty-backdrop" data-qty-cancel></div>
+    <div class="qty-card">
+      <button class="icon-btn qty-close" id="qtyClose" type="button" aria-label="取消">×</button>
+      <h3 id="qtyTitle">选择数量</h3>
+      <div class="qty-item-row">
+        <span id="qtyIcon" class="qty-icon"></span>
+        <div class="qty-item-meta">
+          <strong id="qtyItemName">物品</strong>
+          <div class="muted small" id="qtyHaveText">可用 0 个</div>
+        </div>
+      </div>
+      <div class="qty-input-row">
+        <button class="btn sm" type="button" data-qty-delta="-10">−10</button>
+        <button class="btn sm" type="button" data-qty-delta="-1">−1</button>
+        <input id="qtyInput" type="number" inputmode="numeric" pattern="[0-9]*" min="1" step="1" value="1" autocomplete="off" aria-label="数量">
+        <button class="btn sm" type="button" data-qty-delta="1">+1</button>
+        <button class="btn sm" type="button" data-qty-delta="10">+10</button>
+      </div>
+      <div class="qty-quick-row">
+        <button class="btn xs" type="button" data-qty-set="1">1 个</button>
+        <button class="btn xs" type="button" data-qty-set="10">10 个</button>
+        <button class="btn xs" type="button" data-qty-set="half">一半</button>
+        <button class="btn xs" type="button" data-qty-set="max">全部</button>
+      </div>
+      <div class="qty-actions">
+        <button class="btn" type="button" id="qtyCancel">取消</button>
+        <button class="btn primary" type="button" id="qtyConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modal" class="hidden">
     <div class="modal-backdrop" data-close-modal></div>
     <div class="modal-card">
@@ -314,6 +346,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261222-fix35"></script>
+<script type="module" src="js/main.js?v=20261222-fix36"></script>
 </body>
 </html>

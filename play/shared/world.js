@@ -2936,8 +2936,10 @@ export function applyAction(state, playerId, a, events) {
       if (!e || e.ghost) return;
       const item = a.item;
       if (!canTakeFuel(e, item)) return;
-      const before = Math.min(invCount(p.inv, item), 20);
-      for (let i = 0; i < before; i++) { if (!addFuel(e, item, 1)) break; invRemove(p.inv, item, 1); }
+      const available = invCount(p.inv, item);
+      if (available <= 0) return;
+      const want = a.count != null ? clamp(Math.round(Number(a.count) || 1), 1, available) : Math.min(available, 20);
+      for (let i = 0; i < Math.min(want, 500); i++) { if (!addFuel(e, item, 1)) break; invRemove(p.inv, item, 1); }
       break;
     }
     case 'set-recipe': {
@@ -2996,9 +2998,11 @@ export function applyAction(state, playerId, a, events) {
       if (!canTakeFuel(e, item)) return;
       if (invCount(p.inv, item) <= 0) return;
       const before = invCount(p.inv, item);
-      const left = a.all ? before : 1;
+      if (before <= 0) return;
+      const want = a.count != null ? clamp(Math.round(Number(a.count) || 1), 1, before) : (a.all ? before : 1);
+      const left = Math.min(want, before);
       let addedTotal = 0;
-      for (let i = 0; i < Math.min(left, 20); i++) {
+      for (let i = 0; i < Math.min(left, 500); i++) {
         const add = addFuel(e, item, 1);
         if (!add) break;
         invRemove(p.inv, item, 1); addedTotal += add;
@@ -3418,7 +3422,8 @@ export function applyAction(state, playerId, a, events) {
       ensureRoboportState(e);
       const kind = item === 'logistic-robot' ? 'logistic' : 'construction';
       if (e.robotCounts[kind] >= 50) { events.push({ type: 'toast', text: '机器人中心已经装满这种机器人了', to: playerId }); return; }
-      const n = Math.min(invCount(p.inv, item), 50 - e.robotCounts[kind]);
+      const want = a.count != null ? clamp(Math.round(Number(a.count) || 1), 1, 5000) : 5000;
+      const n = Math.min(invCount(p.inv, item), 50 - e.robotCounts[kind], want);
       if (n <= 0) return;
       invRemove(p.inv, item, n);
       e.robotCounts[kind] += n;

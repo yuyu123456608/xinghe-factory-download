@@ -280,6 +280,7 @@ function onSnapshot(s) {
 // 手搓队列实时刷新：进度条随快照更新；某件完成（数量变化）时软重绘背包并保留滚动与搜索焦点
 function liveUpdateCraftUI() {
   if (G.modal !== 'inventory' || G.invTab !== 'craft') return;
+  if (G._searchComposing) return;
   const body = $('modalBody'); if (!body) return;
   const p = localPlayer();
   const q = p?.craftQueue || [];
@@ -1675,7 +1676,7 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
   const dragTip = dragFrom ? (dragFrom === 'ent' ? ' · 拖回右侧背包取出' : ' · 拖到左侧建筑存入') : '';
   const zoneAttr = dropZone ? ' data-drop-zone="building"' : '';
   const chipsOut = entries => entries.length
-    ? `<div class="transfer-grid">${entries.map(([k, v]) => `<div class="transfer-item"${dragAttr} data-item="${escapeHTML(k)}" title="${escapeHTML(ITEMS[k]?.name || k)} ×${v}${dragTip}">${itemIconHTML(k, 24)}<span class="ti-name">${escapeHTML(ITEMS[k]?.name || k)}</span><b class="ti-count">×${v}</b><button class="btn xs" data-act="withdraw-item" data-item="${escapeHTML(k)}">取出</button></div>`).join('')}</div>`
+    ? `<div class="transfer-grid">${entries.map(([k, v]) => `<div class="transfer-item"${dragAttr} data-item="${escapeHTML(k)}" title="${escapeHTML(ITEMS[k]?.name || k)} ×${v}${dragTip}">${itemIconHTML(k, 24)}<span class="ti-name">${escapeHTML(ITEMS[k]?.name || k)}</span><b class="ti-count">×${v}</b><button class="btn xs" data-act="withdraw-item" data-item="${escapeHTML(k)}" title="选择取出数量">取出</button></div>`).join('')}</div>`
     : '';
   const chipsPlain = entries => entries.length
     ? `<div class="inv-chips">${entries.map(([k, v]) => `<span class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b></span>`).join('')}</div>`
@@ -1760,7 +1761,7 @@ function transferBackpackPaneHTML(e) {
     return true;
   });
   const grid = entries.length
-    ? `<div class="transfer-grid">${entries.map(([k, v]) => `<div class="transfer-item" data-drag-from="inv" data-item="${escapeHTML(k)}" title="${escapeHTML(ITEMS[k]?.name || k)} ×${v} · 点击「存入」或拖到左侧建筑">${itemIconHTML(k, 24)}<span class="ti-name">${escapeHTML(ITEMS[k]?.name || k)}</span><b class="ti-count">×${v}</b><button class="btn xs accent" data-transfer-deposit="${escapeHTML(k)}">存入</button></div>`).join('')}</div>`
+    ? `<div class="transfer-grid">${entries.map(([k, v]) => `<div class="transfer-item" data-drag-from="inv" data-item="${escapeHTML(k)}" title="${escapeHTML(ITEMS[k]?.name || k)} ×${v} · 点击「存入」选择数量，或拖到左侧建筑一次存入整组">${itemIconHTML(k, 24)}<span class="ti-name">${escapeHTML(ITEMS[k]?.name || k)}</span><b class="ti-count">×${v}</b><button class="btn xs accent" data-transfer-deposit="${escapeHTML(k)}" title="选择存入数量">存入</button></div>`).join('')}</div>`
     : `<div class="empty-note">${allEntries.length ? `没有匹配${search ? `「${escapeHTML(G.invSearch.trim())}」` : '当前分类'}的物品` : '背包是空的。'}</div>`;
   return `<div class="storage-pane backpack-pane" data-drop-zone="backpack">
     <div class="storage-pane-title">背包 <span>${def.tombstone ? '拖回这里取回装备' : '搜索后点击「存入」或拖到左侧'}</span></div>
@@ -2104,7 +2105,20 @@ function initInspectorEvents() {
       const item = $('depositItemSelect')?.value, count = Number($('depositCountInput')?.value) || 0;
       if (item && count > 0) { action({ type: 'deposit', id: ent.id, item, count }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     }
-    else if (act === 'withdraw-item') { action({ type: 'withdraw', id: ent.id, item: btn.dataset.item, count: Number(btn.dataset.count) || 9999 }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'withdraw-item') {
+      const item = btn.dataset.item;
+      const max = parseDisplayedCount(btn.closest('.transfer-item'));
+      if (max > 1) {
+        openQuantityDialog({ title: '取出数量', item, max, confirmLabel: '取出' }).then(count => {
+          if (!count) return;
+          action({ type: 'withdraw', id: ent.id, item, count });
+          playSound('click'); G.lastInspector = 0; setTimeout(renderInspector, 160);
+        });
+      } else {
+        action({ type: 'withdraw', id: ent.id, item, count: Number(btn.dataset.count) || 9999 });
+        G.lastInspector = 0; setTimeout(renderInspector, 160);
+      }
+    }
     else if (act === 'withdraw-all') { action({ type: 'withdraw-all', id: ent.id }); closeInspector(); }
     else if (act === 'load-robot') { action({ type: 'load-robot', id: ent.id, item: btn.dataset.item }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'enter-vehicle') { action({ type: 'enter-vehicle', id: ent.id }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
@@ -2135,7 +2149,7 @@ function cancelTransferDrag(scheduleRender = true) {
   G._draggingTransfer = false;
   if (d.moved && scheduleRender) setTimeout(() => { refreshTransferViews(); }, 0);
 }
-function attemptStorageTransfer(from, to, item) {
+function attemptStorageTransfer(from, to, item, count) {
   if (!G.joined) return;
   const ent = modalTransferEntity() || activeTransferEntity(); if (!ent) return;
   if (from === to) return;
@@ -2144,14 +2158,15 @@ function attemptStorageTransfer(from, to, item) {
     if (!info.ok) { toast(info.msg || '不能存入这个建筑', 'warn'); return; }
     const have = transferBackpackEntries().find(([k]) => k === item)?.[1] || 0;
     if (have <= 0) return;
-    if (info.kind === 'robot') action({ type: 'load-robot', id: ent.id, item });
+    const want = count == null ? have : clamp(Math.round(Number(count) || 1), 1, have);
+    if (info.kind === 'robot') action({ type: 'load-robot', id: ent.id, item, count: want });
     else if (info.kind === 'fuel') {
-      if (ent.type === 'train') action({ type: 'refuel-id', id: ent.id, item });
-      else action({ type: 'refuel', x: ent.x, y: ent.y, item, all: true });
-    } else action({ type: 'deposit', id: ent.id, item, count: have });
+      if (ent.type === 'train') action({ type: 'refuel-id', id: ent.id, item, count: want });
+      else action({ type: 'refuel', x: ent.x, y: ent.y, item, count: want });
+    } else action({ type: 'deposit', id: ent.id, item, count: want });
     playSound('click');
   } else if (from === 'ent' && to === 'backpack') {
-    action({ type: 'withdraw', id: ent.id, item, count: 9999 });
+    action({ type: 'withdraw', id: ent.id, item, count: count == null ? 9999 : clamp(Math.round(Number(count) || 1), 1, 9999) });
     playSound('click');
   }
   G.lastInspector = 0;
@@ -2395,6 +2410,7 @@ function openModal(type, opts = {}) {
     else if (!opts.keepTransfer) G.invTab = 'backpack';
   }
   G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  G._searchComposing = '';
   $('modalBody').scrollTop = 0; $('modalBody').scrollLeft = 0;
   if (type === 'tech') { G._techScroll = null; G._techCenterTo = G.techSelected || G.state?.research?.current || null; }
   document.body.classList.add('modal-open');
@@ -2414,7 +2430,95 @@ function closeModal() {
   cancelTransferDrag(false);
   G.modal = null; G.invTransferTarget = null; document.body.classList.remove('modal-open'); $('modal').classList.add('hidden');
   document.querySelector('#modal .modal-card')?.classList.remove('tech-modal-wide');
+  if ($('qtyDialog') && !$('qtyDialog').classList.contains('hidden')) closeQuantityDialog(null);
   if (G.joined) { G.lastInspector = 0; }
+}
+// ── 数量选择弹窗（存入 / 取出 / 丢出物品）──────────────────────
+let quantityDialogResolve = null;
+function quantityDialogMax() {
+  const input = $('qtyInput');
+  const max = Math.floor(Number(input?.max));
+  return Number.isFinite(max) && max > 0 ? max : 1;
+}
+function quantityDialogValue() {
+  const input = $('qtyInput'); if (!input) return 1;
+  const raw = Math.floor(Number(input.value));
+  return clamp(Number.isFinite(raw) ? raw : 1, 1, quantityDialogMax());
+}
+function updateQuantityDialogPreview() {
+  const btn = $('qtyConfirm'); if (!btn) return;
+  const base = btn.dataset.baseLabel || '确定';
+  btn.textContent = `${base} ${quantityDialogValue()} 个`;
+}
+function closeQuantityDialog(result) {
+  const dlg = $('qtyDialog'); if (dlg) dlg.classList.add('hidden');
+  const resolve = quantityDialogResolve; quantityDialogResolve = null;
+  if (resolve) resolve(result);
+}
+function openQuantityDialog({ title = '选择数量', item = '', max = 1, confirmLabel = '确定' } = {}) {
+  return new Promise(resolve => {
+    const dlg = $('qtyDialog'), input = $('qtyInput'), btn = $('qtyConfirm');
+    if (!dlg || !input || !btn) { resolve(1); return; }
+    const n = Math.max(0, Math.floor(Number(max) || 0));
+    if (n <= 0) { resolve(0); return; }
+    if (quantityDialogResolve) { const old = quantityDialogResolve; quantityDialogResolve = null; old(null); }
+    $('qtyTitle').textContent = title;
+    $('qtyItemName').textContent = ITEMS[item]?.name || item;
+    $('qtyHaveText').textContent = `可用 ${n} 个`;
+    $('qtyIcon').innerHTML = itemIconHTML(item, 30);
+    hydrateIcons($('qtyIcon'));
+    input.min = '1'; input.max = String(n); input.value = String(Math.min(n, 1));
+    btn.dataset.baseLabel = confirmLabel;
+    dlg.classList.remove('hidden');
+    quantityDialogResolve = resolve;
+    // 默认选中全部数量，想全部丢出/存入可直接确认，想改数量直接输入或点快捷按钮
+    input.value = String(n);
+    updateQuantityDialogPreview();
+    setTimeout(() => { try { input.focus(); input.select(); } catch (e) { /* ignore */ } }, 30);
+  });
+}
+function initQuantityDialog() {
+  const dlg = $('qtyDialog'), input = $('qtyInput'); if (!dlg || !input || dlg._qtyBound) return;
+  dlg._qtyBound = true;
+  dlg.addEventListener('click', e => {
+    if (e.target.closest('[data-qty-cancel]') || e.target.id === 'qtyClose' || e.target.id === 'qtyCancel') { e.preventDefault(); closeQuantityDialog(null); return; }
+    if (e.target.id === 'qtyConfirm') { e.preventDefault(); closeQuantityDialog(quantityDialogValue()); return; }
+    const stepBtn = e.target.closest('[data-qty-delta]');
+    if (stepBtn) {
+      const delta = Number(stepBtn.dataset.qtyDelta) || 0;
+      input.value = String(clamp(quantityDialogValue() + delta, 1, quantityDialogMax()));
+      updateQuantityDialogPreview();
+      return;
+    }
+    const setBtn = e.target.closest('[data-qty-set]');
+    if (setBtn) {
+      const max = quantityDialogMax(), mode = setBtn.dataset.qtySet;
+      const v = mode === 'max' ? max : mode === 'half' ? Math.max(1, Math.ceil(max / 2)) : clamp(Number(mode) || 1, 1, max);
+      input.value = String(v);
+      updateQuantityDialogPreview();
+    }
+  });
+  input.addEventListener('input', () => {
+    const digits = String(input.value || '').replace(/[^\d]/g, '');
+    if (digits !== input.value) input.value = digits;
+    updateQuantityDialogPreview();
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); closeQuantityDialog(quantityDialogValue()); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQuantityDialog(null); }
+  });
+  input.addEventListener('blur', () => {
+    if (dlg.classList.contains('hidden')) return;
+    input.value = String(quantityDialogValue());
+    updateQuantityDialogPreview();
+  });
+}
+function parseDisplayedCount(root) {
+  if (!root) return 0;
+  const el = root.querySelector('.ti-count, .ic-num');
+  if (!el) return 0;
+  const m = String(el.textContent || '').match(/\d+/);
+  return m ? Math.max(0, parseInt(m[0], 10)) : 0;
 }
 function modalScrollKey(el, root, counts) {
   const zone = el === root ? 'root' : (el.closest('[data-drop-zone]')?.dataset.dropZone || '');
@@ -2520,7 +2624,7 @@ function backpackViewHTML(p) {
       else if (it?.armor) btn = `<button class="btn xs ${p.armor === k ? 'primary' : ''}" data-equip-armor="${p.armor === k ? '' : k}">${p.armor === k ? '卸下' : '穿戴'}</button>`;
       else if (it?.usable) btn = (k === 'raw-fish' || k === 'repair-pack') ? `<button class="btn xs" data-use-item="${k}">使用</button>` : `<button class="btn xs" data-select-use="${k}">投掷/使用</button>`;
       else if (EQUIPMENT[k]) btn = `<button class="btn xs" data-equip-equipment="${k}">安装</button>`;
-      return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0;flex:1"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${creative ? '∞' : v}</div></div><div class="inv-actions">${btn}<button class="btn xs danger-ghost inv-drop-btn" data-drop-item="${escapeHTML(k)}" title="把整组丢到地上（靠近会自动拾取）">丢</button></div></div>`;
+      return `<div class="inv-cell" title="${escapeHTML(it?.desc || '')}">${itemIconHTML(k, 30)}<div style="min-width:0;flex:1"><div class="ic-name">${escapeHTML(it?.name || k)}</div><div class="ic-num">×${creative ? '∞' : v}</div></div><div class="inv-actions">${btn}<button class="btn xs danger-ghost inv-drop-btn" data-drop-item="${escapeHTML(k)}" title="选择数量丢到地上（靠近会自动拾取）">丢</button></div></div>`;
     }).join('') : `<div class="empty-note">${invSearch ? `没有找到匹配「${escapeHTML(G.invSearch.trim())}」的物品` : '这个分类下没有物品'}</div>`}</div>`}
   </div>`;
 }
@@ -2868,6 +2972,7 @@ function renderHelpModal(body) {
   </div>`;
 }
 function initModalEvents() {
+  initQuantityDialog();
   const body = $('modalBody');
   body.addEventListener('click', e => {
     const techNode = e.target.closest('.tech-node[data-tech]');
@@ -2908,14 +3013,34 @@ function initModalEvents() {
       return;
     }
     if (b.dataset.transferDeposit) {
-      attemptStorageTransfer('inv', 'building', b.dataset.transferDeposit);
+      const item = b.dataset.transferDeposit;
+      const ent = modalTransferEntity(); if (!ent) return;
+      const info = buildingCanAcceptTransfer(ent, item);
+      if (!info.ok) { toast(info.msg || '不能存入这个建筑', 'warn'); return; }
+      const max = parseDisplayedCount(b.closest('.transfer-item')) || (transferBackpackEntries().find(([k]) => k === item)?.[1] || 0);
+      if (max <= 1) { attemptStorageTransfer('inv', 'building', item); return; }
+      openQuantityDialog({ title: '存入数量', item, max, confirmLabel: '存入' }).then(count => {
+        if (!count) return;
+        attemptStorageTransfer('inv', 'building', item, count);
+      });
       return;
     }
     if (b.dataset.act === 'withdraw-item' && G.modal === 'inventory') {
       const ent = modalTransferEntity(); if (!ent) return;
-      action({ type: 'withdraw', id: ent.id, item: b.dataset.item, count: 9999 });
-      playSound('click'); G.lastInspector = 0;
-      setTimeout(() => { refreshTransferViews(); }, 160);
+      const item = b.dataset.item;
+      const max = parseDisplayedCount(b.closest('.transfer-item'));
+      if (max > 1) {
+        openQuantityDialog({ title: '取出数量', item, max, confirmLabel: '取出' }).then(count => {
+          if (!count) return;
+          action({ type: 'withdraw', id: ent.id, item, count });
+          playSound('click'); G.lastInspector = 0;
+          setTimeout(() => { refreshTransferViews(); }, 160);
+        });
+      } else {
+        action({ type: 'withdraw', id: ent.id, item, count: Number(b.dataset.count) || 9999 });
+        playSound('click'); G.lastInspector = 0;
+        setTimeout(() => { refreshTransferViews(); }, 160);
+      }
       return;
     }
     if (b.dataset.taskAct) { handleTaskAction(b.dataset.taskAct, b.dataset.taskId); return; }
@@ -2933,7 +3058,22 @@ function initModalEvents() {
       G.selected = { kind: 'use', item }; updateHint(); playSound('click');
       toast(`已选择「${ITEMS[item]?.name || item}」：在场景中点击目标位置使用`, 'good'); return;
     }
-    if (b.dataset.dropItem) { action({ type: 'drop-item', item: b.dataset.dropItem }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130); return; }
+    if (b.dataset.dropItem) {
+      const item = b.dataset.dropItem;
+      const max = parseDisplayedCount(b.closest('.inv-cell')) || (localPlayer()?.inv?.[item] || 0);
+      if (max > 1) {
+        openQuantityDialog({ title: '丢出数量', item, max, confirmLabel: '丢出' }).then(count => {
+          if (!count) return;
+          action({ type: 'drop-item', item, count });
+          playSound('click');
+          setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130);
+        });
+      } else {
+        action({ type: 'drop-item', item }); playSound('click');
+        setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130);
+      }
+      return;
+    }
     if (b.dataset.dropMag) { action({ type: 'drop-item', magId: b.dataset.dropMag }); playSound('click'); setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 130); return; }
     if (b.dataset.selectMag) {
       action({ type: 'select-magazine', id: b.dataset.selectMag });
@@ -2963,34 +3103,67 @@ function initModalEvents() {
     if (b.dataset.bpImport !== undefined) { ensureAudio(); importBlueprintCodeFromInput(); return; }
     if (b.id === 'bpCloseModal') { closeModal(); return; }
   });
+  // 中文输入法拼写期间（例如拼音候选阶段）不要重绘列表：重绘会替换输入框，导致候选中断、输入框失焦
+  const SEARCH_IDS = ['invSearchInput', 'craftSearchInput', 'techSearchInput'];
+  body.addEventListener('compositionstart', e => {
+    if (!SEARCH_IDS.includes(e.target?.id)) return;
+    G._searchComposing = e.target.id;
+    clearTimeout(G._invSearchTimer); clearTimeout(G._craftSearchTimer); clearTimeout(G._techSearchTimer);
+  });
+  body.addEventListener('compositionend', e => {
+    if (!SEARCH_IDS.includes(e.target?.id)) return;
+    if (G._searchComposing === e.target.id) G._searchComposing = '';
+    e.target.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   body.addEventListener('input', e => {
     if (e.target.id === 'soundRange') { G.soundVolume = Number(e.target.value); localStorage.setItem('sf_vol', G.soundVolume); }
     if (e.target.id === 'invSearchInput') {
       G.invSearch = e.target.value;
+      if (G._searchComposing === e.target.id || e.isComposing) return;
+      const selStart = e.target.selectionStart, selEnd = e.target.selectionEnd;
       clearTimeout(G._invSearchTimer);
       G._invSearchTimer = setTimeout(() => {
-        if (G.modal !== 'inventory' || G.invTab === 'craft') return;
+        if (G._searchComposing === e.target.id || G.modal !== 'inventory' || G.invTab === 'craft') return;
         renderModal('inventory'); hydrateIcons(body);
-        const inp = $('invSearchInput'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+        const inp = $('invSearchInput'); if (inp) {
+          inp.focus();
+          const s = Number.isFinite(selStart) ? selStart : inp.value.length;
+          const t = Number.isFinite(selEnd) ? selEnd : s;
+          try { inp.setSelectionRange(s, t); } catch (_) { /* ignore */ }
+        }
       }, 220);
     }
     if (e.target.id === 'craftSearchInput') {
       G.craftSearch = e.target.value;
+      if (G._searchComposing === e.target.id || e.isComposing) return;
+      const selStart = e.target.selectionStart, selEnd = e.target.selectionEnd;
       clearTimeout(G._craftSearchTimer);
       G._craftSearchTimer = setTimeout(() => {
-        if (G.modal !== 'inventory' || G.invTab !== 'craft') return;
+        if (G._searchComposing === e.target.id || G.modal !== 'inventory' || G.invTab !== 'craft') return;
         renderModal('inventory'); hydrateIcons(body);
-        const inp = $('craftSearchInput'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+        const inp = $('craftSearchInput'); if (inp) {
+          inp.focus();
+          const s = Number.isFinite(selStart) ? selStart : inp.value.length;
+          const t = Number.isFinite(selEnd) ? selEnd : s;
+          try { inp.setSelectionRange(s, t); } catch (_) { /* ignore */ }
+        }
       }, 220);
     }
     if (e.target.id === 'techSearchInput') {
       G.techSearch = e.target.value;
+      if (G._searchComposing === e.target.id || e.isComposing) return;
+      const selStart = e.target.selectionStart, selEnd = e.target.selectionEnd;
       clearTimeout(G._techSearchTimer);
       G._techSearchTimer = setTimeout(() => {
-        if (G.modal !== 'tech') return;
+        if (G._searchComposing === e.target.id || G.modal !== 'tech') return;
         G._techJump = true;
         renderModal('tech'); hydrateIcons(body);
-        const inp = $('techSearchInput'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+        const inp = $('techSearchInput'); if (inp) {
+          inp.focus();
+          const s = Number.isFinite(selStart) ? selStart : inp.value.length;
+          const t = Number.isFinite(selEnd) ? selEnd : s;
+          try { inp.setSelectionRange(s, t); } catch (_) { /* ignore */ }
+        }
       }, 200);
     }
   });
