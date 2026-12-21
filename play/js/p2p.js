@@ -390,9 +390,16 @@ function claimPlayer(room, clientId, name, clientKey = '') {
   state.players = state.players || {};
   const base = String(name || '工程师').trim().slice(0, 16) || '工程师';
   const key = String(clientKey || '').trim().slice(0, 64);
-  // 优先按浏览器标签页身份找回角色（即使旧连接还没及时标记离线）；其次按未在线的同名角色接管
-  let p = key ? Object.values(state.players).find(pl => pl.clientKey === key) : null;
-  if (!p) p = Object.values(state.players).find(pl => pl.name === base && !pl.online);
+  // 优先按浏览器标签页身份找回角色，其次按未在线的同名角色接管
+  // 注意：如果同一个 clientKey 还有活跃连接（例如复制标签页/同一设备双开），不能抢占并踢掉旧角色，
+  // 否则两个窗口会轮流操控同一个角色，表现为联机不稳定和瞬移；此时应创建独立的新角色。
+  const keyMatch = key ? Object.values(state.players).find(pl => pl.clientKey === key) : null;
+  const keyOwnerActive = !!(keyMatch && keyMatch.id !== clientId && room.clients?.has(keyMatch.id));
+  let p = keyMatch && !keyOwnerActive ? keyMatch : null;
+  if (!p) {
+    const offlineSameName = Object.values(state.players).find(pl => pl.name === base && !pl.online);
+    if (offlineSameName && !keyOwnerActive) p = offlineSameName;
+  }
   if (p) {
     const oldId = p.id;
     delete state.players[oldId];
@@ -495,8 +502,8 @@ export class P2PTransport {
         else if (this.role === 'client') this._clientSendToHost({ t: 'action', action: msg.action });
         return;
       case 'move':
-        if (this.role === 'host') this._hostMove(this.localId, msg.x, msg.y, msg.dir, msg.face);
-        else if (this.role === 'client') this._clientSendToHost({ t: 'move', x: msg.x, y: msg.y, dir: msg.dir, face: msg.face });
+        if (this.role === 'host') this._hostMove(this.localId, msg.x, msg.y, msg.dir, msg.face, msg.seq);
+        else if (this.role === 'client') this._clientSendToHost({ t: 'move', x: msg.x, y: msg.y, dir: msg.dir, face: msg.face, seq: msg.seq });
         return;
       case 'save-now':
         if (this.role === 'host') this._hostSaveNow(this.localId);
@@ -551,6 +558,7 @@ export class P2PTransport {
       const room = {
         code: genCode(), saveId, state, clients: new Map(), localId,
         pendingEvents: [], tickCount: 0, dirty: true, lastSave: Date.now(),
+        lastTickAt: Date.now(), lastSnapshotAt: Date.now(),
         timer: null, closed: false, isNew, relayBridges: [], relayTopic: relayTopic(''),
       };
       room.relayTopic = relayTopic(room.code);
@@ -674,7 +682,7 @@ export class P2PTransport {
     client.lastSeen = Date.now();
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
-      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face); break;
+      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
       case 'presence': break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
@@ -732,7 +740,7 @@ export class P2PTransport {
     client.lastSeen = Date.now();
     switch (msg.t) {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
-      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face); break;
+      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
       case 'presence': break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
@@ -767,12 +775,12 @@ export class P2PTransport {
     room.dirty = true;
     for (const ev of events) room.pendingEvents.push(ev);
   }
-  _hostMove(pid, x, y, dir, face) {
+  _hostMove(pid, x, y, dir, face, seq) {
     const room = this.room;
     if (!room || room.closed) return;
     const p = room.state.players[pid];
     if (!p || p.dead) return;
-    if (movePlayerOrVehicle(room.state, pid, x, y, dir, face)) room.dirty = true;
+    if (movePlayerOrVehicle(room.state, pid, x, y, dir, face, seq)) room.dirty = true;
   }
   _hostSaveNow(pid) {
     const room = this.room;
@@ -803,8 +811,12 @@ export class P2PTransport {
   }
   _tickRoom(room) {
     if (room.closed || this.room !== room) return;
+    // 用真实经过时间推进模拟与快照，避免设备卡顿/标签页切后台时固定 0.05 秒步长导致游戏时间变慢、快照稀疏
+    const now = Date.now();
+    const dt = Math.max(0.01, Math.min(0.25, (now - (room.lastTickAt || now)) / 1000));
+    room.lastTickAt = now;
     const events = [];
-    try { tickGame(room.state, 0.05, events); }
+    try { tickGame(room.state, dt, events); }
     catch (e) { console.error('[P2P] 模拟出错', e); }
     room.tickCount++;
     // 心跳兜底：客户端浏览器异常关闭且连接层未及时通知时，超时后自动移出房间
@@ -822,8 +834,9 @@ export class P2PTransport {
       const m = { t: 'events', events };
       this._emit(m); this._broadcastRemote(room, m);
     }
-    // P2P 用约 6.7Hz 快照，降低数据通道与房主浏览器压力
-    if (room.tickCount % 3 === 0) {
+    // P2P 用约 6.7Hz 快照，降低数据通道与房主浏览器压力；按真实时间采样，卡顿后立即补发一帧
+    if (now - (room.lastSnapshotAt || 0) >= 145) {
+      room.lastSnapshotAt = now;
       const m = { t: 'state', state: exportLightState(room.state) };
       this._emit(m); this._broadcastRemote(room, m);
     }

@@ -3425,7 +3425,7 @@ export function applyAction(state, playerId, a, events) {
   }
 }
 // 房主权威移动：人在载具里时移动载具并同步玩家坐标
-export function movePlayerOrVehicle(state, pid, x, y, dir, face) {
+export function movePlayerOrVehicle(state, pid, x, y, dir, face, seq) {
   const p = state?.players?.[pid];
   if (!p || p.dead) return false;
   const nx = Number(x), ny = Number(y);
@@ -3436,26 +3436,49 @@ export function movePlayerOrVehicle(state, pid, x, y, dir, face) {
     if (Number.isFinite(f)) p.face = Math.atan2(Math.sin(f), Math.cos(f)); // 八方向朝向角（弧度），用于斜向行走时人物与枪口指向
     else if (Number.isFinite(dir)) p.face = p.dir * Math.PI / 2;
   };
+  if (Number.isFinite(seq)) p.moveSeq = seq;
+  const stepTo = (tx, ty, maxStep) => {
+    let mx = tx, my = ty;
+    const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+    if (d > maxStep) { const k = maxStep / d; mx = p.x + dx * k; my = p.y + dy * k; }
+    return { mx, my };
+  };
+  const pickMove = (tx, ty, maxStep, allowWater) => {
+    const list = [];
+    const needCatchup = Math.hypot(tx - p.x, ty - p.y) > maxStep + 1e-6;
+    list.push(stepTo(tx, ty, maxStep));
+    if (needCatchup) {
+      // 仅在网络补帧追赶时才用单轴绕行，正常小步移动仍严格校验目标格
+      list.push(stepTo(tx, p.y, maxStep));
+      list.push(stepTo(p.x, ty, maxStep));
+    }
+    for (const c of list) {
+      if (Math.hypot(c.mx - p.x, c.my - p.y) < 1e-6) continue;
+      const cx = Math.floor(c.mx), cy = Math.floor(c.my);
+      if (!inMap(cx, cy)) continue;
+      if (!allowWater && isBlockedTerrain(terrainAt(state, cx, cy))) continue;
+      return c;
+    }
+    return null;
+  };
   const veh = p.vehicleId ? state.entities?.[p.vehicleId] : null;
   const vdef = veh && veh.driverId === pid ? BUILDINGS[veh.type] : null;
   if (vdef?.vehicle) {
-    if (dist(p.x, p.y, nx, ny) > 1.2) return false;
-    const tx = Math.floor(nx), ty = Math.floor(ny);
-    if (!inMap(tx, ty)) return false;
-    if (vdef.vehicle.kind !== 'spidertron' && isBlockedTerrain(terrainAt(state, tx, ty))) return false;
-    veh.x = Math.max(0, Math.min(W - 1, nx - 0.5));
-    veh.y = Math.max(0, Math.min(H - 1, ny - 0.5));
+    // 网络抖动/少量移动包丢失后，允许按每包最多 1.2 格的速度追赶客户端位置，避免直接丢弃导致永久落后后瞬移
+    const chosen = pickMove(nx, ny, 1.2, vdef.vehicle.kind === 'spidertron');
+    if (!chosen) return false;
+    veh.x = Math.max(0, Math.min(W - 1, chosen.mx - 0.5));
+    veh.y = Math.max(0, Math.min(H - 1, chosen.my - 0.5));
     if (Number.isFinite(dir)) veh.dir = ((Math.round(dir) % 4) + 4) % 4;
-    p.x = nx; p.y = ny; p.lastMoveAt = state.time;
+    p.x = chosen.mx; p.y = chosen.my; p.lastMoveAt = state.time;
     setFacing();
     // 蜘蛛机甲遥控器：到达目标点后清除指令
-    if (veh.remoteTarget && dist(nx, ny, veh.remoteTarget.x, veh.remoteTarget.y) < 0.6) veh.remoteTarget = null;
+    if (veh.remoteTarget && dist(p.x, p.y, veh.remoteTarget.x, veh.remoteTarget.y) < 0.6) veh.remoteTarget = null;
     return true;
   }
-  if (dist(p.x, p.y, nx, ny) > 1.2) return false;
-  if (!inMap(Math.floor(nx), Math.floor(ny))) return false;
-  if (isBlockedTerrain(terrainAt(state, Math.floor(nx), Math.floor(ny)))) return false;
-  p.x = nx; p.y = ny; p.lastMoveAt = state.time;
+  const chosen = pickMove(nx, ny, 1.2, false);
+  if (!chosen) return false;
+  p.x = chosen.mx; p.y = chosen.my; p.lastMoveAt = state.time;
   setFacing();
   return true;
 }

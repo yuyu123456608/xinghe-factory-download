@@ -30,7 +30,7 @@ const G = {
   playerName: localStorage.getItem('sf_name') || ('工程师' + (1000 + Math.floor(Math.random() * 9000))),
   state: null, tileMap: new Map(), renderer: null,
   camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
-  localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null,
+  localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null, moveSeq: 0, _wasMoving: false,
   keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null, pointerOverUi: false,
   selected: null, buildDir: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
@@ -219,6 +219,7 @@ function handleMessage(msg) {
 }
 function onJoined(msg) {
   G.joined = true; G.roomReqAt = 0; G.trackerHidden = false; G._trackerSig = ''; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
+  G.moveSeq = 0; G._wasMoving = false; G.lastMoveSend = 0;
   G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
   G.state = msg.state;
   rebuildTileMap();
@@ -256,7 +257,12 @@ function onSnapshot(s) {
     if (p.dead) { /* 死亡时服务端位置为准 */ }
     else {
       const d = Math.hypot(p.x - G.localPos.x, p.y - G.localPos.y);
-      if (d > 3.2) G.localPos = { x: p.x, y: p.y };
+      const movingNow = G.keys.size > 0 || Math.hypot(G.touch.moveX || 0, G.touch.moveY || 0) > 0.18;
+      const ackSeq = Number.isFinite(Number(p.moveSeq)) ? Number(p.moveSeq) : null;
+      const staleAck = movingNow && ackSeq != null && (G.moveSeq - ackSeq) > 4;
+      // 房主快照落后（网络抖动/切后台卡顿）时不把本地预测位置硬拉回去，否则会反复瞬移；
+      // 房主会按最大步长追赶，等确认追上后若仍有异常偏差再校正。
+      if (d > 3.2 && !staleAck) G.localPos = { x: p.x, y: p.y };
     }
   }
   G.lastSnapshotTime = performance.now();
@@ -1259,10 +1265,20 @@ function update(dt, now) {
       p.face = moveAngle;
       if (Math.abs(vx) > Math.abs(vy)) p.dir = vx > 0 ? 0 : 2; else p.dir = vy > 0 ? 1 : 3;
       if (now - G.lastMoveSend > 0.045) {
-        wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir, face: +moveAngle.toFixed(4) });
+        G.moveSeq++;
+        wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir, face: +moveAngle.toFixed(4), seq: G.moveSeq });
         G.lastMoveSend = now;
       }
+      G._wasMoving = true;
       G.cameraLocked = false;
+    } else if (G._wasMoving) {
+      // 松开方向键/摇杆时补发最后一帧位置，避免房主停在旧位置
+      G._wasMoving = false;
+      if (!p.dead) {
+        G.moveSeq++;
+        wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir, face: +(Number.isFinite(G.localFace) ? G.localFace : (p.face ?? 0)).toFixed(4), seq: G.moveSeq });
+        G.lastMoveSend = now;
+      }
     }
   }
   if (!G.cameraLocked) {
