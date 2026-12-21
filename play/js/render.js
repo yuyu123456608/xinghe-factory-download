@@ -1607,11 +1607,28 @@ export class Renderer {
   }
   drawGhost(ctx, type, cx, cy, dir, o, alpha = 0.6) {
     const def = BUILDINGS[type]; if (!def) return;
-    const col = ITEMS[def.item]?.color || '#8ec8ff';
-    ctx.save(); ctx.globalAlpha = alpha;
-    ctx.translate(cx, cy); ctx.rotate((dir || 0) * Math.PI / 2);
-    roundRect(ctx, -0.42, -0.38, 0.84, 0.76, 0.1); ctx.fillStyle = 'rgba(110,190,255,.22)'; ctx.fill(); ctx.strokeStyle = '#9bd6ff'; ctx.lineWidth = 0.05; ctx.setLineDash([0.12, 0.08]); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = col; ctx.globalAlpha = alpha * 0.55; roundRect(ctx, -0.24, -0.22, 0.48, 0.44, 0.08); ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // 占位范围框（不随建筑旋转，保持格子方向）
+    roundRect(ctx, cx - 0.46, cy - 0.46, 0.92, 0.92, 0.12);
+    ctx.fillStyle = 'rgba(18,36,54,.55)'; ctx.fill();
+    ctx.strokeStyle = '#9bd6ff'; ctx.lineWidth = 0.045; ctx.setLineDash([0.11, 0.08]); ctx.stroke(); ctx.setLineDash([]);
+    // 显示该建筑原本的物品图标，而不是纯色方块
+    const icon = groundItemIcon(def.item);
+    if (icon) {
+      const s = 0.84;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(icon, cx - s / 2, cy - s / 2, s, s);
+    } else {
+      const col = ITEMS[def.item]?.color || '#8ec8ff';
+      ctx.fillStyle = col; roundRect(ctx, cx - 0.26, cy - 0.26, 0.52, 0.52, 0.08); ctx.fill();
+    }
+    // 可旋转建筑在朝向一侧加一个小圆点提示方向
+    if (def.rotatable) {
+      const d = DIRS[dir || 0];
+      ctx.fillStyle = 'rgba(155,214,255,.95)';
+      ctx.beginPath(); ctx.arc(cx + d.dx * 0.4, cy + d.dy * 0.4, 0.07, 0, 6.28); ctx.fill();
+    }
     ctx.restore();
   }
   drawPlacement(ctx, o) {

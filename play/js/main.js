@@ -2670,19 +2670,39 @@ function renderBlueprintsModal(body) {
     bpCodeInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); importBlueprintCodeFromInput(); } });
   }
 }
+const _bpIconCanvasCache = new Map();
+function bpItemIconCanvas(itemId) {
+  let c = _bpIconCanvasCache.get(itemId);
+  if (!c) {
+    c = document.createElement('canvas');
+    drawItemIcon(c, itemId, 48);
+    _bpIconCanvasCache.set(itemId, c);
+  }
+  return c;
+}
 function drawBlueprintPreview(canvas, bp) {
   const ctx = canvas.getContext('2d'); const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#0a121a'; ctx.fillRect(0, 0, w, h);
-  const scale = Math.min((w - 20) / bp.w, (h - 20) / bp.h);
-  const ox = (w - bp.w * scale) / 2, oy = (h - bp.h * scale) / 2;
-  ctx.strokeStyle = 'rgba(130,180,220,.16)'; ctx.lineWidth = 1;
-  for (let x = 0; x <= bp.w; x++) { ctx.beginPath(); ctx.moveTo(ox + x * scale, oy); ctx.lineTo(ox + x * scale, oy + bp.h * scale); ctx.stroke(); }
-  for (let y = 0; y <= bp.h; y++) { ctx.beginPath(); ctx.moveTo(ox, oy + y * scale); ctx.lineTo(ox + bp.w * scale, oy + y * scale); ctx.stroke(); }
+  // 每个格子限制在合适大小，格子里画建筑原本的物品图标（不再是纯色方块）
+  const pad = 8, maxCell = 60;
+  const scale = Math.min(maxCell, (w - pad * 2) / bp.w, (h - pad * 2) / bp.h);
+  const gridW = bp.w * scale, gridH = bp.h * scale;
+  const ox = Math.round((w - gridW) / 2), oy = Math.round((h - gridH) / 2);
+  ctx.fillStyle = 'rgba(20,34,46,.55)'; ctx.fillRect(ox, oy, gridW, gridH);
+  ctx.strokeStyle = 'rgba(130,180,220,.18)'; ctx.lineWidth = 1;
+  for (let x = 0; x <= bp.w; x++) { ctx.beginPath(); ctx.moveTo(ox + x * scale, oy); ctx.lineTo(ox + x * scale, oy + gridH); ctx.stroke(); }
+  for (let y = 0; y <= bp.h; y++) { ctx.beginPath(); ctx.moveTo(ox, oy + y * scale); ctx.lineTo(ox + gridW, oy + y * scale); ctx.stroke(); }
+  ctx.imageSmoothingEnabled = true;
   for (const be of bp.entities) {
     const def = BUILDINGS[be.type]; if (!def) continue;
-    ctx.fillStyle = ITEMS[def.item]?.color || '#7fb6df';
-    ctx.fillRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, scale - 2), Math.max(2, scale - 2));
-    ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.strokeRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, scale - 2), Math.max(2, scale - 2));
+    const cx = ox + (be.dx + 0.5) * scale, cy = oy + (be.dy + 0.5) * scale;
+    const s = Math.max(4, Math.min(scale - 4, 54));
+    const icon = bpItemIconCanvas(def.item);
+    if (icon) ctx.drawImage(icon, cx - s / 2, cy - s / 2, s, s);
+    else {
+      ctx.fillStyle = ITEMS[def.item]?.color || '#7fb6df';
+      ctx.fillRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, scale - 2), Math.max(2, scale - 2));
+    }
   }
 }
 function drawAllBlueprintPreviews() {
