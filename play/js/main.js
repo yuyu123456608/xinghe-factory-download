@@ -316,7 +316,7 @@ function onJoined(msg) {
     }
   }
   const p = localPlayer();
-  if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; }
+  if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; G._lastVehicleId = p.vehicleId || null; }
   G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null; G.pointerOverUi = false;
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.cameraLocked = false; G.zoom = 1.05;
   const peBtn = $('btnTouchPreEdit'); if (peBtn) { peBtn.classList.remove('active'); peBtn.setAttribute('aria-pressed', 'false'); peBtn.textContent = '预编辑'; }
@@ -362,6 +362,22 @@ function onSnapshot(s) {
   rebuildTileMap();
   const p = localPlayer();
   if (p) {
+    const vehicleNow = p.vehicleId || null;
+    if (vehicleNow !== G._lastVehicleId) {
+      G._lastVehicleId = vehicleNow;
+      if (vehicleNow) {
+        const veh = G.state.entities?.[vehicleNow];
+        if (veh) {
+          G.localPos = { x: veh.x + 0.5, y: veh.y + 0.5 };
+          G.camera.x = G.localPos.x; G.camera.y = G.localPos.y; G.cameraLocked = false;
+        }
+      } else {
+        G.localPos = { x: p.x, y: p.y };
+        G.camera.x = p.x; G.camera.y = p.y;
+      }
+      updateHint();
+      updateHud(true);
+    }
     if (p.dead) { /* 死亡时服务端位置为准 */ }
     else {
       const d = Math.hypot(p.x - G.localPos.x, p.y - G.localPos.y);
@@ -962,7 +978,15 @@ function clearSelection() {
 }
 function updateHint() {
   let text = G.touchMode ? '左下摇杆移动 · 点场景交互/建造 · 右下按钮拆除、旋转、交互、取消' : G.hintDefault;
-  if (G.buildCapture) text = '蓝图框选：按住左键拖出一个矩形，松开后保存为共享蓝图 · 右键或 Esc 取消';
+  const hintP = localPlayer();
+  const hintVeh = hintP?.vehicleId ? G.state?.entities?.[hintP.vehicleId] : null;
+  const hintVdef = hintVeh ? BUILDINGS[hintVeh.type] : null;
+  if (hintVdef?.vehicle && G.mode !== 'wire' && !G.selected && !G.buildCapture) {
+    const vname = hintVdef.name || '载具';
+    text = G.touchMode
+      ? `驾驶「${vname}」 · 左下摇杆移动 · 右下开火按钮射击 · 点击载具打开面板可下车`
+      : `驾驶「${vname}」 · WASD/方向键移动 · 空格或 F 开火 · 点击载具打开面板选择「离开载具」`;
+  } else if (G.buildCapture) text = '蓝图框选：按住左键拖出一个矩形，松开后保存为共享蓝图 · 右键或 Esc 取消';
   else if (G.mode === 'wire') text = `电路接线（${G.wireColor === 'red' ? '红线' : '绿线'}）：依次点击两个建筑连接或断开 · 右键或 Esc 取消`;
   else if (G.selected?.kind === 'item') {
     const def = BUILDINGS[G.selected.building];
@@ -1040,9 +1064,37 @@ function updateHud(force = false) {
   const hasPistol = (p.inv?.pistol || 0) > 0;
   const reloadLeft = Math.max(0, Number(p.reloadLeft) || 0);
   const reloading = reloadLeft > 0;
-  $('ammoText').textContent = !hasPistol ? '未携带手枪'
-    : reloading ? `换弹中 ${reloadLeft.toFixed(1)} 秒 · 共 ${mags.length} 个弹匣`
-    : activeMag ? `${activeMag.ammo}/${ITEMS[activeMag.type]?.mag || 0} 发 · 共 ${mags.length} 个弹匣` : '无弹匣';
+  const driveVeh = p.vehicleId ? st.entities?.[p.vehicleId] : null;
+  const driveVdef = driveVeh ? BUILDINGS[driveVeh.type] : null;
+  if (driveVdef?.vehicle) {
+    const vk = driveVdef.vehicle.kind;
+    const vname = { car: '汽车', tank: '坦克', spidertron: '蜘蛛机甲' }[vk] || driveVdef.name || '载具';
+    const roundsOf = cat => Object.entries(driveVeh.inv || {}).reduce((sum, [itemId, n]) => {
+      const ad = ITEMS[itemId];
+      if (!ad || !(ad.mag > 0) || (ad.ammoCat || 'bullet') !== cat) return sum;
+      return sum + Math.max(0, (Number(n) || 0) * ad.mag - (driveVeh.ammoUsed?.[itemId] || 0));
+    }, 0);
+    const parts = [];
+    if (vk === 'car') {
+      const n = roundsOf('bullet');
+      if (n > 0) parts.push(`机枪 ${n} 发`);
+    } else if (vk === 'tank') {
+      const cannon = roundsOf('cannon-shell'), bullet = roundsOf('bullet'), flame = roundsOf('flamethrower');
+      if (cannon > 0) parts.push(`炮弹 ${cannon} 发`);
+      if (bullet > 0) parts.push(`机枪 ${bullet} 发`);
+      if (flame > 0) parts.push(`喷火 ${flame}`);
+    } else {
+      const n = roundsOf('rocket');
+      if (n > 0) parts.push(`火箭弹 ${n} 发`);
+    }
+    $('ammoLabel').textContent = vname;
+    $('ammoText').textContent = parts.length ? parts.join(' · ') : '未装填弹药';
+  } else {
+    $('ammoLabel').textContent = '弹药';
+    $('ammoText').textContent = !hasPistol ? '未携带手枪'
+      : reloading ? `换弹中 ${reloadLeft.toFixed(1)} 秒 · 共 ${mags.length} 个弹匣`
+      : activeMag ? `${activeMag.ammo}/${ITEMS[activeMag.type]?.mag || 0} 发 · 共 ${mags.length} 个弹匣` : '无弹匣';
+  }
   $('btnSave').style.display = G.host ? '' : 'none';
   liveUpdateTasksUI();
   if (p.dead) { $('deathOverlay').classList.remove('hidden'); $('respawnText').textContent = `${Math.ceil(Math.max(0, p.respawn || 0))} 秒后在出生点重生`; }
@@ -1245,7 +1297,7 @@ function initInput() {
     }
     if (e.code === 'Escape') {
       if (G.modal) { closeModal(); e.preventDefault(); return; }
-      if (G.inspectorId) { G.inspectorId = null; $('inspector').classList.add('hidden'); e.preventDefault(); return; }
+      if (G.inspectorId) { closeInspector(); e.preventDefault(); return; }
       if (G.selected || G.mode !== 'normal' || G.buildCapture) { clearSelection(); e.preventDefault(); return; }
       return;
     }
@@ -1755,6 +1807,24 @@ function finishBlueprintCapture() {
 }
 
 // ── 主循环 ──────────────────────────────────────────────────
+// 载具车载武器射速与服务端 shootVehicle 的冷却保持一致，避免客户端固定 0.22 秒把机枪射速压低
+function vehicleFireInterval(veh) {
+  const kind = BUILDINGS[veh.type]?.vehicle?.kind;
+  const hasCat = cat => Object.entries(veh.inv || {}).some(([itemId, n]) => {
+    const ad = ITEMS[itemId];
+    if (!ad || !(ad.mag > 0) || (ad.ammoCat || 'bullet') !== cat) return false;
+    return (Number(n) || 0) * ad.mag - (veh.ammoUsed?.[itemId] || 0) > 0;
+  });
+  if (kind === 'car') return 4 / 60;
+  if (kind === 'tank') {
+    if (hasCat('cannon-shell')) return 90 / 60;
+    if (hasCat('bullet')) return 4 / 60;
+    if (hasCat('flamethrower')) return 0.12;
+    return 0.22;
+  }
+  if (kind === 'spidertron') return 1.0;
+  return 0.22;
+}
 function update(dt, now) {
   if (!G.joined || !G.state) return;
   const p = localPlayer();
@@ -1817,7 +1887,8 @@ function update(dt, now) {
   if ((G.shooting || G.touch.shooting) && !G.modal && !typing && p && !p.dead) {
     G.fireTimer -= dt;
     if (G.fireTimer <= 0) {
-      G.fireTimer = 0.22;
+      const fireVeh = p.vehicleId ? G.state.entities?.[p.vehicleId] : null;
+      G.fireTimer = fireVeh && BUILDINGS[fireVeh.type]?.vehicle ? vehicleFireInterval(fireVeh) : 0.22;
       const aim = G.touch.shooting ? touchShootPoint() : { x: G.mouse.wx, y: G.mouse.wy };
       action({ type: 'shoot', tx: aim.x, ty: aim.y });
     }
@@ -2215,6 +2286,7 @@ function renderInspector() {
   $('inspector').classList.toggle('storage-furnace', e.type === 'stone-furnace');
   $('inspector').classList.toggle('storage-boiler', !!def.boiler);
   $('inspector').classList.toggle('storage-tombstone', !!def.tombstone);
+  $('inspector').classList.toggle('storage-vehicle', !!def.vehicle);
   $('rightDock')?.classList.toggle('storage-wide', storagePanel);
   document.body.classList.toggle('storage-panel-open', storagePanel);
   $('inspectorTitle').textContent = isGhost ? `蓝图：${ITEMS[def.item]?.name || def.name}` : def.name;
@@ -4140,7 +4212,12 @@ if (new URLSearchParams(location.search).has('test')) {
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
     get mapProgress() { return G.mapSyncProgress; }, get renderer() { return G.renderer; },
-    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, act: a => action(a), inspect: id => selectInspector(id)
+    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, act: a => action(a), inspect: id => selectInspector(id),
+    debugVehicle() {
+      const p = localPlayer(); const vid = p?.vehicleId || null;
+      const veh = vid ? G.state?.entities?.[vid] : null;
+      return { localPos: G.localPos, vehicleId: vid, lastVehicleId: G._lastVehicleId ?? null, vehType: veh?.type || null, vehInv: veh?.inv || null, ammoLabel: $('ammoLabel')?.textContent, ammoText: $('ammoText')?.textContent, hint: $('hintText')?.textContent };
+    }
   };
 }
 initMobileUI();

@@ -1319,12 +1319,17 @@ body:not(.mobile-ui) .mini-guide-row { display: flex; align-items: baseline; gap
 body:not(.mobile-ui) .mini-guide-row b { flex: 0 0 34px; font-weight: 600; color: #dce8f3; }
 
 /* 桌面端背包：与手机端一致的窄面板 + 左侧外置页签 */
-body:not(.mobile-ui) .modal-card.inv-modal-compact { width: min(430px, 52vw); flex: 0 0 auto; height: 96vh; max-height: 96vh; }
-body:not(.mobile-ui) #modal.inv-modal #modalBody { display: flex; flex-direction: column; scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) .modal-card.inv-modal-compact { width: min(430px, 52vw); flex: 0 0 auto; height: min(68vh, 680px); max-height: min(68vh, 680px); }
+body:not(.mobile-ui) #modal.inv-modal .inv-modal-side { top: calc(50% + 68px - min(34vh, 340px)); }
+body:not(.mobile-ui) #modal.inv-modal .modal-head { flex: 0 0 auto; }
+body:not(.mobile-ui) #modal.inv-modal #modalBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; scrollbar-width: none; -ms-overflow-style: none; }
 body:not(.mobile-ui) #modal.inv-modal #modalBody::-webkit-scrollbar { display: none; }
-body:not(.mobile-ui) #modal.inv-modal #modalBody > .inv-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-body:not(.mobile-ui) #modal.inv-modal .inv-single { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-body:not(.mobile-ui) #modal.inv-modal .inv-grid { flex: 1 1 auto; align-content: start; }
+body:not(.mobile-ui) #modal.inv-modal #modalBody > .inv-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+body:not(.mobile-ui) #modal.inv-modal .inv-single { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+body:not(.mobile-ui) #modal.inv-modal .inv-toolbar,
+body:not(.mobile-ui) #modal.inv-modal .inv-filter-tabs,
+body:not(.mobile-ui) #modal.inv-modal .inv-subhead { flex: 0 0 auto; }
+body:not(.mobile-ui) #modal.inv-modal .inv-grid { flex: 1 1 auto; min-height: 0; align-content: start; max-height: none; overflow-y: auto; scrollbar-width: thin; }
 body:not(.mobile-ui) #modal.inv-modal .craft-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 0; scrollbar-width: none; -ms-overflow-style: none; }
 body:not(.mobile-ui) #modal.inv-modal .craft-list::-webkit-scrollbar { display: none; }
 body:not(.mobile-ui) #modal.inv-modal .inv-modal-side .modal-tab { padding: 4px 7px; font-size: 10px; min-height: 26px; }
@@ -1372,12 +1377,12 @@ body:not(.mobile-ui) .tech-detail .tech-desc { font-size: 11px; line-height: 1.4
 body:not(.mobile-ui) .tech-detail-block { padding-top: 5px; }
 body:not(.mobile-ui) .tech-detail-label { font-size: 10px; margin-bottom: 3px; }
 
-/* 桌面端工作方块检视：同步为全屏内嵌背包存取 */
-body:not(.mobile-ui).storage-panel-open #hud > :not(#rightDock) { visibility: hidden; }
-body:not(.mobile-ui) #rightDock.storage-wide { position: fixed; inset: 0; left: 0; right: 0; top: 0; bottom: 0; width: 100vw; max-width: none; min-width: 0; max-height: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; border: 0; border-radius: 0; background: #0c151f; box-shadow: none; z-index: 60; gap: 0; transform: none; display: flex; }
+/* 桌面端工作方块检视：半全屏内嵌背包存取，四周保留模糊游戏场景 */
+body:not(.mobile-ui) #rightDock.storage-wide { position: fixed; inset: 0; left: 0; right: 0; top: 0; bottom: 0; width: 100vw; max-width: none; min-width: 0; max-height: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; z-index: 60; gap: 0; transform: none; display: flex; align-items: center; justify-content: center; }
+body:not(.mobile-ui) #rightDock.storage-wide::before { content: ""; position: fixed; inset: 0; background: rgba(5, 10, 16, .5); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px); z-index: -1; pointer-events: auto; }
 body:not(.mobile-ui) #rightDock.storage-wide #questTracker { display: none; }
-body:not(.mobile-ui) #rightDock.storage-wide > #inspector { flex: 1 1 auto; width: 100%; max-width: none; height: 100%; max-height: none; min-height: 0; margin: 0; border: 0; border-radius: 0; background: #0c151f; box-shadow: none; overflow: hidden; }
-body:not(.mobile-ui) #rightDock.storage-wide .inspector-head { flex: 0 0 auto; align-items: center; min-height: 42px; padding: 6px 12px; }
+body:not(.mobile-ui) #rightDock.storage-wide > #inspector { flex: 1 1 auto; width: calc(100vw - 96px); max-width: 1240px; height: calc(100vh - 88px); max-height: 860px; min-height: 0; margin: 0; border: 1px solid var(--line-strong); border-radius: 14px; background: #0c151f; box-shadow: 0 24px 70px rgba(0, 0, 0, .45); overflow: hidden; }
+body:not(.mobile-ui) #rightDock.storage-wide .inspector-head { flex: 0 0 auto; align-items: center; width: 100%; max-width: 1120px; margin: 0 auto; min-height: 42px; padding: 6px 12px; }
 body:not(.mobile-ui) #rightDock.storage-wide .inspector-head h3 { font-size: 13px; margin-top: 1px; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspectorClose { width: 30px; height: 30px; border-radius: 6px; font-size: 20px; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspectorBody { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1120px; margin: 0 auto; padding: 8px 12px 12px; overflow: auto; gap: 8px; position: relative; display: flex; flex-direction: column; scrollbar-width: none; -ms-overflow-style: none; }
@@ -1386,6 +1391,7 @@ body:not(.mobile-ui) #rightDock.storage-wide #inspectorBody > .storage-transfer 
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace #inspectorBody > .storage-transfer { order: 0; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler #inspectorBody > .storage-transfer { order: 0; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone #inspectorBody > .storage-transfer { order: 0; flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-vehicle #inspectorBody > .storage-transfer { order: 0; flex: 0 0 auto; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .storage-transfer-grid.inv-transfer-grid { flex: 1 1 auto; min-height: 0; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .tomb-overview { gap: 8px; }
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .tomb-actions { margin-left: auto; flex-wrap: nowrap; }
@@ -1404,3 +1410,30 @@ body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boi
 body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .btn.sm { min-height: 22px; padding: 1px 6px; font-size: 9.5px; }
 body:not(.mobile-ui) #rightDock.storage-wide .storage-transfer-grid.inv-transfer-grid { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: stretch; }
 body:not(.mobile-ui) #rightDock.storage-wide .inv-transfer-grid .transfer-grid { max-height: max(108px, calc(100dvh - 208px)); }
+
+
+/* 桌面端：任务浮窗固定在左侧玩家面板下方 */
+body:not(.mobile-ui) #questTracker {
+  position: fixed;
+  left: 12px;
+  top: 160px;
+  width: min(300px, calc(100vw - 24px));
+  max-height: clamp(180px, calc(100vh - 400px), 420px);
+  z-index: 8;
+}
+
+/* 桌面端大厅：内容垂直居中，恢复底部「开局 60 秒上手」五步指南，填满宽屏留白 */
+body:not(.mobile-ui) #lobby { display: flex; }
+body:not(.mobile-ui) .lobby-inner { width: 100%; max-width: 1120px; min-height: 100vh; padding: 28px 24px; display: flex; flex-direction: column; justify-content: center; }
+body:not(.mobile-ui) .lobby-head { margin-bottom: 16px; }
+body:not(.mobile-ui) .lobby-grid { gap: 14px; align-items: stretch; }
+body:not(.mobile-ui) .lobby-main,
+body:not(.mobile-ui) .lobby-join { padding: 16px 18px; }
+body:not(.mobile-ui) .lobby-guide { display: block; margin-top: 14px; padding: 14px 16px; }
+body:not(.mobile-ui) .lobby-guide .card-title { margin-bottom: 10px; font-size: 14px; }
+body:not(.mobile-ui) .lobby-guide .card-title .step { width: 20px; height: 20px; font-size: 10px; }
+body:not(.mobile-ui) .guide-steps { gap: 8px; }
+body:not(.mobile-ui) .guide-steps > div { padding: 9px 10px; border-radius: 8px; background: rgba(11, 18, 26, .55); }
+body:not(.mobile-ui) .guide-steps b { margin-bottom: 3px; font-size: 12px; }
+body:not(.mobile-ui) .guide-steps p { font-size: 11px; line-height: 1.55; }
+body:not(.mobile-ui) .guide-steps kbd { padding: 0 4px; font-size: 10px; border-radius: 3px; }

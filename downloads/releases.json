@@ -1,6 +1,16 @@
 {
-  "current": "20261223-fix43",
+  "current": "20261223-fix44",
   "releases": [
+    {
+      "version": "20261223-fix44",
+      "releasedAt": "2026-12-23",
+      "note": "端游大厅恢复底部上手指南并垂直居中填满留白；载具检视改为车辆信息与进入/离开按钮置顶；进入/退出载具坐标即时同步；驾驶时左上弹药栏显示载具与车载弹药、底部显示驾驶提示；修复车载武器客户端固定射击间隔导致的机枪射速受限",
+      "apkName": "XingheFactory-Android-f41d1b5a.apk",
+      "bytes": 370348,
+      "sha256": "f41d1b5adb88d949e08252a27254d60b512d7ba7402c614afe5f3e5f456d4365",
+      "recordedAt": "2026-12-22T19:09:03.517Z",
+      "rollbackTo": "20261223-fix43"
+    },
     {
       "version": "20261223-fix43",
       "releasedAt": "2026-12-23",
