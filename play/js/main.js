@@ -29,7 +29,7 @@ const FUEL_ITEMS = Object.values(ITEMS).filter(i => i.fuel > 0);
 const G = {
   ws: null, transport: null, p2p: false, connected: false, joined: false, code: null, host: false, playerId: null,
   roomName: '', saveId: null,
-  playerName: localStorage.getItem('sf_name') || ('工程师' + (1000 + Math.floor(Math.random() * 9000))),
+  playerName: readStoredPlayerName() || ('工程师' + (1000 + Math.floor(Math.random() * 9000))),
   state: null, tileMap: new Map(), renderer: null,
   camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
   localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null, moveSeq: 0, _wasMoving: false,
@@ -601,10 +601,19 @@ function normalizePlayerName(raw, fallback) {
   const v = String(raw ?? '').trim().replace(/\s+/g, ' ').slice(0, 16);
   return v || fallback;
 }
+function readStoredPlayerName() {
+  let local = '', native = '';
+  try { local = localStorage.getItem('sf_name') || ''; } catch (e) { /* ignore */ }
+  try { native = window.sfNative?.getPlayerName?.() || ''; } catch (e) { /* ignore */ }
+  const lv = normalizePlayerName(local, '');
+  const nv = normalizePlayerName(native, '');
+  return lv || nv;
+}
 function rememberPlayerName(raw, opts = {}) {
   const v = normalizePlayerName(raw, G.playerName || '工程师');
   G.playerName = v;
   try { localStorage.setItem('sf_name', v); } catch (e) { /* ignore */ }
+  try { window.sfNative?.setPlayerName?.(v); } catch (e) { /* ignore */ }
   const input = $('lobbyName');
   if (opts.normalizeInput && input && input.value !== v) input.value = v;
   return v;
@@ -1277,22 +1286,93 @@ function initInput() {
     if (t === canvas) { G.pointerOverUi = false; return; }
     if (t?.closest && t.closest('#hud')) G.pointerOverUi = true;
   }, true);
-  // 触屏：点击/拖动场景直接瞄准与交互；不依赖鼠标悬停
+  // 触屏：单指点击/拖动瞄准与交互，双指捏合缩放地图；不依赖鼠标悬停
+  const canvasTouches = new Map();
+  let canvasPinch = null;
+  let canvasTap = null;
+  const canvasTouchPair = () => {
+    const pts = [...canvasTouches.values()];
+    if (pts.length < 2) return null;
+    return { a: pts[0], b: pts[1] };
+  };
+  const startCanvasPinch = () => {
+    const pair = canvasTouchPair(); if (!pair || !G.renderer) return;
+    const dist = Math.max(1, Math.hypot(pair.b.x - pair.a.x, pair.b.y - pair.a.y));
+    const midX = (pair.a.x + pair.b.x) / 2, midY = (pair.a.y + pair.b.y) / 2;
+    canvasPinch = { startZoom: G.zoom, startDist: dist, anchor: G.renderer.screenToWorld(midX, midY) };
+    canvasTap = null;
+    G.mouseDown = false;
+  };
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
     if (!G.joined || inModal()) return;
     e.preventDefault(); enableTouchMode(); ensureAudio();
     G.pointerOverUi = false;
-    updateMouseFromEvent(e);
-    G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
-    onLeftDown({ shiftKey: false, touch: true });
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    canvasTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (canvasTouches.size === 1) {
+      canvasPinch = null;
+      canvasTap = { id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+      updateMouseFromEvent(e);
+      G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
+      return;
+    }
+    if (canvasTouches.size >= 2) startCanvasPinch();
   });
   canvas.addEventListener('pointermove', e => {
     if (e.pointerType !== 'touch' || !G.joined) return;
+    if (!canvasTouches.has(e.pointerId)) return;
+    canvasTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     G.pointerOverUi = false;
+    if (canvasPinch && canvasTouches.size >= 2) {
+      e.preventDefault();
+      const pair = canvasTouchPair(); if (!pair) return;
+      const dist = Math.max(1, Math.hypot(pair.b.x - pair.a.x, pair.b.y - pair.a.y));
+      const midX = (pair.a.x + pair.b.x) / 2, midY = (pair.a.y + pair.b.y) / 2;
+      G.zoom = clamp(canvasPinch.startZoom * (dist / canvasPinch.startDist), 0.5, 2.2);
+      if (!G.cameraLocked) {
+        const after = G.renderer.screenToWorld(midX, midY);
+        G.camera.x += canvasPinch.anchor.x - after.x;
+        G.camera.y += canvasPinch.anchor.y - after.y;
+      }
+      const worldMid = G.renderer.screenToWorld(midX, midY);
+      G.mouse.sx = midX; G.mouse.sy = midY; G.mouse.wx = worldMid.x; G.mouse.wy = worldMid.y;
+      G.touch.aim = { x: worldMid.x, y: worldMid.y };
+      return;
+    }
+    if (canvasTap && canvasTap.id === e.pointerId && Math.hypot(e.clientX - canvasTap.sx, e.clientY - canvasTap.sy) > 12) canvasTap.moved = true;
     updateMouseFromEvent(e);
     G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
   });
+  const finishCanvasTouch = (e, cancelled) => {
+    if (e.pointerType !== 'touch') return;
+    if (!canvasTouches.has(e.pointerId)) return;
+    const tap = canvasTap && canvasTap.id === e.pointerId ? canvasTap : null;
+    canvasTouches.delete(e.pointerId);
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (canvasPinch || canvasTouches.size > 0) {
+      if (canvasTouches.size < 2) { canvasPinch = null; canvasTap = null; }
+      return;
+    }
+    canvasPinch = null; canvasTap = null;
+    if (cancelled || !tap || tap.moved || !G.joined || inModal()) return;
+    updateMouseFromEvent(e);
+    G.touch.aim = { x: G.mouse.wx, y: G.mouse.wy };
+    onLeftDown({ shiftKey: false, touch: true });
+  };
+  canvas.addEventListener('pointerup', e => finishCanvasTouch(e, false));
+  canvas.addEventListener('pointercancel', e => finishCanvasTouch(e, true));
+  const finishCanvasTouchOnWindow = e => {
+    if (e.pointerType === 'touch' && canvasTouches.has(e.pointerId)) finishCanvasTouch(e, e.type === 'pointercancel');
+  };
+  window.addEventListener('pointerup', finishCanvasTouchOnWindow);
+  window.addEventListener('pointercancel', finishCanvasTouchOnWindow);
+  canvas.addEventListener('lostpointercapture', e => {
+    if (e.pointerType !== 'touch' || !canvasTouches.has(e.pointerId)) return;
+    canvasTouches.delete(e.pointerId);
+    if (canvasTouches.size < 2) { canvasPinch = null; canvasTap = null; }
+  });
+  window.addEventListener('blur', () => { canvasTouches.clear(); canvasPinch = null; canvasTap = null; });
   canvas.addEventListener('mousedown', e => {
     if (!G.joined || inModal()) return;
     ensureAudio();
@@ -1392,10 +1472,30 @@ function initInput() {
     clampBigMapCenter(); drawBigMapNow(); playSound('click');
   });
   let bigMapDrag = null;
+  let bigMapPinch = null;
+  const bigMapTouches = new Map();
   const bigMapCanvas = $('bigMapCanvas');
   const bigMapPos = (e) => {
     const r = bigMapCanvas.getBoundingClientRect();
     return { x: (e.clientX - r.left) * bigMapCanvas.width / r.width, y: (e.clientY - r.top) * bigMapCanvas.height / r.height };
+  };
+  const bigMapPair = () => {
+    const pts = [...bigMapTouches.values()];
+    if (pts.length < 2) return null;
+    return { a: pts[0], b: pts[1] };
+  };
+  const startBigMapPinch = () => {
+    const pair = bigMapPair(); if (!pair) return;
+    const c1 = bigMapPos(pair.a), c2 = bigMapPos(pair.b);
+    const mid = { x: (c1.x + c2.x) / 2, y: (c1.y + c2.y) / 2 };
+    const geom = bigMapGeom(bigMapCanvas);
+    bigMapPinch = {
+      startZoom: G.bigMap.zoom,
+      startDist: Math.max(1, Math.hypot(c2.x - c1.x, c2.y - c1.y)),
+      anchor: { x: (mid.x - geom.ox) / geom.scale, y: (mid.y - geom.oy) / geom.scale }
+    };
+    bigMapDrag = null;
+    bigMapCanvas.style.cursor = 'grabbing';
   };
   bigMapCanvas.addEventListener('wheel', e => {
     if (!G.bigMapOpen) return;
@@ -1405,11 +1505,33 @@ function initInput() {
   bigMapCanvas.addEventListener('pointerdown', e => {
     if (!G.bigMapOpen) return;
     e.preventDefault();
-    bigMapDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, cx: G.bigMap.cx, cy: G.bigMap.cy, moved: false };
     try { bigMapCanvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (e.pointerType === 'touch') {
+      bigMapTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (bigMapTouches.size >= 2) { startBigMapPinch(); return; }
+      bigMapPinch = null;
+    }
+    bigMapDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, cx: G.bigMap.cx, cy: G.bigMap.cy, moved: false };
     bigMapCanvas.style.cursor = 'grabbing';
   });
   bigMapCanvas.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch' && bigMapTouches.has(e.pointerId)) {
+      bigMapTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (bigMapPinch && bigMapTouches.size >= 2) {
+        e.preventDefault();
+        const pair = bigMapPair(); if (!pair) return;
+        const c1 = bigMapPos(pair.a), c2 = bigMapPos(pair.b);
+        const mid = { x: (c1.x + c2.x) / 2, y: (c1.y + c2.y) / 2 };
+        const dist = Math.max(1, Math.hypot(c2.x - c1.x, c2.y - c1.y));
+        const nz = clamp(bigMapPinch.startZoom * (dist / bigMapPinch.startDist), 1, 6);
+        const ns = Math.min(bigMapCanvas.width, bigMapCanvas.height) / W * nz;
+        G.bigMap.zoom = nz;
+        G.bigMap.cx = bigMapPinch.anchor.x - (mid.x - bigMapCanvas.width / 2) / ns;
+        G.bigMap.cy = bigMapPinch.anchor.y - (mid.y - bigMapCanvas.height / 2) / ns;
+        clampBigMapCenter(); drawBigMapNow();
+        return;
+      }
+    }
     if (!bigMapDrag || bigMapDrag.id !== e.pointerId) return;
     const dx = e.clientX - bigMapDrag.sx, dy = e.clientY - bigMapDrag.sy;
     if (Math.abs(dx) + Math.abs(dy) > 4) bigMapDrag.moved = true;
@@ -1420,6 +1542,14 @@ function initInput() {
     clampBigMapCenter(); drawBigMapNow();
   });
   const finishBigMapPointer = (e) => {
+    if (e.pointerType === 'touch' && bigMapTouches.has(e.pointerId)) {
+      bigMapTouches.delete(e.pointerId);
+      if (bigMapTouches.size < 2) {
+        bigMapPinch = null;
+        if (bigMapTouches.size === 0) bigMapCanvas.style.cursor = 'grab';
+      }
+      if (bigMapPinch || bigMapTouches.size > 0) return;
+    }
     if (!bigMapDrag || bigMapDrag.id !== e.pointerId) return;
     const drag = bigMapDrag; bigMapDrag = null;
     bigMapCanvas.style.cursor = 'grab';
@@ -1925,12 +2055,12 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
   let slotHTML = '';
   if (def.roboport) {
     const rc = e.robotCounts || { logistic: 0, construction: 0 };
-    slotHTML = `<div class="storage-slot-title">已装入机器人</div><div class="inv-chips"><span class="inv-chip">${itemIconHTML('logistic-robot', 22)}<span>物流机器人</span><b>×${rc.logistic || 0}</b></span><span class="inv-chip">${itemIconHTML('construction-robot', 22)}<span>建设机器人</span><b>×${rc.construction || 0}</b></span></div><div class="muted small">打开背包后，把物流机器人或建设机器人存入这里即可装入。</div>`;
+    slotHTML = `<div class="storage-slot-title">已装入机器人</div><div class="inv-chips"><span class="inv-chip">${itemIconHTML('logistic-robot', 22)}<span>物流机器人</span><b>×${rc.logistic || 0}</b></span><span class="inv-chip">${itemIconHTML('construction-robot', 22)}<span>建设机器人</span><b>×${rc.construction || 0}</b></span></div><div class="muted small">在右下背包里把物流机器人或建设机器人存入这里即可装入。</div>`;
   } else if (def.machine && !def.rocketSilo) {
     const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
     if (inE.length) slotHTML += `<div class="storage-slot-title">输入原料（随配方消耗）</div>${chipsPlain(inE)}`;
     if (outE.length) slotHTML += `<div class="storage-slot-title">输出成品（可取出）</div>${chipsOut(outE)}`;
-    if (!inE.length && !outE.length) slotHTML += `<div class="muted small">${def.burner ? '打开背包后，把燃料或当前配方原料存入这里。' : '打开背包后，把当前配方原料存入这里。'}</div>`;
+    if (!inE.length && !outE.length) slotHTML += `<div class="muted small">${def.burner ? '在右下背包里把燃料或当前配方原料存入这里。' : '在右下背包里把当前配方原料存入这里。'}</div>`;
     if (def.burner) {
       const fuelPct = clamp(Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100), 0, 100);
       slotHTML += `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${fuelPct}%</b></div><div class="progress-line"><div data-fuel-bar style="width:${fuelPct}%"></div></div>`;
@@ -1939,7 +2069,7 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
     const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
     if (inE.length) slotHTML += `<div class="storage-slot-title">燃料槽（可取出）</div>${chipsOut(inE)}`;
     if (outE.length) slotHTML += `<div class="storage-slot-title">乏燃料（可取出）</div>${chipsOut(outE)}`;
-    if (!inE.length && !outE.length) slotHTML += '<div class="muted small">打开背包后，把铀燃料棒存入这里。</div>';
+    if (!inE.length && !outE.length) slotHTML += '<div class="muted small">在右下背包里把铀燃料棒存入这里。</div>';
   } else if (def.tombstone) {
     const invE = invEntriesOf(e.inv);
     slotHTML = invE.length
@@ -1951,18 +2081,18 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
     const invE = invEntriesOf(grouped);
     slotHTML = invE.length
       ? `<div class="storage-slot-title">传送带上的物品（可取出）</div>${chipsOut(invE)}`
-      : `<div class="muted small">${def.underground && e.role !== 'entry' ? '地下传送带出口不能放物品，请打开入口放置。' : '传送带上没有物品，打开背包后把物品存入即可放上传送带。'}</div>`;
+      : `<div class="muted small">${def.underground && e.role !== 'entry' ? '地下传送带出口不能放物品，请打开入口放置。' : '传送带上没有物品，在右下背包里把物品存入即可放上传送带。'}</div>`;
   } else if (def.chest || def.vehicle || e.type === 'lab' || def.turret || def.rocketSilo) {
     const invE = invEntriesOf(e.inv);
-    const emptyText = def.chest ? '箱子是空的，打开背包后把物品存入这里。'
-      : def.vehicle ? '载具物品栏是空的，打开背包后把弹匣、弹药、燃料或设备存入这里。'
-      : e.type === 'lab' ? '研究中心里还没有科技包，打开背包后把科技包存入这里。'
-      : def.turret ? '没有备用弹匣，打开背包后把适配弹药存入这里。'
-      : '发射井里还没有卫星，打开背包后把卫星存入这里。';
+    const emptyText = def.chest ? '箱子是空的，在右下背包里把物品存入这里。'
+      : def.vehicle ? '载具物品栏是空的，在右下背包里把弹匣、弹药、燃料或设备存入这里。'
+      : e.type === 'lab' ? '研究中心里还没有科技包，在右下背包里把科技包存入这里。'
+      : def.turret ? '没有备用弹匣，在右下背包里把适配弹药存入这里。'
+      : '发射井里还没有卫星，在右下背包里把卫星存入这里。';
     slotHTML = invE.length ? `<div class="storage-slot-title">内部物品（可取出）</div>${chipsOut(invE)}` : `<div class="muted small">${emptyText}</div>`;
   } else if (def.burner || def.inserter?.fuel || e.type === 'train') {
     const pct = clamp(Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100), 0, 100);
-    slotHTML = `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${pct}%</b></div><div class="progress-line"><div data-fuel-bar style="width:${pct}%"></div></div><div class="muted small">打开背包后，把煤炭、木材等可燃物存入这里。</div>`;
+    slotHTML = `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${pct}%</b></div><div class="progress-line"><div data-fuel-bar style="width:${pct}%"></div></div><div class="muted small">在右下背包里把煤炭、木材等可燃物存入这里。</div>`;
   } else {
     slotHTML = '<div class="muted small">这个建筑没有可存取的物品。</div>';
   }
@@ -1985,15 +2115,15 @@ function activeTransferEntity() {
 function storageTransferHTML(e, hint = '') {
   const def = BUILDINGS[e.type] || {};
   const isTomb = !!def.tombstone;
-  return `<div class="insp-section storage-transfer"><div class="insp-section-title">${isTomb ? '墓碑内物品' : '建筑存储'} <span class="storage-drag-tip">${isTomb ? '背包已改为独立界面，点击下方按钮打开背包取回装备；墓碑不能存入物品' : '背包已改为独立界面，点击下方按钮打开背包搜索并存入 / 取出物品'}</span></div>
-    <div class="storage-transfer-grid storage-single">
-      ${buildingStoragePaneHTML(e, { dropZone: false, dragFrom: '' })}
+  return `<div class="insp-section storage-transfer"><div class="insp-section-title">${isTomb ? '墓碑内物品' : '建筑存储'} <span class="storage-drag-tip">${isTomb ? '在右侧背包里点击「取出」或拖回背包取回装备；墓碑不能存入物品' : '在右侧背包里搜索物品，点击「存入」或拖到左侧建筑；左侧物品点「取出」或拖回背包'}</span></div>
+    <div class="storage-transfer-grid inv-transfer-grid">
+      ${buildingStoragePaneHTML(e, { dropZone: true, dragFrom: 'ent' })}
+      ${transferBackpackPaneHTML(e, 'inspectorInvSearchInput')}
     </div>
-    <div class="insp-btns"><button class="btn sm primary" data-act="open-backpack">${isTomb ? '打开背包取回装备' : '打开背包存取'}</button></div>
     ${hint ? `<div class="muted small">${hint}</div>` : ''}
   </div>`;
 }
-function transferBackpackPaneHTML(e) {
+function transferBackpackPaneHTML(e, inputId = 'invSearchInput') {
   const def = BUILDINGS[e.type] || {};
   const f = invFilterValue();
   const search = (G.invSearch || '').trim().toLowerCase();
@@ -2010,7 +2140,7 @@ function transferBackpackPaneHTML(e) {
   return `<div class="storage-pane backpack-pane" data-drop-zone="backpack">
     <div class="storage-pane-title">背包 <span>${def.tombstone ? '拖回这里取回装备' : '搜索后点击「存入」或拖到左侧'}</span></div>
     <div class="inv-toolbar">
-      <input id="invSearchInput" class="field-input sm-input" type="search" placeholder="搜索背包物品：名称或 ID…" value="${escapeHTML(G.invSearch || '')}">
+      <input id="${inputId}" class="field-input sm-input" type="search" placeholder="搜索背包物品：名称或 ID…" value="${escapeHTML(G.invSearch || '')}">
       ${G.invSearch ? '<button class="btn sm inv-clear-btn" data-inv-clear-search>清空</button>' : ''}
       <span class="muted small inv-count">${entries.length} 种${search ? '匹配' : '物品'}</span>
     </div>
@@ -2085,7 +2215,7 @@ function renderInspector() {
     const entries = Object.entries(e.inv || {}).filter(([, v]) => v > 0);
     html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>玩家墓碑</b></div><div class="muted small">这里是 ${escapeHTML(e.ownerName || '玩家')} 的死亡地点。打开墓碑后地图上的红叉已消除；同一位置多次死亡会合并到这座墓碑。</div>`;
     html += `<div class="muted small">墓碑内共有 ${entries.reduce((s, [, v]) => s + v, 0)} 件物品。全部取完墓碑自动消失；手动拆除会直接销毁剩余物品。</div></div>`;
-    html += storageTransferHTML(e, '打开背包后搜索装备并点击「取出」即可拿回；拿空后墓碑消失。');
+    html += storageTransferHTML(e, '在右下背包里搜索装备并点击「取出」即可拿回；拿空后墓碑消失。');
     html += `<div class="insp-btns">${entries.length ? '<button class="btn sm primary" data-act="withdraw-all">一键全部取出</button>' : ''}<button class="btn sm danger-ghost" data-act="remove-here">拆除墓碑（销毁剩余物品）</button></div>`;
     $('inspectorBody').innerHTML = html; hydrateIcons($('inspectorBody')); return;
   }
@@ -2109,7 +2239,7 @@ function renderInspector() {
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
     if (def.fluid) html += fluidHTML(e);
     if (e.rocketSilo) html += `<div class="insp-row"><span>火箭部件</span><b>${e.parts || 0} / 100</b></div>${progressHTML((e.parts || 0) / 100 * 100)}<div class="insp-row"><span>发射井内卫星</span><b>${(e.inv?.satellite || 0) > 0 ? '已装入（发射后送 1000 个太空科技包）' : '未装入'}</b></div><div class="muted small">制造满 100 个火箭部件后自动发射，完成通关；发射前把卫星放进发射井（可从下方存入或让机械臂送入）。</div>`;
-    html += `</div>${modulesHTML(e, def)}${circuitPresetHTML(e, def)}${storageTransferHTML(e, '可以用机械臂自动送入原料/取出成品；也可以打开独立背包界面搜索后存入原料或取出成品。')}`;
+    html += `</div>${modulesHTML(e, def)}${circuitPresetHTML(e, def)}${storageTransferHTML(e, '可以用机械臂自动送入原料/取出成品；也可以在右下背包里搜索后存入原料或取出成品。')}`;
   }
   // 机械臂
   else if (def.inserter) {
@@ -2120,12 +2250,12 @@ function renderInspector() {
       <div class="cond-row">${signalSelect('condSignal', e.condSignal || '', '无条件')}${opSelect('condOp', e.condOp || '>', [['>', '>'], ['<', '<'], ['==', '='], ['>=', '≥']])}<input type="number" data-field="condValue" value="${e.condValue ?? 0}" style="width:58px"></div>
       <div class="muted small">例如：信号「铁板」> 10 时才允许搬运。接入任意颜色的信号线后有效。</div>
       ${stateSignalsHTML(e)}</div>${circuitPresetHTML(e, def)}`;
-    if (ins.fuel) html += storageTransferHTML(e, '打开背包后搜索煤炭、木材等燃料并存入燃烧机械臂即可补充燃料。');
+    if (ins.fuel) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入燃烧机械臂即可补充燃料。');
   }
   // 箱子和物流需求
   else if (def.chest) {
     const used = chestSlotsUsed(e.inv), slots = def.chest.slots ?? 48;
-    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${used} / ${slots} 栏</b></div>${progressHTML(used / slots * 100, 'blue')}</div>${storageTransferHTML(e, def.logistic === 'buffer' ? '缓冲箱：机器人会按需求送满，也会把多余物品提供给其他需求箱。打开背包后搜索物品即可存入。' : '打开背包后搜索物品点击「存入」，或取出箱子里的物品。')}`;
+    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${used} / ${slots} 栏</b></div>${progressHTML(used / slots * 100, 'blue')}</div>${storageTransferHTML(e, def.logistic === 'buffer' ? '缓冲箱：机器人会按需求送满，也会把多余物品提供给其他需求箱。在右下背包里搜索物品即可存入。' : '在右下背包里搜索物品点击「存入」，或取出箱子里的物品。')}`;
     if (['requester', 'buffer'].includes(def.logistic)) {
       const reqs = Object.entries(e.requests || {}).filter(([, v]) => v > 0);
       html += `<div class="insp-section"><div class="insp-section-title">机器人送货需求</div>${reqs.length ? reqs.map(([k, v]) => `<div class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b><button class="icon-btn" style="width:20px;height:20px;font-size:12px" data-act="del-request" data-item="${k}">×</button></div>`).join('') : '<span class="muted small">还没有设置需求物品。</span>'}
@@ -2137,7 +2267,7 @@ function renderInspector() {
   else if (def.belt || def.underground || def.splitter) {
     const cap = def.splitter ? 4 : 4;
     html += `<div class="insp-section"><div class="insp-row"><span>速度</span><b>1.875 格/秒</b></div><div class="insp-row"><span>物品</span><b>${e.items?.length || 0} 件</b></div>${def.underground ? `<div class="insp-row"><span>地下连接</span><b>${e.pairId ? (e.role === 'entry' ? '入口 → 已配对出口' : '出口 ← 已配对入口') : '尚未配对（同方向再放一个，距离 1–4 格）'}</b></div>` : ''}${def.splitter ? '<div class="muted small">身后进料，身前与右侧交替出料。</div>' : ''}<div class="inv-chips">${(e.items || []).map(it => `<span class="inv-chip">${itemIconHTML(it.it, 22)}<b>×${it.n}</b></span>`).join('') || '<span class="muted small">传送带上没有物品</span>'}</div></div>`;
-    html += storageTransferHTML(e, '打开独立背包界面搜索物品并存入即可放上传送带；传送带上的物品可点「取出」或拖回背包。');
+    html += storageTransferHTML(e, '在右下背包里搜索物品并存入即可放上传送带；传送带上的物品可点「取出」或拖回背包。');
   }
   // 采矿机与抽油机
   else if (def.miner) {
@@ -2146,7 +2276,7 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
     html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>${circuitPresetHTML(e, def)}`;
-    if (def.burner) html += storageTransferHTML(e, '打开背包后搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
+    if (def.burner) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
   } else if (def.pumpjack) {
     const ore = oreAtTile(e.x, e.y);
     html += `<div class="insp-section"><div class="insp-row"><span>${e.type === 'offshore-pump' ? '湖水' : '油田'}</span><b>${e.type === 'offshore-pump' ? '紧邻湖水' : (ore.ore === 6 ? '原油油田' : '不在油田上')}</b></div>${def.electric ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : ''}<div class="insp-row"><span>产速</span><b>${e.type === 'offshore-pump' ? '1200 水/秒' : '1 原油/秒'}</b></div><div class="insp-section-title">管线存储</div>${fluidHTML(e)}<div class="muted small">把管道接到相邻的抽水机/抽油机、锅炉、炼油厂或化工厂，组成连通的流体网络。</div></div>`;
@@ -2168,11 +2298,11 @@ function renderInspector() {
       : '四联火箭发射器：每次发射最多 4 枚火箭，间隔 1 秒，射程 36 格；可跨水面与悬崖；物品栏 80 格';
     html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>${escapeHTML(def.name)}</b></div><div class="insp-row"><span>速度 / 耐久</span><b>${def.vehicle.speed} 格/秒 · ${Math.ceil(e.hp)} / ${e.maxHp}</b></div><div class="muted small">${def.vehicle.kind === 'spidertron' ? '蜘蛛机甲可跨越水面与悬崖，使用车载火箭武器。' : '进入载具后可用 WASD/方向键驾驶，移动时人物随车移动；炮塔会优先攻击虫族。'}右键可拆除并回收。<br>${profText}</div><div class="insp-btns">${inThis ? '<button class="btn sm accent" data-act="exit-vehicle">离开载具</button>' : '<button class="btn sm primary" data-act="enter-vehicle">进入载具</button>'}</div></div>`;
     html += `<div class="insp-section">${equipmentGridHTML(e, vkind, e.id)}</div>`;
-    html += storageTransferHTML(e, '打开背包后搜索弹匣、炮弹、火箭弹、燃料与设备并存入载具；驾驶时武器会自动取用。');
+    html += storageTransferHTML(e, '在右下背包里搜索弹匣、炮弹、火箭弹、燃料与设备并存入载具；驾驶时武器会自动取用。');
   }
   // 流体与发电
   else if (def.boiler) {
-    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>${circuitPresetHTML(e, def)}${storageTransferHTML(e, '打开背包后搜索煤炭、木材等可燃物并存入锅炉即可补充燃料；也可以直接点击上方的加燃料按钮。')}`;
+    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉需要管道里的水。把抽水机放在湖边，用管道连到锅炉，再用管道把锅炉和蒸汽机连起来。</div></div>${circuitPresetHTML(e, def)}${storageTransferHTML(e, '在右下背包里搜索煤炭、木材等可燃物并存入锅炉即可补充燃料；也可以直接点击上方的加燃料按钮。')}`;
   } else if (def.steamEngine) {
     const se = def.steamEngine || { power: 900000, steam: 30 };
     html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>${(se.power / 1e6).toFixed(2)} 兆瓦（耗蒸汽 ${se.steam}/秒）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">消耗蒸汽发电，必须通过电线杆并入电网。蒸汽来自锅炉（燃煤）或核反应堆经换热器产生的蒸汽。</div></div>`;
@@ -2195,7 +2325,7 @@ function renderInspector() {
       const need = Object.entries(tech.unitCost || tech.cost || {}).map(([k, v]) => `${escapeHTML(ITEMS[k]?.name || k)} ×${v}`).join('、');
       html += `<div class="insp-row"><span>实验室进度</span><b>${Math.min(cyc, e.progress || 0).toFixed(1)} / ${cyc} 秒</b></div>${progressHTML((e.progress || 0) / cyc * 100, 'blue')}<div class="insp-row"><span>每轮需要</span><b>${need}</b></div>`;
     }
-    html += `</div>${storageTransferHTML(e, '打开背包后搜索科技包并存入研究中心；每轮消耗一次科技包，为当前研究增加对应周期时间。实验室需要通电并在电线杆覆盖范围内。')}`;
+    html += `</div>${storageTransferHTML(e, '在右下背包里搜索科技包并存入研究中心；每轮消耗一次科技包，为当前研究增加对应周期时间。实验室需要通电并在电线杆覆盖范围内。')}`;
   }
   // 机器人指令中心
   else if (def.roboport) {
@@ -2206,7 +2336,7 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>覆盖范围</span><b>物流 25 格 · 建设 55 格 · 耗电 50 千瓦</b></div><div class="insp-row"><span>飞行机器人</span><b>${bots} 台（物流 ${pots.filter(b => b.kind === 'logistic').length} / ${rc.logistic} · 建设 ${pots.filter(b => b.kind === 'construction').length} / ${rc.construction}）</b></div>
       <div class="inv-row" style="gap:6px;flex-wrap:wrap"><span class="inv-chip">${itemIconHTML('logistic-robot', 20)}<span>物流机器人</span><b>×${rc.logistic}</b>${(inv['logistic-robot'] || 0) > 0 ? `<button class="btn xs" data-act="load-robot" data-item="logistic-robot">装入 1 台（背包 ${inv['logistic-robot']}）</button>` : ''}</span><span class="inv-chip">${itemIconHTML('construction-robot', 20)}<span>建设机器人</span><b>×${rc.construction}</b>${(inv['construction-robot'] || 0) > 0 ? `<button class="btn xs" data-act="load-robot" data-item="construction-robot">装入 1 台</button>` : ''}</span></div>
       <div class="muted small">装入更多物流/建设机器人可提高同时飞行数量上限；官方 2.0 的机器人指令中心出厂不自带机器人，需要把机器人装入。建设：把蓝图放置为幽灵后，机器人会从物流供货箱/储存箱取材料并自动建造。<br>物流：在「物流需求箱」设置需求，机器人会从供货箱/储存箱送货。<br>指令中心必须通电，机器人数量、速度与载货量受对应科技加成。</div></div>`;
-    html += storageTransferHTML(e, '打开背包后搜索物流机器人或建设机器人并存入机器人指令中心即可装入。');
+    html += storageTransferHTML(e, '在右下背包里搜索物流机器人或建设机器人并存入机器人指令中心即可装入。');
   }
   // 维修站
   else if (def.repairStation) {
@@ -2262,7 +2392,7 @@ function renderInspector() {
     e.cars.forEach((car, i) => {
       html += `<div class="insp-section"><div class="insp-section-title">${car.km === 'loco' ? '车头' : `货厢 ${i}`}</div>${invChips(car.inv, '空')}</div>`;
     });
-    html += storageTransferHTML(e, '打开背包后搜索煤炭、木材等可燃物并存入即可给列车补充燃料。');
+    html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等可燃物并存入即可给列车补充燃料。');
     html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-train">拆除列车并回收</button></div>`;
   }
   else if (e.type === 'rail') {
@@ -2369,6 +2499,24 @@ function initInspectorEvents() {
     setTimeout(() => { if (G.inspectorId) renderInspector(); }, 180);
   });
   body.addEventListener('click', e => {
+    const invCtl = e.target.closest('[data-inv-filter],[data-transfer-deposit],[data-inv-clear-search]');
+    if (invCtl) {
+      const ent = activeTransferEntity(); if (!ent) return;
+      if (invCtl.dataset.invFilter) { G.invFilter = invCtl.dataset.invFilter; renderInspector(); return; }
+      if (invCtl.dataset.invClearSearch !== undefined) { G.invSearch = ''; renderInspector(); return; }
+      if (invCtl.dataset.transferDeposit) {
+        const item = invCtl.dataset.transferDeposit;
+        const room = buildingTransferRemaining(ent, item);
+        if (!room.ok) { toast(room.msg || '不能存入这个建筑', 'warn'); return; }
+        if (room.limit <= 0) { toast(ent.type === 'stone-furnace' || ent.type === 'steel-furnace' ? '炉子燃料已经满了，每台炉子一次只能放 1 份燃料' : '这里已经放不下了', 'warn'); return; }
+        if (room.limit === 1) { attemptStorageTransfer('inv', 'building', item, 1); return; }
+        openQuantityDialog({ title: '存入数量', item, max: room.limit, confirmLabel: '存入' }).then(count => {
+          if (!count) return;
+          attemptStorageTransfer('inv', 'building', item, count);
+        });
+        return;
+      }
+    }
     const eqBtn = e.target.closest('[data-unequip-equipment],[data-install-equipment]');
     if (eqBtn) {
       const ent = G.state?.entities?.[G.inspectorId];
@@ -2446,6 +2594,34 @@ function initInspectorEvents() {
     else if (act === 'enter-vehicle') { action({ type: 'enter-vehicle', id: ent.id }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
     else if (act === 'exit-vehicle') { action({ type: 'exit-vehicle' }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
   });
+  // 内嵌在检视面板里的背包搜索（支持中文输入法组合）
+  body.addEventListener('compositionstart', e => {
+    if (e.target?.id !== 'inspectorInvSearchInput') return;
+    G._searchComposing = 'inspectorInvSearchInput';
+    clearTimeout(G._invSearchTimer);
+  });
+  body.addEventListener('compositionend', e => {
+    if (e.target?.id !== 'inspectorInvSearchInput') return;
+    if (G._searchComposing === 'inspectorInvSearchInput') G._searchComposing = '';
+    e.target.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  body.addEventListener('input', e => {
+    if (e.target.id !== 'inspectorInvSearchInput') return;
+    G.invSearch = e.target.value;
+    if (G._searchComposing === e.target.id || e.isComposing) return;
+    const selStart = e.target.selectionStart, selEnd = e.target.selectionEnd;
+    clearTimeout(G._invSearchTimer);
+    G._invSearchTimer = setTimeout(() => {
+      if (G._searchComposing === e.target.id || !G.inspectorId) return;
+      renderInspector();
+      const inp = $('inspectorBody')?.querySelector('#inspectorInvSearchInput'); if (inp) {
+        inp.focus();
+        const s = Number.isFinite(selStart) ? selStart : inp.value.length;
+        const t = Number.isFinite(selEnd) ? selEnd : s;
+        try { inp.setSelectionRange(s, t); } catch (_) { /* ignore */ }
+      }
+    }, 220);
+  });
 }
 // ── 背包与建筑存储之间的拖拽存取（鼠标与触屏通用）────────────
 let transferDrag = null;
@@ -2521,14 +2697,14 @@ function attemptStorageTransfer(from, to, item, count) {
   setTimeout(() => { refreshTransferViews(); }, 150);
 }
 function initTransferDrag() {
-  const body = $('modalBody');
-  if (!body || body.dataset.transferDragInit) return;
-  body.dataset.transferDragInit = '1';
-  body.addEventListener('pointerdown', ev => {
-    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-    const src = ev.target.closest?.('.transfer-item[data-drag-from]');
-    if (!src || ev.target.closest('button,select,input,a')) return;
-    const ent = modalTransferEntity(); if (!ent) return;
+  const bindTransferDrag = body => {
+    if (!body || body.dataset.transferDragInit) return;
+    body.dataset.transferDragInit = '1';
+    body.addEventListener('pointerdown', ev => {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      const src = ev.target.closest?.('.transfer-item[data-drag-from]');
+      if (!src || ev.target.closest('button,select,input,a')) return;
+      const ent = modalTransferEntity() || activeTransferEntity(); if (!ent) return;
     if (transferDrag) cancelTransferDrag(false);
     const d = {
       src, from: src.dataset.dragFrom, item: src.dataset.item, ent,
@@ -2575,7 +2751,10 @@ function initTransferDrag() {
     window.addEventListener('pointermove', d.onMove, { passive: false });
     window.addEventListener('pointerup', d.onUp);
     window.addEventListener('pointercancel', d.onCancel);
-  });
+    });
+  };
+  bindTransferDrag($('modalBody'));
+  bindTransferDrag($('inspectorBody'));
 }
 
 // ── 任务面板与右侧任务悬浮窗 ────────────────────────────────
@@ -3947,7 +4126,7 @@ if (new URLSearchParams(location.search).has('test')) {
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
     get mapProgress() { return G.mapSyncProgress; }, get renderer() { return G.renderer; },
-    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, act: a => action(a), inspect: id => selectInspector(id)
+    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, act: a => action(a), inspect: id => selectInspector(id)
   };
 }
 initMobileUI();
