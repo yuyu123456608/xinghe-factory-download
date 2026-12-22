@@ -3129,6 +3129,13 @@ export function applyAction(state, playerId, a, events) {
         events.push({ type: 'toast', text: `尚未解锁，需要先完成任务：${unmet.map(id => TASKS[id]?.name || id).join('、')}`, to: playerId });
         return;
       }
+      const stopped = [];
+      for (const [id, ent] of Object.entries(tk.entries)) {
+        if (id !== a.taskId && ent && ent.status === 'active') {
+          delete tk.entries[id];
+          stopped.push(TASKS[id]?.name || id);
+        }
+      }
       const ev = evaluateTask(state, task);
       tk.entries[a.taskId] = {
         status: ev.progress >= ev.target ? 'claimable' : 'active',
@@ -3137,7 +3144,7 @@ export function applyAction(state, playerId, a, events) {
       };
       tk.tracked = a.taskId;
       events.push({ type: 'sfx', name: 'click' });
-      events.push({ type: 'toast', text: `已接取任务「${task.name}」，右侧任务悬浮窗已显示`, to: playerId });
+      events.push({ type: 'toast', text: stopped.length ? `已接取任务「${task.name}」，已自动停止「${stopped.join('」「')}」` : `已接取任务「${task.name}」，右侧任务悬浮窗已显示`, to: playerId });
       break;
     }
     case 'abandon-task': {
@@ -3153,6 +3160,12 @@ export function applyAction(state, playerId, a, events) {
       const tk = ensureTasks(state), entry = tk.entries[a.taskId];
       if (!entry || entry.status === 'completed') return;
       tk.tracked = a.taskId;
+      events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
+    case 'untrack-task': {
+      const tk = ensureTasks(state);
+      if (tk.tracked === a.taskId) tk.tracked = null;
       events.push({ type: 'sfx', name: 'click' });
       break;
     }

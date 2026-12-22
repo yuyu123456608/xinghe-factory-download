@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261222-fix42">
+  <meta name="app-version" content="20261223-fix43">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261222-fix42">
+  <link rel="stylesheet" href="style.css?v=20261223-fix43">
 </head>
 <body>
 <div id="app">
@@ -45,8 +45,6 @@
 
     <aside id="playerPanel">
       <div class="player-line">
-        <span id="playerColorDot" class="dot"></span>
-        <strong id="playerName">工程师</strong>
         <span id="playerCoord" class="muted"></span>
       </div>
       <div class="hp-row">
@@ -56,11 +54,7 @@
       </div>
       <div class="ammo-row">
         <span>弹药</span><span id="ammoText">0</span>
-        <span class="muted">· 击杀 <b id="killText">0</b></span>
-        <span class="muted">· 在线 <b id="onlineCount">1</b></span>
       </div>
-      <div id="magStrip" class="mag-strip" title="每个弹匣的剩余子弹独立显示，高亮的是当前弹匣"></div>
-      <div class="player-footer"><button class="btn sm danger-ghost" id="btnLeavePanel" title="退出当前房间">离开房间</button></div>
       <div id="chatLog"></div>
       <div id="chatInputRow" class="hidden">
         <span>说：</span><input id="chatInput" maxlength="120" autocomplete="off" placeholder="输入聊天内容，回车发送，Esc 取消">
@@ -88,7 +82,6 @@
       <aside id="inspector" class="hidden">
         <div class="inspector-head">
           <div>
-            <span class="inspector-eyebrow">建筑信息</span>
             <h3 id="inspectorTitle">名称</h3>
           </div>
           <button class="icon-btn" id="inspectorClose" title="关闭">×</button>
@@ -117,7 +110,6 @@
 
     <div id="minimapWrap">
       <canvas id="minimap" width="196" height="196"></canvas>
-      <div class="minimap-label"><span>地图</span><button id="minimapExpand" type="button" class="minimap-expand" title="放大地图 (M)">放大地图 <kbd>M</kbd></button></div>
       <div class="minimap-legend" aria-label="小地图图例">
         <span><i style="background:#ff9a5c"></i>近战虫</span>
         <span><i style="background:#b6e85c"></i>喷吐虫</span>
@@ -141,8 +133,8 @@
           <button class="touch-btn small" id="btnTouchRemove" type="button">拆除</button>
           <button class="touch-btn small" id="btnTouchUse" type="button">交互</button>
         </div>
-        <button class="touch-btn fire" id="btnTouchShoot" type="button">开火</button>
       </div>
+      <button class="touch-btn preedit" id="btnTouchPreEdit" type="button" aria-pressed="false">预编辑</button>
     </div>
 
     <div id="tooltip" class="hidden"></div>
@@ -182,7 +174,6 @@
 
       <div class="lobby-grid">
         <section class="card lobby-main">
-          <div class="card-title"><span class="step">1</span> 房主开房：选择或新建存档</div>
           <div class="name-row">
             <label>你的名字</label>
             <input id="lobbyName" maxlength="16" placeholder="工程师" autocomplete="off">
@@ -191,19 +182,10 @@
           <div id="saveList" class="save-list">
             <div class="empty-note">正在读取存档…</div>
           </div>
-          <div class="share-box" id="saveShareBox">
-            <div class="share-box-title">存档码</div>
-            <div class="share-row">
-              <input id="saveCodeInput" maxlength="19" placeholder="输入别人的存档码，如 abcd-efgh-ijkl-mnop" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
-              <button class="btn accent" id="btnImportSaveCode">导入存档</button>
-            </div>
-            <p class="muted small">输入 16 位小写存档码即可把对方的完整存档保存到本机（地图、建筑、科技、背包、任务进度全部保留）。保存后点存档卡片上的“存档码”可以生成自己的分享码。</p>
-          </div>
-          <details class="new-save" open>
-            <summary>新建一个存档</summary>
+          <div class="new-save">
             <div class="new-save-row">
               <input id="newSaveName" maxlength="28" placeholder="存档名称，例如：第一工厂" value="第一工厂">
-              <input id="newSaveSeed" type="number" placeholder="地图种子（可留空）">
+              <input id="newSaveSeed" type="number" placeholder="地图种子">
               <select id="newSavePreset" title="地图预设（按 Factorio 2.0 原版预设校准）">
                 <option value="standard">默认</option>
                 <option value="lakes">湖泊</option>
@@ -212,16 +194,23 @@
               </select>
               <button class="btn primary" id="btnNewSave">新建并开房</button>
             </div>
-            <label class="peaceful-toggle"><input type="checkbox" id="newSaveNoEnemies"><span>无怪模式（不生成虫巢和虫族）</span></label>
-            <label class="peaceful-toggle"><input type="checkbox" id="newSaveCreative"><span>创造模式（无限物品、免费建造、全部科技已解锁、角色无敌）</span></label>
-            <p class="muted small" id="presetDesc">原版默认参数：标准水量、矿脉、悬崖与虫巢，推荐第一次游玩。</p>
+            <div class="peaceful-row">
+              <label class="peaceful-toggle"><input type="checkbox" id="newSaveNoEnemies"><span>无怪模式</span></label>
+              <label class="peaceful-toggle"><input type="checkbox" id="newSaveCreative"><span>创造模式</span></label>
+            </div>
+            <div class="share-box" id="saveShareBox">
+              <div class="share-box-title">存档码</div>
+              <div class="share-row">
+                <input id="saveCodeInput" maxlength="19" placeholder="abcd-efgh-ijkl-mnop" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+                <button class="btn accent" id="btnImportSaveCode">导入存档</button>
+              </div>
+            </div>
             <p class="muted small">新建后会生成 640×640 星球地表（按 Factorio 2.0.77 原版地图规则校准）：出生点附近保底铁矿、铜矿、煤田、石料与一处小湖，外围随机分布同类矿脉、铀矿与成片油田（每片多个油井）；地形为草地、泥地、沙地、红沙漠、黄沙荒漠与成片森林，湖泊和悬崖呈连续自然带；虫巢只在远离起始区的外围生成，会自然产兵（每巢最多 7 只），污染累积到一定程度后发动进攻。勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
-          </details>
+          </div>
           <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
         </section>
 
         <section class="card lobby-join">
-          <div class="card-title"><span class="step">2</span> 朋友加入房间</div>
           <div class="join-code-row">
             <input id="joinCode" maxlength="4" placeholder="4 位房间号" autocomplete="off" spellcheck="false" autocapitalize="characters" enterkeyhint="go">
             <button class="btn accent" id="btnJoin">进入房间</button>
@@ -237,6 +226,14 @@
             <div><b>原版风数值</b><span>传送带 1.875 格/秒、熔炉 3.2 秒、组装机速度 0.5/0.75/1.25。</span></div>
             <div><b>完整科技线</b><span>红绿蓝灰紫黄瓶 → 处理器 → 火箭发射井 → 100 个火箭部件通关。</span></div>
             <div><b>原创素材</b><span>全部建筑与图标由 Canvas 程序化绘制，不复用任何商业游戏素材。</span></div>
+          </div>
+          <div class="mini-guide">
+            <div class="mini-guide-title">快速上手</div>
+            <div class="mini-guide-row"><b>采矿</b><span>把热能采矿机放到矿脉上，补煤自动出矿</span></div>
+            <div class="mini-guide-row"><b>传送</b><span>传送带运矿，机械臂抓进石炉</span></div>
+            <div class="mini-guide-row"><b>供电</b><span>锅炉＋蒸汽机，电线杆接研究中心</span></div>
+            <div class="mini-guide-row"><b>研究</b><span>把红瓶送进研究中心解锁科技</span></div>
+            <div class="mini-guide-row"><b>联机</b><span>进入房间后共享同一座工厂</span></div>
           </div>
         </section>
       </div>
@@ -294,19 +291,15 @@
         </div>
       </div>
       <div class="qty-input-row">
+        <button class="btn sm" type="button" data-qty-set="min">最小</button>
         <button class="btn sm" type="button" data-qty-delta="-10">−10</button>
         <button class="btn sm" type="button" data-qty-delta="-1">−1</button>
         <input id="qtyInput" type="number" inputmode="numeric" pattern="[0-9]*" min="1" step="1" value="1" autocomplete="off" aria-label="数量">
         <button class="btn sm" type="button" data-qty-delta="1">+1</button>
         <button class="btn sm" type="button" data-qty-delta="10">+10</button>
+        <button class="btn sm" type="button" data-qty-set="max">最大</button>
       </div>
-      <div class="qty-quick-row">
-        <button class="btn xs" type="button" data-qty-set="1">1 个</button>
-        <button class="btn xs" type="button" data-qty-set="10">10 个</button>
-        <button class="btn xs" type="button" data-qty-set="half">一半</button>
-        <button class="btn xs" type="button" data-qty-set="max">全部</button>
-      </div>
-      <div class="qty-actions">
+            <div class="qty-actions">
         <button class="btn" type="button" id="qtyCancel">取消</button>
         <button class="btn primary" type="button" id="qtyConfirm">确定</button>
       </div>
@@ -315,6 +308,7 @@
 
   <div id="modal" class="hidden">
     <div class="modal-backdrop" data-close-modal></div>
+    <div id="invSideTabs" class="inv-modal-side"></div>
     <div class="modal-card">
       <div class="modal-head">
         <h2 id="modalTitle">面板</h2>
@@ -336,7 +330,7 @@
           <span id="bigMapZoomText" class="bigmap-zoom">1.0×</span>
           <button id="bigMapZoomIn" type="button" title="放大地图">+</button>
           <button id="bigMapCenter" type="button" title="把地图移到玩家位置">回到玩家</button>
-          <button id="bigMapClose" type="button">关闭 <kbd>M</kbd></button>
+          <button id="bigMapClose" type="button">关闭</button>
         </div>
       </div>
       <div class="bigmap-stage" id="bigMapStage">
@@ -363,6 +357,6 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261222-fix42"></script>
+<script type="module" src="js/main.js?v=20261223-fix43"></script>
 </body>
 </html>

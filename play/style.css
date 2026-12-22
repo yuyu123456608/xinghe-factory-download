@@ -77,8 +77,7 @@ select { padding: 5px 6px; }
 .save-meta { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .save-actions { display: flex; gap: 6px; }
 .empty-note { padding: 24px 10px; text-align: center; color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 10px; }
-.new-save { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
-.new-save summary { cursor: pointer; color: var(--accent-2); font-weight: 600; margin-bottom: 10px; }
+.new-save { margin-top: 0; }
 .new-save-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .new-save-row input:first-child { flex: 1; min-width: 140px; }
 .new-save-row input[type=number] { width: 130px; }
@@ -126,7 +125,7 @@ select { padding: 5px 6px; }
 #playerPanel { position: absolute; left: 12px; top: 70px; width: 270px; background: linear-gradient(180deg, rgba(15, 24, 33, .88), rgba(12, 19, 27, .82)); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; pointer-events: auto; backdrop-filter: blur(8px); box-shadow: 0 8px 22px rgba(0,0,0,.3); }
 .player-line { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
 .player-line strong { font-size: 13.5px; }
-#playerCoord { margin-left: auto; font-size: 11px; font-family: Consolas, monospace; }
+#playerCoord { margin-left: 0; font-size: 11px; font-family: Consolas, monospace; }
 .hp-row, .ammo-row { display: flex; align-items: center; gap: 7px; font-size: 12px; margin-bottom: 6px; }
 .hp-label { color: var(--muted); }
 .hp-bar { flex: 1; height: 8px; border-radius: 5px; background: rgba(255,255,255,.09); overflow: hidden; }
@@ -226,6 +225,8 @@ body.touch-mode #touchControls { display: block; }
 .touch-btn { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; border: 1px solid var(--line-strong); background: rgba(18, 30, 42, .9); color: #e1edf7; border-radius: 12px; font-family: inherit; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 .touch-btn.small { width: 58px; height: 44px; font-size: 12px; }
 .touch-btn.fire { width: 82px; height: 82px; border-radius: 50%; font-size: 15px; font-weight: 800; letter-spacing: 1px; color: #2a1208; background: radial-gradient(circle at 38% 30%, #ffd08a, #f08a42 58%, #b84c22); border-color: #ffe0a8; }
+.touch-btn.preedit { position: absolute; right: max(5px, env(safe-area-inset-right)); bottom: max(5px, env(safe-area-inset-bottom)); width: 92px; height: 70px; border-radius: 12px; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+.touch-btn.preedit.active { transform: none; filter: none; background: rgba(72, 180, 255, .2); border-color: rgba(72, 180, 255, .7); color: #d6f0ff; box-shadow: 0 0 0 1px rgba(72, 180, 255, .25) inset; }
 .touch-btn:active, .touch-btn.active { transform: scale(.94); filter: brightness(1.18); }
 .touch-btn.fire:active, .touch-btn.fire.active { background: radial-gradient(circle at 38% 30%, #fff0c4, #ffa657 55%, #d45a26); }
 
@@ -282,7 +283,6 @@ body.touch-mode #rightDock { bottom: 132px; }
 .inv-main-tabs { margin-bottom: 10px; }
 .inv-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
 .inv-toolbar .sm-input { flex: 1 1 220px; min-width: 150px; }
-.inv-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inv-clear-btn { flex: 0 0 auto; }
 .inv-filter-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 9px; }
 .inv-filter-tabs::-webkit-scrollbar { display: none; }
@@ -484,8 +484,8 @@ body.mobile-ui { overscroll-behavior: none; -webkit-tap-highlight-color: transpa
 @keyframes rotatePhone { 0%, 18% { transform: rotate(0); } 52%, 86% { transform: rotate(-90deg); } 100% { transform: rotate(-90deg); } }
 
 /* 移动端大厅：双列紧凑布局，隐藏说明长文 */
-body.mobile-ui #lobby { -webkit-overflow-scrolling: touch; }
-body.mobile-ui .lobby-inner { max-width: none; padding: 8px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); }
+body.mobile-ui #lobby { -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
+body.mobile-ui .lobby-inner { width: 100%; max-width: none; margin: auto; padding: 8px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); }
 body.mobile-ui .lobby-head { margin-bottom: 6px; }
 body.mobile-ui .logo-big { gap: 8px; }
 body.mobile-ui .logo-mark { width: 30px; height: 30px; border-radius: 9px; font-size: 12px; }
@@ -508,8 +508,7 @@ body.mobile-ui .save-meta { font-size: 9.5px; }
 body.mobile-ui .save-actions { gap: 4px; }
 body.mobile-ui .save-actions .btn.sm { padding: 4px 6px; font-size: 10.5px; }
 body.mobile-ui .empty-note { padding: 14px 6px; font-size: 11px; }
-body.mobile-ui .new-save { padding-top: 6px; margin-top: 0; }
-body.mobile-ui .new-save summary { margin-bottom: 5px; font-size: 11.5px; }
+body.mobile-ui .new-save { padding-top: 0; margin-top: 0; }
 body.mobile-ui .new-save-row { gap: 5px; }
 body.mobile-ui .new-save-row input { padding: 5px 7px; font-size: 11.5px; }
 body.mobile-ui .new-save-row input:first-child { min-width: 100px; }
@@ -517,6 +516,11 @@ body.mobile-ui .new-save-row input[type=number] { width: 84px; }
 body.mobile-ui .new-save-row select { min-width: 82px; font-size: 11px; padding: 4px 4px; }
 body.mobile-ui #btnNewSave { padding: 5px 9px; font-size: 11.5px; }
 body.mobile-ui #presetDesc { margin: 3px 0 0; font-size: 10px; }
+body.mobile-ui .new-save .share-box { margin-top: 6px; padding: 6px 8px; border-radius: 8px; }
+body.mobile-ui .new-save .share-box-title { font-size: 10.5px; margin-bottom: 4px; }
+body.mobile-ui .new-save .share-row { gap: 5px; }
+body.mobile-ui .new-save .share-row input { padding: 4px 6px; font-size: 11.5px; }
+body.mobile-ui #btnImportSaveCode { padding: 4px 8px; font-size: 11px; }
 body.mobile-ui .new-save > p:last-child { display: none; }
 body.mobile-ui .lobby-tip { margin-top: 6px; padding: 5px 7px; font-size: 10.5px; line-height: 1.45; }
 body.mobile-ui .join-code-row { gap: 5px; margin-bottom: 6px; }
@@ -528,9 +532,14 @@ body.mobile-ui .lan-title { font-size: 10px; margin-bottom: 3px; }
 body.mobile-ui .lan-list { font-size: 10.5px; gap: 2px; }
 body.mobile-ui .lan-box .small { display: none; }
 body.mobile-ui .feature-list, body.mobile-ui .lobby-guide { display: none; }
+.mini-guide { display: none; }
+body.mobile-ui .mini-guide { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 8px; background: rgba(18, 28, 39, .5); }
+body.mobile-ui .mini-guide-title { font-size: 11px; font-weight: 700; color: var(--accent-2); line-height: 1.4; }
+body.mobile-ui .mini-guide-row { display: flex; align-items: baseline; gap: 6px; font-size: 10.5px; line-height: 1.55; color: var(--muted); }
+body.mobile-ui .mini-guide-row b { flex: 0 0 30px; font-weight: 600; color: #dce8f3; }
 
 /* 移动端游戏 HUD：横屏分区布局 */
-body.mobile-ui #topbar { height: 40px; gap: 5px; padding: 0 max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left)); }
+body.mobile-ui #topbar { height: 40px; gap: 5px; padding: 0 max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left)); background: transparent; border-bottom: 0; backdrop-filter: none; }
 body.mobile-ui .brand { min-width: 0; gap: 5px; }
 body.mobile-ui .brand-mark { width: 26px; height: 26px; font-size: 10px; border-radius: 7px; }
 body.mobile-ui .brand-text strong { font-size: 11.5px; letter-spacing: .5px; }
@@ -673,7 +682,7 @@ body.mobile-ui .transfer-item .btn.xs { font-size: 8.5px; padding: 0 3px; }
 .bigmap-actions button:hover { background: #294055; border-color: #86b2d4; }
 .bigmap-zoom { min-width: 38px; text-align: center; font-family: Consolas, monospace; font-size: 11px; color: #ffd36a; }
 .bigmap-stage { display: flex; align-items: center; justify-content: center; }
-#bigMapCanvas { display: block; width: 700px; height: 700px; max-width: 88vw; max-height: 74vh; background: #0b1118; border: 2px solid #2d4255; cursor: grab; touch-action: none; }
+#bigMapCanvas { display: block; width: 700px; height: 700px; max-width: 88vw; max-height: 78vh; background: #0b1118; border: 2px solid #2d4255; cursor: grab; touch-action: none; }
 .bigmap-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 10px; font-size: 10px; color: #a8bac9; line-height: 1.3; }
 .bigmap-legend span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .bigmap-legend i { display: inline-block; width: 9px; height: 9px; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
@@ -686,7 +695,7 @@ body.mobile-ui .transfer-item .btn.xs { font-size: 8.5px; padding: 0 3px; }
   .bigmap-legend { font-size: 9px; gap: 2px 6px; }
   .bigmap-legend i { width: 7px; height: 7px; }
 }
-body.mobile-ui #bigMapCanvas { max-width: 88vw; max-height: 74vh; }
+body.mobile-ui #bigMapCanvas { max-width: 88vw; max-height: 78vh; }
 body.mobile-ui .bigmap-panel { max-height: 98vh; }
 
 /* ── 科技树：原版分流式布局 ─────────────────────────────── */
@@ -775,7 +784,7 @@ body.mobile-ui #chatLog { max-height: 32px; font-size: 9px; padding: 2px 4px; ma
 
 /* 小地图、任务追踪、建造栏与触控区：给中央视野让位 */
 body.mobile-ui.touch-mode #minimapWrap, body.mobile-ui #minimapWrap { top: 40px; right: max(5px, env(safe-area-inset-right)); width: 94px; padding: 2px 3px; border-radius: 7px; }
-body.mobile-ui #minimap { width: 88px; height: 88px; }
+body.mobile-ui #minimap, body.mobile-ui.touch-mode #minimap { width: 86px; height: 86px; }
 body.mobile-ui .minimap-label { font-size: 8px; padding-top: 1px; }
 body.mobile-ui .minimap-expand { padding: 0 3px; font-size: 8px; }
 body.mobile-ui .minimap-expand kbd { display: none; }
@@ -783,20 +792,21 @@ body.mobile-ui #rightDock { right: 102px; top: 40px; bottom: 76px; width: 188px;
 body.mobile-ui #questTracker { max-height: 42%; }
 body.mobile-ui #rightDock .inspector-head { padding: 4px 6px; }
 body.mobile-ui #questTracker .quest-title { font-size: 10.5px; }
-body.mobile-ui.touch-mode #bottomArea, body.mobile-ui #bottomArea { left: 104px; right: 184px; bottom: max(4px, env(safe-area-inset-bottom)); width: auto; }
-body.mobile-ui #buildBar { padding: 2px 4px 3px; border-radius: 7px; }
-body.mobile-ui .build-top { gap: 3px; margin-bottom: 2px; }
-body.mobile-ui .tab-btn { padding: 2px 5px; font-size: 9.5px; border-radius: 4px; }
-body.mobile-ui .tool-btn { padding: 2px 4px; font-size: 9px; border-radius: 4px; }
-body.mobile-ui #buildItems { gap: 3px; padding-bottom: 0; }
-body.mobile-ui .build-item { width: 46px; padding: 1px 1px 2px; border-radius: 6px; gap: 0; }
-body.mobile-ui .build-item canvas { width: 22px; height: 22px; }
-body.mobile-ui .build-item .bi-name { height: 20px; font-size: 8px; line-height: 10px; white-space: normal; word-break: break-all; }
-body.mobile-ui .build-item .bi-count { min-width: 11px; padding: 0 2px; top: 1px; right: 1px; font-size: 8px; }
-body.mobile-ui #touchStick { left: max(7px, env(safe-area-inset-left)); bottom: max(7px, env(safe-area-inset-bottom)); width: 94px; height: 94px; }
+body.mobile-ui.touch-mode #bottomArea, body.mobile-ui #bottomArea { left: 128px; right: 207px; bottom: max(4px, env(safe-area-inset-bottom)); width: auto; }
+body.mobile-ui #buildBar { padding: 2px 4px; border-radius: 7px; }
+body.mobile-ui .build-top { gap: 2px; margin-bottom: 1px; }
+body.mobile-ui .tab-btn { padding: 1px 4px; font-size: 9px; border-radius: 4px; }
+body.mobile-ui .tool-btn { padding: 1px 4px; font-size: 8.5px; border-radius: 4px; }
+body.mobile-ui #buildItems { gap: 3px; padding-bottom: 0; scrollbar-width: none; }
+body.mobile-ui #buildItems::-webkit-scrollbar { display: none; }
+body.mobile-ui .build-item { width: 44px; padding: 1px 2px; border-radius: 6px; gap: 0; }
+body.mobile-ui .build-item canvas { width: 18px; height: 18px; }
+body.mobile-ui .build-item .bi-name { height: 18px; font-size: 8px; line-height: 9px; white-space: normal; word-break: break-all; }
+body.mobile-ui .build-item .bi-count { min-width: 11px; padding: 0 2px; top: 0; right: 1px; font-size: 8px; }
+body.mobile-ui #touchStick { left: max(15px, env(safe-area-inset-left)); bottom: max(7px, env(safe-area-inset-bottom)); width: 94px; height: 94px; }
 body.mobile-ui #touchStick::after { inset: 21px; }
 body.mobile-ui #touchKnob { width: 38px; height: 38px; }
-body.mobile-ui #touchButtons { right: max(5px, env(safe-area-inset-right)); bottom: max(5px, env(safe-area-inset-bottom)); gap: 4px; }
+body.mobile-ui #touchButtons { right: max(107px, env(safe-area-inset-right)); bottom: max(5px, env(safe-area-inset-bottom)); gap: 4px; }
 body.mobile-ui #touchButtons .touch-col { gap: 4px; }
 body.mobile-ui .touch-btn.small { width: 46px; height: 33px; font-size: 10px; border-radius: 8px; }
 body.mobile-ui .touch-btn.fire { width: 62px; height: 62px; font-size: 12px; }
@@ -862,9 +872,11 @@ body.mobile-ui .tech-toolbar > .muted { display: none; }
 body.mobile-ui .tech-zoom-row { gap: 2px; margin-left: auto; flex: 0 0 auto; }
 body.mobile-ui .tech-zoom-row .btn.xs { min-height: 24px; padding: 1px 5px; font-size: 9.5px; }
 body.mobile-ui .tech-zoom-row .muted { font-size: 9px; }
-body.mobile-ui .tech-layout { gap: 5px; }
-body.mobile-ui .tech-tree-wrap { min-height: 96px; border-width: 1px; }
-body.mobile-ui .tech-detail { flex: 0 0 34%; max-height: 34%; padding: 5px 7px; gap: 4px; border-width: 1px; }
+body.mobile-ui .tech-layout { gap: 5px; flex-direction: row; align-items: stretch; }
+body.mobile-ui .tech-tree-wrap { min-height: 96px; border-width: 1px; scrollbar-width: none; -ms-overflow-style: none; }
+body.mobile-ui .tech-tree-wrap::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body.mobile-ui .tech-detail { flex: 0 0 236px; width: 236px; max-height: none; min-height: 0; padding: 6px 8px; gap: 5px; border-width: 1px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
+body.mobile-ui .tech-detail::-webkit-scrollbar { display: none; width: 0; height: 0; }
 body.mobile-ui .tech-detail-head h3 { font-size: 12px; }
 body.mobile-ui .tech-detail .tech-desc { font-size: 10px; line-height: 1.45; }
 body.mobile-ui .tech-detail-block { padding-top: 4px; }
@@ -879,7 +891,9 @@ body.mobile-ui .tech-top .t-name { font-size: 10.5px; }
 body.mobile-ui .tech-top .t-bar { height: 5px; min-width: 54px; }
 body.mobile-ui .tech-top .tech-top-actions { flex-wrap: nowrap; gap: 3px; }
 body.mobile-ui .tech-top .btn.sm { min-height: 24px; padding: 1px 5px; font-size: 9px; }
-body.mobile-ui .tech-detail { flex: 0 0 36%; max-height: 36%; }
+body.mobile-ui .tech-detail { flex: 0 0 236px; width: 236px; max-height: none; }
+.modal-card.help-modal #modalBody { scrollbar-width: none; -ms-overflow-style: none; }
+.modal-card.help-modal #modalBody::-webkit-scrollbar { display: none; width: 0; height: 0; }
 
 /* ── 20261221-fix23：上栏再压缩、任务弹窗舒展、储物/机器全屏界面、拆除入口修复 ── */
 body.mobile-ui #topbar { height: 32px; padding: 0 max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); gap: 3px; }
@@ -897,15 +911,14 @@ body.mobile-ui #minimapWrap, body.mobile-ui.touch-mode #minimapWrap { top: 36px;
 body.mobile-ui #rightDock, body.mobile-ui.touch-mode #rightDock { top: 36px; }
 
 /* 新建世界：无怪模式勾选 */
+.peaceful-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .peaceful-toggle { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 2px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: rgba(16, 27, 38, .72); font-size: 12px; color: #e4eff8; cursor: pointer; user-select: none; }
 .peaceful-toggle input { width: 15px; height: 15px; margin: 0; accent-color: #f0b64a; }
+body.mobile-ui .peaceful-row { gap: 6px; }
 body.mobile-ui .peaceful-toggle { margin: 3px 0 1px; padding: 3px 6px; font-size: 10.5px; gap: 4px; }
 body.mobile-ui .peaceful-toggle input { width: 14px; height: 14px; }
 
 /* 建筑检视：顶部拆除按钮 */
-.insp-quick-actions { display: flex; justify-content: flex-end; gap: 6px; margin: 0; }
-.insp-quick-actions .btn { min-height: 26px; padding: 2px 8px; font-size: 11px; }
-body.mobile-ui .insp-quick-actions .btn { min-height: 27px; padding: 2px 8px; font-size: 10.5px; }
 
 /* 箱子/石炉/采矿机等工作方块：手机端全屏展示，内嵌背包与拖拽存取 */
 body.mobile-ui.storage-panel-open #hud > :not(#rightDock) { visibility: hidden; }
@@ -973,28 +986,25 @@ input, textarea, select, [contenteditable="true"] { -webkit-user-select: text; u
 .qty-dialog { position: fixed; inset: 0; z-index: 13000; display: flex; align-items: center; justify-content: center; padding: 14px; }
 .qty-dialog.hidden { display: none !important; }
 .qty-backdrop { position: absolute; inset: 0; background: rgba(4, 8, 13, .72); backdrop-filter: blur(3px); }
-.qty-card { position: relative; width: min(380px, 100%); max-height: calc(100vh - 28px); overflow: auto; padding: 16px 16px 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: linear-gradient(180deg, rgba(22, 33, 46, .99), rgba(13, 21, 30, .99)); box-shadow: 0 22px 60px rgba(0,0,0,.65); }
+.qty-card { position: relative; width: min(430px, 100%); max-height: calc(100vh - 28px); overflow: auto; padding: 16px 16px 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: linear-gradient(180deg, rgba(22, 33, 46, .99), rgba(13, 21, 30, .99)); box-shadow: 0 22px 60px rgba(0,0,0,.65); }
 .qty-card h3 { margin: 0 32px 10px 0; font-size: 16px; color: #f4f8fc; letter-spacing: .5px; }
 .qty-close { position: absolute; top: 8px; right: 8px; }
 .qty-item-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 10px; border-radius: 9px; background: rgba(255,255,255,.035); border: 1px solid var(--line); }
 .qty-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .qty-item-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .qty-item-meta strong { font-size: 14px; color: #e8f1fa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qty-input-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-.qty-input-row .btn { flex: 0 0 auto; min-width: 44px; padding-left: 6px; padding-right: 6px; }
+.qty-input-row { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.qty-input-row .btn { flex: 0 0 auto; min-width: 40px; padding-left: 5px; padding-right: 5px; }
 .qty-input-row input { flex: 1 1 auto; min-width: 0; width: 100%; height: 36px; text-align: center; font-size: 18px; font-weight: 700; color: #fff; background: rgba(7, 12, 18, .85); border: 1px solid var(--line-strong); border-radius: 8px; -moz-appearance: textfield; }
 .qty-input-row input::-webkit-outer-spin-button, .qty-input-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.qty-quick-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-.qty-quick-row .btn { flex: 1 1 auto; }
 .qty-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .qty-actions .btn { min-width: 84px; }
 body.mobile-ui .qty-dialog { padding: 8px; }
-body.mobile-ui .qty-card { width: min(360px, 100%); padding: 12px 12px 10px; }
+body.mobile-ui .qty-card { width: min(430px, 100%); padding: 12px 12px 10px; }
 body.mobile-ui .qty-card h3 { margin-bottom: 8px; font-size: 15px; }
 body.mobile-ui .qty-item-row { padding: 6px 8px; margin-bottom: 8px; }
-body.mobile-ui .qty-input-row { margin-bottom: 6px; }
+body.mobile-ui .qty-input-row { margin-bottom: 10px; }
 body.mobile-ui .qty-input-row input { height: 32px; font-size: 16px; }
-body.mobile-ui .qty-quick-row { margin-bottom: 9px; }
 body.mobile-ui .qty-actions .btn { min-width: 74px; }
 
 /* 20261222-fix37：手机端任务追踪浮窗加宽并放开高度，标题不再挤压换行，卡片下半部分可完整查看/滚动 */
@@ -1021,6 +1031,25 @@ body.mobile-ui #questTracker .task-reward { font-size: 9px; gap: 3px; }
 body.mobile-ui #questTracker .task-reward .inv-chip canvas { width: 15px; height: 15px; }
 body.mobile-ui #questTracker .quest-actions { gap: 4px; }
 body.mobile-ui #questTracker .quest-actions .btn { min-height: 24px; padding: 2px 6px; font-size: 9px; }
+/* 20261222-fix39：精简任务追踪浮窗：任务名 + 状态/进度 + 进度条 + 部件进度，摘要行在手机端隐藏 */
+body.mobile-ui #questTrackerSummary { display: none; }
+body.mobile-ui #questTracker .tracker-head { border-bottom: 1px solid rgba(255,255,255,.05); }
+body.mobile-ui #questTrackerBody { padding: 5px 6px 6px; gap: 4px; }
+body.mobile-ui #questTracker .quest-card { padding: 5px 7px; gap: 3px; border-radius: 7px; }
+body.mobile-ui #questTracker .quest-card-head { gap: 4px; }
+body.mobile-ui #questTracker .quest-card-head strong { flex: 1 1 auto; min-width: 0; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.mobile-ui #questTracker .quest-head-meta { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+body.mobile-ui #questTracker .quest-head-meta .quest-badge { font-size: 8px; padding: 0 4px; line-height: 1.45; }
+body.mobile-ui #questTracker .task-prog-num { font-size: 8.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+body.mobile-ui #questTracker .progress-line { height: 4px; border-radius: 99px; }
+body.mobile-ui #questTracker .quest-parts { gap: 2px 3px; font-size: 8.5px; line-height: 1.35; }
+body.mobile-ui #questTracker .quest-part { padding: 0 3px; border-radius: 4px; }
+body.mobile-ui #questTracker .quest-part canvas { width: 11px; height: 11px; }
+body.mobile-ui #questTracker .tracker-track-row { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px; }
+body.mobile-ui #questTracker .tracker-track-btn { min-height: 20px; padding: 1px 7px; font-size: 8.5px; border-radius: 5px; border: 1px solid rgba(235,100,100,.55); background: rgba(220,70,70,.16); color: #ffb3b3; cursor: pointer; }
+body.mobile-ui #questTracker.collapsed { display: flex; }
+body.mobile-ui #questTracker.collapsed #questTrackerSummary { display: block; }
+body.mobile-ui #questTracker.collapsed #questTrackerSummary { padding: 4px 7px; font-size: 9.5px; }
 
 /* 20261222-fix38：P0 任务追踪抽屉 + P2 移动端 HUD 三档自适应 */
 #questTracker .tracker-toggle { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -1031,6 +1060,8 @@ body.mobile-ui #questTracker .quest-actions .btn { min-height: 24px; padding: 2p
 #questTracker.collapsed #questTrackerBody { display: none; }
 #questTracker:not(.collapsed) #questTrackerBody { display: flex; }
 #questTracker .tracker-head-actions { flex: 0 0 auto; }
+#questTracker .tracker-track-row { display: flex; align-items: center; justify-content: flex-end; }
+#questTracker .tracker-track-btn { min-height: 22px; padding: 2px 8px; font-size: 10px; border-radius: 5px; border: 1px solid rgba(235,100,100,.55); background: rgba(220,70,70,.16); color: #ffb3b3; cursor: pointer; }
 
 body.mobile-ui #rightDock { bottom: var(--tracker-dock-bottom, 92px); }
 body.mobile-ui #questTracker { max-height: var(--tracker-avail-h, calc(100vh - 120px)); }
@@ -1156,7 +1187,220 @@ body.mobile-ui.hud-minimal.touch-mode #rightDock.storage-wide {
 }
 body.mobile-ui #rightDock.storage-wide > #inspector { flex: 1 1 auto; width: 100%; max-width: none; height: 100%; max-height: none; min-height: 0; margin: 0; border: 0; border-radius: 0; background: #0c151f; box-shadow: none; overflow: hidden; }
 body.mobile-ui #rightDock.storage-wide #inspectorBody { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-body.mobile-ui #rightDock.storage-wide #inspectorBody { display: flex; flex-direction: column; gap: 8px; }
+body.mobile-ui #rightDock.storage-wide #inspectorBody { position: relative; display: flex; flex-direction: column; gap: 6px; scrollbar-width: none; -ms-overflow-style: none; }
+body.mobile-ui #rightDock.storage-wide #inspectorBody::-webkit-scrollbar { display: none; width: 0; height: 0; }
 body.mobile-ui #rightDock.storage-wide #inspectorBody > .storage-transfer { order: -1; flex: 0 0 auto; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace #inspectorBody > .storage-transfer { order: 0; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-boiler #inspectorBody > .storage-transfer { order: 0; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-tombstone #inspectorBody > .storage-transfer { order: 0; flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-tombstone .storage-transfer-grid.inv-transfer-grid { flex: 1 1 auto; min-height: 0; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-tombstone .tomb-overview { gap: 8px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-tombstone .tomb-actions { margin-left: auto; flex-wrap: nowrap; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-tombstone .tomb-actions .btn { min-height: 24px; padding: 2px 8px; font-size: 10px; white-space: nowrap; }
+body.mobile-ui #rightDock.storage-wide .insp-overview canvas { width: 30px !important; height: 30px !important; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace .insp-machine { gap: 3px; padding-top: 4px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace .insp-machine .insp-field select { min-height: 26px; height: 26px; padding: 1px 5px; font-size: 11px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace .insp-machine .insp-row { font-size: 10px; line-height: 1.1; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace .insp-machine .progress-line { height: 4px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace .insp-machine .insp-btns { display: none; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-furnace .insp-machine .btn.sm { min-height: 22px; padding: 1px 6px; font-size: 9.5px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-boiler .insp-boiler { gap: 3px; padding-top: 4px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .insp-row { font-size: 10px; line-height: 1.1; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .progress-line { height: 4px; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .insp-btns { margin-top: 0; }
+body.mobile-ui #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .btn.sm { min-height: 22px; padding: 1px 6px; font-size: 9.5px; }
 body.mobile-ui #rightDock.storage-wide .storage-transfer-grid.inv-transfer-grid { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: stretch; }
 body.mobile-ui #rightDock.storage-wide .inv-transfer-grid .transfer-grid { max-height: max(108px, calc(100dvh - 208px)); }
+
+/* 手机端 HUD 精简：左上只保留坐标、生命和弹药 */
+body.mobile-ui #topbar .brand,
+body.mobile-ui #topbar #researchPill { display: none; }
+body.mobile-ui #playerPanel,
+body.mobile-ui.hud-standard #playerPanel,
+body.mobile-ui.hud-minimal #playerPanel { top: max(8px, env(safe-area-inset-top)); }
+
+/* 手机端任务悬浮窗移到左侧（玩家面板下方），建筑检视/全屏存储仍保持原布局 */
+body.mobile-ui #rightDock:not(.storage-wide) { left: max(8px, env(safe-area-inset-left)); right: auto; top: 68px; }
+
+/* 手机端右上角功能按钮统一改为正方形 */
+body.mobile-ui .top-actions .btn { width: 28px; height: 28px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; line-height: 1; white-space: nowrap; flex: 0 0 auto; }
+body.mobile-ui.hud-standard .top-actions .btn { width: 30px; height: 30px; font-size: 10.5px; }
+body.mobile-ui.hud-minimal .top-actions .btn { width: 23px; height: 23px; font-size: 8.5px; }
+body.mobile-ui #topbar { padding-right: max(28px, env(safe-area-inset-right)); }
+
+/* 背包弹窗：只压缩高度，不压缩宽度；主页签移到弹窗外侧左边 */
+.inv-modal-side { display: none; }
+.inv-modal-side .modal-tabs { flex-direction: column; flex-wrap: nowrap; gap: 6px; margin: 0; }
+.inv-modal-side .modal-tab { width: 100%; text-align: left; white-space: nowrap; }
+.inv-content { min-width: 0; }
+#modal.inv-modal { padding: 0 8px; gap: 0; justify-content: center; }
+#modal.inv-modal .inv-modal-side { display: flex; flex-direction: column; flex: 0 0 auto; width: 62px; position: absolute; left: calc(50% - min(215px, 26vw) - 62px); top: 86px; z-index: 1; }
+body.mobile-ui .modal-card.inv-modal-compact { width: min(430px, 52vw); flex: 0 0 auto; height: 96vh; max-height: 96vh; }
+body.mobile-ui #modal.inv-modal #modalBody { display: flex; flex-direction: column; }
+body.mobile-ui #modal.inv-modal #modalBody > .inv-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+body.mobile-ui #modal.inv-modal .inv-single { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+body.mobile-ui #modal.inv-modal .inv-grid { flex: 1 1 auto; align-content: start; }
+body.mobile-ui #modal.inv-modal .craft-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 0; scrollbar-width: none; -ms-overflow-style: none; }
+body.mobile-ui #modal.inv-modal .craft-list::-webkit-scrollbar { display: none; }
+body.mobile-ui #modal.inv-modal #modalBody { scrollbar-width: none; -ms-overflow-style: none; }
+body.mobile-ui #modal.inv-modal #modalBody::-webkit-scrollbar { display: none; }
+body.mobile-ui #modal.inv-modal .inv-modal-side .modal-tab { padding: 4px 7px; font-size: 10px; min-height: 26px; }
+
+/* 任务弹窗精简：去掉重复描述/进度条，压缩卡片并隐藏滚动条 */
+body.mobile-ui .modal-card.task-modal #modalBody { padding: 5px 7px 7px; scrollbar-width: none; -ms-overflow-style: none; }
+body.mobile-ui .modal-card.task-modal #modalBody::-webkit-scrollbar { display: none; }
+body.mobile-ui .modal-card.task-modal .task-legend { margin-bottom: 4px; }
+body.mobile-ui .modal-card.task-modal .task-card { padding: 5px 8px; gap: 3px; }
+body.mobile-ui .modal-card.task-modal .task-card-head h4 { font-size: 12px; }
+body.mobile-ui .modal-card.task-modal .task-goal-text { font-size: 10px; line-height: 1.35; }
+body.mobile-ui .modal-card.task-modal .quest-parts,
+body.mobile-ui .modal-card.task-modal .task-parts { gap: 2px 3px; font-size: 9px; line-height: 1.35; }
+body.mobile-ui .modal-card.task-modal .quest-part { padding: 0 4px; border-radius: 4px; }
+body.mobile-ui .modal-card.task-modal .task-reward { gap: 3px; font-size: 9.5px; margin-top: 0; }
+body.mobile-ui .modal-card.task-modal .task-reward-label { font-size: 9.5px; letter-spacing: .5px; }
+body.mobile-ui .modal-card.task-modal .task-reward .inv-chip { padding: 0 4px; }
+body.mobile-ui .modal-card.task-modal .task-btn-row { margin-top: 1px; padding-top: 0; gap: 4px; }
+body.mobile-ui .modal-card.task-modal .task-btn-row .btn { min-height: 22px; padding: 2px 7px; font-size: 9.5px; }
+
+/* 任务弹窗：单列，一行只显示一个任务 */
+body.mobile-ui .modal-card.task-modal .task-list { grid-template-columns: 1fr; }
+
+/* 任务弹窗：收窄面板宽度，保持单列且卡片宽度不被拉长 */
+body.mobile-ui .modal-card.task-modal { width: min(430px, 52vw); max-width: 430px; }
+
+/* 手机端 HUD：恢复房间信息和污染/时间/火箭状态条 */
+body.mobile-ui #topbar .brand { display: flex; min-width: 0; margin-left: 148px; }
+body.mobile-ui.hud-standard #topbar .brand { margin-left: 174px; }
+body.mobile-ui.hud-minimal #topbar .brand { margin-left: 120px; }
+body.mobile-ui #topbar .brand .brand-mark,
+body.mobile-ui #topbar .brand .brand-text strong { display: none; }
+body.mobile-ui #topbar .brand-text span { display: block; max-width: 168px; padding: 3px 7px; border: 1px solid var(--line); border-radius: 6px; background: rgba(24, 36, 49, .78); color: var(--muted); font-size: 10px; line-height: 1.2; }
+body.mobile-ui #worldPills { display: flex; gap: 4px; }
+body.mobile-ui #worldPills .pill { height: 22px; padding: 0 6px; border-radius: 6px; background: rgba(24, 36, 49, .78); font-size: 10px; gap: 3px; }
+body.mobile-ui #worldPills .pill-label { font-size: 9.5px; }
+body.mobile-ui.hud-minimal #worldPills { display: flex; gap: 2px; }
+body.mobile-ui.hud-minimal #worldPills .pill { height: 19px; padding: 0 4px; border-radius: 4px; font-size: 8.5px; gap: 2px; }
+body.mobile-ui.hud-minimal #worldPills .pill-label { font-size: 8px; }
+body.mobile-ui.hud-minimal #topbar .brand-text span { max-width: 108px; padding: 2px 5px; font-size: 8.5px; }
+
+
+/* 桌面端同步手游精简样式（主界面 HUD 保持原样） */
+body:not(.mobile-ui) .lobby-inner { max-width: 1080px; padding: 24px 24px 30px; }
+body:not(.mobile-ui) .lobby-head { margin-bottom: 14px; }
+body:not(.mobile-ui) .logo-big { gap: 12px; }
+body:not(.mobile-ui) .logo-mark { width: 46px; height: 46px; border-radius: 12px; font-size: 18px; }
+body:not(.mobile-ui) .logo-big h1 { margin: 0; font-size: 26px; letter-spacing: 2px; }
+body:not(.mobile-ui) .logo-big p { display: none; }
+body:not(.mobile-ui) .online-badge { padding: 5px 10px; font-size: 11px; }
+body:not(.mobile-ui) .lobby-grid { grid-template-columns: 1.16fr .84fr; gap: 12px; align-items: start; }
+body:not(.mobile-ui) .card { padding: 14px 16px; border-radius: 12px; }
+body:not(.mobile-ui) .name-row { gap: 8px; margin-bottom: 8px; }
+body:not(.mobile-ui) .name-row .small { display: none; }
+body:not(.mobile-ui) #saveList { max-height: 132px; gap: 6px; margin-bottom: 8px; min-height: 64px; }
+body:not(.mobile-ui) .save-item { padding: 7px 9px; gap: 8px; border-radius: 9px; }
+body:not(.mobile-ui) .save-icon { width: 30px; height: 30px; font-size: 15px; border-radius: 7px; }
+body:not(.mobile-ui) .save-info strong { font-size: 12.5px; margin-bottom: 1px; }
+body:not(.mobile-ui) .save-meta { font-size: 10.5px; }
+body:not(.mobile-ui) .new-save-row { gap: 6px; }
+body:not(.mobile-ui) .new-save-row input { padding: 6px 8px; font-size: 12.5px; }
+body:not(.mobile-ui) .new-save-row input[type=number] { width: 110px; }
+body:not(.mobile-ui) .new-save-row select { min-width: 92px; }
+body:not(.mobile-ui) #btnNewSave { padding: 6px 11px; font-size: 12.5px; }
+body:not(.mobile-ui) .new-save .share-box { margin-top: 8px; padding: 8px 9px; border-radius: 8px; }
+body:not(.mobile-ui) .new-save > p:last-child { display: none; }
+body:not(.mobile-ui) .lobby-tip { margin-top: 8px; padding: 7px 9px; font-size: 11.5px; line-height: 1.5; }
+body:not(.mobile-ui) .join-code-row { gap: 6px; margin-bottom: 8px; }
+body:not(.mobile-ui) .lan-box { padding: 8px 9px; margin-bottom: 8px; }
+body:not(.mobile-ui) .lan-box .small { display: none; }
+body:not(.mobile-ui) .feature-list, body:not(.mobile-ui) .lobby-guide { display: none; }
+body:not(.mobile-ui) .mini-guide { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(18, 28, 39, .5); }
+body:not(.mobile-ui) .mini-guide-title { font-size: 12px; font-weight: 700; color: var(--accent-2); line-height: 1.4; }
+body:not(.mobile-ui) .mini-guide-row { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; line-height: 1.55; color: var(--muted); }
+body:not(.mobile-ui) .mini-guide-row b { flex: 0 0 34px; font-weight: 600; color: #dce8f3; }
+
+/* 桌面端背包：与手机端一致的窄面板 + 左侧外置页签 */
+body:not(.mobile-ui) .modal-card.inv-modal-compact { width: min(430px, 52vw); flex: 0 0 auto; height: 96vh; max-height: 96vh; }
+body:not(.mobile-ui) #modal.inv-modal #modalBody { display: flex; flex-direction: column; scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) #modal.inv-modal #modalBody::-webkit-scrollbar { display: none; }
+body:not(.mobile-ui) #modal.inv-modal #modalBody > .inv-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+body:not(.mobile-ui) #modal.inv-modal .inv-single { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+body:not(.mobile-ui) #modal.inv-modal .inv-grid { flex: 1 1 auto; align-content: start; }
+body:not(.mobile-ui) #modal.inv-modal .craft-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 0; scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) #modal.inv-modal .craft-list::-webkit-scrollbar { display: none; }
+body:not(.mobile-ui) #modal.inv-modal .inv-modal-side .modal-tab { padding: 4px 7px; font-size: 10px; min-height: 26px; }
+body:not(.mobile-ui) .inv-panel { padding: 6px 7px; border-radius: 8px; }
+body:not(.mobile-ui) .inv-panel h4 { margin-bottom: 5px; font-size: 11.5px; }
+body:not(.mobile-ui) .inv-toolbar { gap: 5px; margin: 3px 0 6px; }
+body:not(.mobile-ui) .inv-toolbar .sm-input { min-height: 28px; height: 28px; padding: 3px 7px; font-size: 11px; flex: 1 1 140px; min-width: 110px; }
+body:not(.mobile-ui) .inv-clear-btn { min-height: 26px; height: 26px; padding: 1px 7px; font-size: 10px; }
+body:not(.mobile-ui) .inv-filter-tabs { margin-bottom: 5px; gap: 3px; }
+body:not(.mobile-ui) .inv-filter-tabs .modal-tab { padding: 2px 7px; font-size: 9.5px; min-height: 26px; }
+body:not(.mobile-ui) .inv-subhead { margin: 5px 0 3px; font-size: 10px; }
+body:not(.mobile-ui) .inv-grid { grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); gap: 4px; max-height: none; }
+body:not(.mobile-ui) .inv-cell { gap: 4px; padding: 3px 5px; border-radius: 6px; }
+body:not(.mobile-ui) .inv-cell canvas { width: 22px; height: 22px; }
+body:not(.mobile-ui) .inv-cell .ic-name { font-size: 9.5px; }
+body:not(.mobile-ui) .inv-cell .ic-num { font-size: 11.5px; }
+body:not(.mobile-ui) .inv-actions { gap: 2px; }
+body:not(.mobile-ui) .inv-drop-btn, body:not(.mobile-ui) .mag-drop-btn { padding: 1px 4px; font-size: 9px; }
+
+/* 桌面端任务面板：单列窄面板，一行一个任务，隐藏滚动条 */
+body:not(.mobile-ui) .modal-card.task-modal { width: min(430px, 52vw); max-width: 430px; }
+body:not(.mobile-ui) .modal-card.task-modal #modalBody { padding: 5px 7px 7px; scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) .modal-card.task-modal #modalBody::-webkit-scrollbar { display: none; }
+body:not(.mobile-ui) .modal-card.task-modal .task-legend { margin-bottom: 4px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-card { padding: 5px 8px; gap: 3px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-card-head h4 { font-size: 12px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-goal-text { font-size: 10px; line-height: 1.35; }
+body:not(.mobile-ui) .modal-card.task-modal .quest-parts,
+body:not(.mobile-ui) .modal-card.task-modal .task-parts { gap: 2px 3px; font-size: 9px; line-height: 1.35; }
+body:not(.mobile-ui) .modal-card.task-modal .quest-part { padding: 0 4px; border-radius: 4px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-reward { gap: 3px; font-size: 9.5px; margin-top: 0; }
+body:not(.mobile-ui) .modal-card.task-modal .task-reward-label { font-size: 9.5px; letter-spacing: .5px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-reward .inv-chip { padding: 0 4px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-btn-row { margin-top: 1px; padding-top: 0; gap: 4px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-btn-row .btn { min-height: 22px; padding: 2px 7px; font-size: 9.5px; }
+body:not(.mobile-ui) .modal-card.task-modal .task-list { grid-template-columns: 1fr; }
+
+/* 桌面端科技树：右侧详情 236px，隐藏原生滚动条 */
+body:not(.mobile-ui) .tech-tree-wrap { scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) .tech-tree-wrap::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body:not(.mobile-ui) .tech-detail { flex: 0 0 236px; width: 236px; max-height: none; min-height: 0; padding: 6px 8px; gap: 5px; border-width: 1px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) .tech-detail::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body:not(.mobile-ui) .tech-detail-head h3 { font-size: 13px; }
+body:not(.mobile-ui) .tech-detail .tech-desc { font-size: 11px; line-height: 1.45; }
+body:not(.mobile-ui) .tech-detail-block { padding-top: 5px; }
+body:not(.mobile-ui) .tech-detail-label { font-size: 10px; margin-bottom: 3px; }
+
+/* 桌面端工作方块检视：同步为全屏内嵌背包存取 */
+body:not(.mobile-ui).storage-panel-open #hud > :not(#rightDock) { visibility: hidden; }
+body:not(.mobile-ui) #rightDock.storage-wide { position: fixed; inset: 0; left: 0; right: 0; top: 0; bottom: 0; width: 100vw; max-width: none; min-width: 0; max-height: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; border: 0; border-radius: 0; background: #0c151f; box-shadow: none; z-index: 60; gap: 0; transform: none; display: flex; }
+body:not(.mobile-ui) #rightDock.storage-wide #questTracker { display: none; }
+body:not(.mobile-ui) #rightDock.storage-wide > #inspector { flex: 1 1 auto; width: 100%; max-width: none; height: 100%; max-height: none; min-height: 0; margin: 0; border: 0; border-radius: 0; background: #0c151f; box-shadow: none; overflow: hidden; }
+body:not(.mobile-ui) #rightDock.storage-wide .inspector-head { flex: 0 0 auto; align-items: center; min-height: 42px; padding: 6px 12px; }
+body:not(.mobile-ui) #rightDock.storage-wide .inspector-head h3 { font-size: 13px; margin-top: 1px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspectorClose { width: 30px; height: 30px; border-radius: 6px; font-size: 20px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspectorBody { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1120px; margin: 0 auto; padding: 8px 12px 12px; overflow: auto; gap: 8px; position: relative; display: flex; flex-direction: column; scrollbar-width: none; -ms-overflow-style: none; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspectorBody::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspectorBody > .storage-transfer { order: -1; flex: 0 0 auto; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace #inspectorBody > .storage-transfer { order: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler #inspectorBody > .storage-transfer { order: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone #inspectorBody > .storage-transfer { order: 0; flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .storage-transfer-grid.inv-transfer-grid { flex: 1 1 auto; min-height: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .tomb-overview { gap: 8px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .tomb-actions { margin-left: auto; flex-wrap: nowrap; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-tombstone .tomb-actions .btn { min-height: 24px; padding: 2px 8px; font-size: 10px; white-space: nowrap; }
+body:not(.mobile-ui) #rightDock.storage-wide .insp-overview canvas { width: 30px !important; height: 30px !important; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace .insp-machine { gap: 3px; padding-top: 4px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace .insp-machine .insp-field select { min-height: 26px; height: 26px; padding: 1px 5px; font-size: 11px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace .insp-machine .insp-row { font-size: 10px; line-height: 1.1; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace .insp-machine .progress-line { height: 4px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace .insp-machine .insp-btns { display: none; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-furnace .insp-machine .btn.sm { min-height: 22px; padding: 1px 6px; font-size: 9.5px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boiler { gap: 3px; padding-top: 4px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .insp-row { font-size: 10px; line-height: 1.1; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .progress-line { height: 4px; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .insp-btns { margin-top: 0; }
+body:not(.mobile-ui) #rightDock.storage-wide #inspector.storage-boiler .insp-boiler .btn.sm { min-height: 22px; padding: 1px 6px; font-size: 9.5px; }
+body:not(.mobile-ui) #rightDock.storage-wide .storage-transfer-grid.inv-transfer-grid { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: stretch; }
+body:not(.mobile-ui) #rightDock.storage-wide .inv-transfer-grid .transfer-grid { max-height: max(108px, calc(100dvh - 208px)); }
