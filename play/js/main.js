@@ -4138,16 +4138,39 @@ function showForceUpdateOverlay(currentVersion, latestVersion, note) {
     card.innerHTML = '<div style="font-size:20px;font-weight:700;margin-bottom:8px;">发现新版本</div>'
       + '<div id="forceUpdateMsg" style="font-size:14px;line-height:1.65;color:#b8c7dc;margin-bottom:16px;"></div>'
       + '<button id="forceUpdateBtn" type="button" style="width:100%;padding:13px 16px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:16px;font-weight:700;cursor:pointer;">立即更新</button>'
-      + '<div style="margin-top:10px;font-size:12px;color:#7f92aa;">更新完成前无法进入游戏</div>';
+      + '<div id="forceUpdateStatus" style="margin-top:10px;font-size:12px;color:#7f92aa;">更新完成前无法进入游戏</div>';
     ov.appendChild(card);
     document.body.appendChild(ov);
   }
   const msg = document.getElementById('forceUpdateMsg');
   if (msg) msg.textContent = `当前版本 ${currentVersion} 已过时，最新版本为 ${latestVersion}。${note ? '更新内容：' + note + '。' : ''}请点击下方按钮更新后再开始游戏。`;
   const btn = document.getElementById('forceUpdateBtn');
+  const statusEl = document.getElementById('forceUpdateStatus');
+  window.__sfOnUpdateStatus = (stage, text) => {
+    const b = document.getElementById('forceUpdateBtn');
+    const s = document.getElementById('forceUpdateStatus');
+    if (s && text) s.textContent = text;
+    if (!b) return;
+    if (stage === 'error') { b.disabled = false; b.textContent = '重新下载更新'; }
+    else if (stage === 'downloading') { b.disabled = true; b.textContent = '正在下载更新…'; }
+    else if (stage === 'permission') { b.disabled = true; b.textContent = '等待安装权限…'; }
+    else if (stage === 'installing') { b.disabled = true; b.textContent = '等待安装…'; }
+  };
   if (btn) btn.addEventListener('click', async () => {
     btn.disabled = true;
     btn.textContent = '正在更新…';
+    const nativeBridge = window.sfNative;
+    if (nativeBridge && typeof nativeBridge.startApkUpdate === 'function') {
+      try {
+        nativeBridge.startApkUpdate(latestVersion);
+        return;
+      } catch (e) {
+        if (statusEl) statusEl.textContent = '调起安装器失败，正在尝试重新加载…';
+        btn.disabled = false;
+        btn.textContent = '重新下载更新';
+        return;
+      }
+    }
     try { if (window.caches) { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); } } catch (e) { /* 清理缓存失败不影响刷新 */ }
     hardReloadForUpdate(latestVersion);
   });
