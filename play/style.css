@@ -1108,3 +1108,17 @@ body.mobile-ui.hud-minimal #toasts { top: 30px; }
   .share-preview-box { padding: 11px; }
   .help-card textarea.sm-input { font-size: 11px; }
 }
+
+/* —— 检视器建筑存储（storage-single）：单列铺满，不横向滚动、不拖拽，取出按钮常显 —— */
+.storage-transfer-grid.storage-single { grid-template-columns: minmax(0, 1fr); }
+.storage-single .transfer-grid { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.storage-single .transfer-item { cursor: default; touch-action: pan-y; }
+.storage-single .transfer-item .ti-name { font-size: 11px; }
+.storage-single .transfer-item .btn.xs { font-size: 10px; padding: 2px 7px; }
+body.mobile-ui .storage-transfer-grid.storage-single { grid-template-columns: minmax(0, 1fr); }
+body.mobile-ui .storage-single .storage-pane { padding: 5px 6px; }
+body.mobile-ui .storage-single .transfer-grid { grid-template-columns: minmax(0, 1fr); max-height: 132px; gap: 4px; }
+body.mobile-ui .storage-single .transfer-item { padding: 4px 6px; gap: 5px; border-radius: 6px; }
+body.mobile-ui .storage-single .transfer-item .ti-name { font-size: 10.5px; }
+body.mobile-ui .storage-single .transfer-item .ti-count { font-size: 10px; }
+body.mobile-ui .storage-single .transfer-item .btn.xs { font-size: 10px; padding: 2px 7px; border-radius: 5px; }

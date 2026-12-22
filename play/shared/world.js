@@ -1187,7 +1187,7 @@ export function initEntityState(state, e, opts = {}) {
   if (def.moduleSlots && !Array.isArray(e.modules)) e.modules = [];
   if (def.inserter) {
     e.held = null; e.timer = 0; e.working = false; e.sat = 1;
-    if (def.inserter.fuel) { e.fuel = 0; e.fuelMax = def.inserter.energy * 20; }
+    if (def.inserter.fuel) { e.fuel = e.fuel || 0; e.fuelMax = e.fuelMax || def.inserter.energy * 20; }
     e.condSignal = e.condSignal || ''; e.condOp = e.condOp || '>'; e.condValue = e.condValue ?? 0;
   }
   if (def.chest) e.inv = e.inv || {};

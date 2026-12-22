@@ -40,7 +40,12 @@ export class Renderer {
     this.fogCanvas = null;
     this.fogCtx = null;
     this.fogImg = null;
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    // 手机/平板 WebView 显存较紧：限制主画布像素比与地形分块缓存数量，避免长时间游玩后闪退
+    this.isMobile = (typeof window !== 'undefined') && (
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+      Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 900
+    );
+    this.dpr = Math.min(this.isMobile ? 1.25 : 2, window.devicePixelRatio || 1);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -50,42 +55,62 @@ export class Renderer {
     c.height = Math.floor(window.innerHeight * this.dpr);
     c.style.width = window.innerWidth + 'px'; c.style.height = window.innerHeight + 'px';
   }
+  maxChunks() {
+    if (this.lowQuality) return this.isMobile ? 8 : 16;
+    return this.isMobile ? 12 : 24;
+  }
+  chunkScale() {
+    if (this.lowQuality) return this.isMobile ? 0.55 : 0.7;
+    return this.isMobile ? 0.75 : 1;
+  }
+  dropChunk(key) {
+    const c = this.mapChunks.get(key);
+    if (c) { try { c.width = 0; c.height = 0; } catch (e) { /* ignore */ } }
+    this.mapChunks.delete(key);
+  }
   // ── 地形分块缓存 ─────────────────────────────────────────
   buildMap() {
     const st = this.game.state;
     if (!st?.map) return;
-    this.mapChunks.clear();
+    for (const k of [...this.mapChunks.keys()]) this.dropChunk(k);
     this.mapBuilt = true;
   }
   chunkKey(x, y) { return Math.floor(x / CHUNK_TILES) + ',' + Math.floor(y / CHUNK_TILES); }
   getChunk(cx, cy) {
     const key = cx + ',' + cy;
+    const scale = this.chunkScale();
     let c = this.mapChunks.get(key);
+    if (c && Math.abs((c._chunkScale || 1) - scale) > 0.001) { this.dropChunk(key); c = null; }
     if (c) { this.mapChunks.delete(key); this.mapChunks.set(key, c); return c; }
+    const cw = Math.max(1, Math.round(CHUNK_PX * scale)), ch = Math.max(1, Math.round(CHUNK_PX * scale));
     c = document.createElement('canvas');
-    c.width = CHUNK_PX; c.height = CHUNK_PX;
+    c.width = cw; c.height = ch;
+    c._chunkScale = scale;
     const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
     const x0 = cx * CHUNK_TILES, y0 = cy * CHUNK_TILES;
     ctx.translate(-x0 * MAP_PX, -y0 * MAP_PX);
     for (let y = y0; y < Math.min(H, y0 + CHUNK_TILES); y++) {
       for (let x = x0; x < Math.min(W, x0 + CHUNK_TILES); x++) this.drawMapTile(ctx, x, y);
     }
     this.mapChunks.set(key, c);
-    while (this.mapChunks.size > MAX_CHUNKS) {
+    while (this.mapChunks.size > this.maxChunks()) {
       const oldest = this.mapChunks.keys().next().value;
-      this.mapChunks.delete(oldest);
+      this.dropChunk(oldest);
     }
     return c;
   }
   updateMapTile(x, y) {
     if (!this.mapBuilt || !this.game.state?.map) return;
-    this.mapChunks.delete(this.chunkKey(x, y));
+    this.dropChunk(this.chunkKey(x, y));
   }
   // ── 探索迷雾（1 像素 = 1 格，绘制时最近邻放大成黑色迷雾）──
   buildFog() {
     const st = this.game.state;
     if (!st) { this.fogReady = false; return; }
     if (!Array.isArray(st.fog) || st.fog.length !== W * H) st.fog = new Array(W * H).fill(0);
+    if (this.fogCanvas) { try { this.fogCanvas.width = 0; this.fogCanvas.height = 0; } catch (e) { /* ignore */ } }
+    this.fogImg = null;
     this.fogCanvas = document.createElement('canvas');
     this.fogCanvas.width = W; this.fogCanvas.height = H;
     this.fogCtx = this.fogCanvas.getContext('2d');
@@ -358,7 +383,8 @@ export class Renderer {
         const chunk = this.getChunk(cx, cy);
         const tx = cx * CHUNK_TILES, ty = cy * CHUNK_TILES;
         const tw = Math.min(CHUNK_TILES, W - tx), th = Math.min(CHUNK_TILES, H - ty);
-        ctx.drawImage(chunk, 0, 0, tw * MAP_PX, th * MAP_PX, tx, ty, tw, th);
+        const cs = chunk._chunkScale || 1;
+        ctx.drawImage(chunk, 0, 0, tw * MAP_PX * cs, th * MAP_PX * cs, tx, ty, tw, th);
       }
     }
     // 地图外景物/边界
@@ -1708,6 +1734,7 @@ export class Renderer {
   ensureMiniMap(st) {
     const miniKey = st.seed + ':' + (st.preset || 'standard') + ':' + W + 'x' + H;
     if (this._miniMap && this._miniSeed === miniKey) return;
+    if (this._miniMap) { try { this._miniMap.width = 0; this._miniMap.height = 0; } catch (e) { /* ignore */ } }
     this._miniMap = document.createElement('canvas'); this._miniMap.width = W; this._miniMap.height = H;
     const mc = this._miniMap.getContext('2d'); const img = mc.createImageData(W, H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {

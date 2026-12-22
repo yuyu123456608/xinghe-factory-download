@@ -8,6 +8,7 @@ import { sanitizeShareCode, isValidShareCode, uploadShareCode, downloadShareCode
 import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } from '../shared/equipment.js';
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
+import { decodeMapPack } from './map-pack.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -236,8 +237,47 @@ function handleMessage(msg) {
     case 'pong': break;
   }
 }
-function applyMapChunk(c) {
-  if (!G.state || !c) return;
+function finishMapSync() {
+  if (!G.state) return;
+  G.mapSyncProgress = 1;
+  rebuildTileMap();
+  if (G.renderer) { G.renderer._miniSeed = null; G.renderer.buildMap(); G.renderer.buildFog(); }
+  const lp = localPlayer();
+  if (lp && !G.localPos) { G.localPos = { x: lp.x, y: lp.y }; G.camera.x = lp.x; G.camera.y = lp.y; }
+  updateHud(true);
+  toast('地图加载完成', 'good');
+}
+async function applyMapChunk(c) {
+  if (!c) return;
+  if (!G.state) {
+    // 极端情况下地图分片早于 joined 到达，先缓存，等世界状态就绪后按到达顺序补应用
+    if (!Array.isArray(G._pendingMapChunks)) G._pendingMapChunks = [];
+    G._pendingMapChunks.push(c);
+    return;
+  }
+  if (c.compact) {
+    if (c.index === 0 || !Array.isArray(G._mapPackParts)) { G._mapPackParts = []; G._mapPackGz = !!c.gz; }
+    G._mapPackParts[c.index] = c.data || '';
+    G.mapSyncProgress = c.total ? (c.index + 1) / c.total : 0;
+    if (!c.done) return;
+    const parts = G._mapPackParts; G._mapPackParts = null;
+    try {
+      const res = await decodeMapPack(parts.join(''), G._mapPackGz, W, H);
+      if (!G.state) return;
+      G.state.map = {
+        terrain: Array.from(res.terrain),
+        ore: Array.from(res.ore),
+        oreAmt: Array.from(res.oreAmt)
+      };
+      G.state.fog = Array.from(res.fog);
+      finishMapSync();
+    } catch (e) {
+      console.error('[地图] 整包解压失败', e);
+      G.mapSyncProgress = 0;
+      toast('地图解压失败，请重新加入房间', 'bad');
+    }
+    return;
+  }
   if (!G.state.map) G.state.map = { terrain: new Array(W * H).fill(0), ore: new Array(W * H).fill(0), oreAmt: new Array(W * H).fill(0) };
   if (!Array.isArray(G.state.fog) || G.state.fog.length !== W * H) G.state.fog = new Array(W * H).fill(0);
   const m = G.state.map, cw = c.w, ch = c.h;
@@ -252,17 +292,8 @@ function applyMapChunk(c) {
       if (c.fog) G.state.fog[di] = c.fog[si];
     }
   }
-  if (c.done) {
-    G.mapSyncProgress = 1;
-    rebuildTileMap();
-    if (G.renderer) { G.renderer._miniSeed = null; G.renderer.buildMap(); G.renderer.buildFog(); }
-    const lp = localPlayer();
-    if (lp && !G.localPos) { G.localPos = { x: lp.x, y: lp.y }; G.camera.x = lp.x; G.camera.y = lp.y; }
-    updateHud(true);
-    toast('地图分块加载完成', 'good');
-  } else {
-    G.mapSyncProgress = c.total ? (c.index + 1) / c.total : 0;
-  }
+  if (c.done) finishMapSync();
+  else G.mapSyncProgress = c.total ? (c.index + 1) / c.total : 0;
 }
 function onJoined(msg) {
   const reconnecting = !!G._reconnecting || G.reconnectTries > 0;
@@ -277,6 +308,13 @@ function onJoined(msg) {
   G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
   G.state = msg.state;
   rebuildTileMap();
+  {
+    const pending = G._pendingMapChunks;
+    G._pendingMapChunks = null;
+    if (Array.isArray(pending) && pending.length) {
+      (async () => { for (const c of pending) { await applyMapChunk(c); } })();
+    }
+  }
   const p = localPlayer();
   if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; }
   G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null; G.pointerOverUi = false;
@@ -2835,7 +2873,9 @@ function openQuantityDialog({ title = '选择数量', item = '', max = 1, confir
     // 默认选中全部数量，想全部丢出/存入可直接确认，想改数量直接输入或点快捷按钮
     input.value = String(n);
     updateQuantityDialogPreview();
-    setTimeout(() => { try { input.focus(); input.select(); } catch (e) { /* ignore */ } }, 30);
+    // 触屏设备不自动聚焦输入框：一打开就弹软键盘会把弹窗顶走，数字只从快捷按钮改
+    const touchInput = (navigator.maxTouchPoints || 0) > 0 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    if (!touchInput) setTimeout(() => { try { input.focus(); input.select(); } catch (e) { /* ignore */ } }, 30);
   });
 }
 function initQuantityDialog() {
@@ -3707,7 +3747,11 @@ function initModalEvents() {
       const q = e.target.value === 'low' ? 'low' : 'high';
       localStorage.setItem('sf_quality', q);
       G.quality = q;
-      if (G.renderer) G.renderer.lowQuality = q === 'low';
+      if (G.renderer) {
+        G.renderer.lowQuality = q === 'low';
+        // 切到低画质后清空旧清晰度地形缓存，按新比例重建并释放显存
+        G.renderer.buildMap();
+      }
       toast(q === 'low' ? '已切换到低画质：关闭烟雾与动画' : '已切换到高画质：完整动画', 'good');
     }
       if (e.target.matches && e.target.matches('select, input[type=checkbox], input[type=radio], input[type=range]')) {
@@ -3902,6 +3946,7 @@ if (new URLSearchParams(location.search).has('test')) {
     get state() { return G.state; }, get localPos() { return G.localPos; }, get localFace() { return G.localFace; },
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
+    get mapProgress() { return G.mapSyncProgress; }, get renderer() { return G.renderer; },
     get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, act: a => action(a), inspect: id => selectInspector(id)
   };
 }

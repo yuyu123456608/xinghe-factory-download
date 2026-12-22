@@ -7,6 +7,8 @@ import {
   ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave, refreshCreativeState
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
+import { writeFuelBackup, readFuelBackup, applyFuelBackup, clearFuelBackupIfCovered } from './save-recovery.js';
+import { encodeMapPack, slicePack } from './map-pack.js';
 
 const PEER_PREFIX = 'xhfactory-p2p-v1-';
 const CLIENT_PREFIX = 'xhfactory-client-v1-';
@@ -189,9 +191,11 @@ class MqttBridge {
     } catch (e) { return false; }
   }
   close() {
-    this.closed = true; this.alive = false; clearInterval(this.pingTimer);
-    try { if (this.ws) this.ws.close(); } catch (e) { /* ignore */ }
-    this.ws = null;
+    this.closed = true; const wasAlive = this.alive; this.alive = false; clearInterval(this.pingTimer);
+    const ws = this.ws; this.ws = null;
+    // 发送 MQTT DISCONNECT 正常下线，否则 Broker 会把“关闭竞速中的备用桥”误当成异常断线并广播遗嘱 leave-room
+    try { if (ws && wasAlive && ws.readyState === 1) ws.send(new Uint8Array([0xE0, 0x00])); } catch (e) { /* ignore */ }
+    try { if (ws) ws.close(); } catch (e) { /* ignore */ }
   }
 }
 
@@ -350,6 +354,7 @@ function writeLocalSave(state) {
       try { const gz = await gzipTextToB64(text); if (gz) payload = LOCAL_GZ_PREFIX + gz; } catch (e) { /* 保持明文 */ }
     }
     await idbPut(id, payload);
+    clearFuelBackupIfCovered(null, id, copy.updatedAt);
   });
   saveChain = task.catch(() => {});
   return task;
@@ -374,8 +379,11 @@ async function loadLocalSave(id) {
   data.players = data.players || {};
   for (const pid in data.players) { data.players[pid].online = false; ensurePlayerMagazines(data.players[pid]); }
   data.saveId = id;
+  // 上一次退出/关闭时若 IndexedDB 异步写入被系统中断，用同步写入的燃料与背包备份补回最新进度
+  const recovered = applyFuelBackup(data, readFuelBackup(null, id));
   rebuildTileMap(data);
   if (data.creative) refreshCreativeState(data);
+  if (recovered) await writeLocalSave(data).catch(() => {});
   return data;
 }
 export async function readLocalSaveForShare(id) {
@@ -489,6 +497,18 @@ function claimPlayer(room, clientId, name, clientKey = '') {
     const offlineSameName = Object.values(state.players).find(pl => pl.name === base && !pl.online);
     if (offlineSameName && !keyOwnerActive) p = offlineSameName;
   }
+  if (!p) {
+    // 手机闪退/杀进程后立刻重开：旧连接还没来得及断开，但心跳已经停了，
+    // 复用同名旧角色并踢掉失联连接，避免世界里留下不会动的旧人物和新人物并存。
+    const staleSameName = Object.values(state.players).find(pl => {
+      if (!pl || pl.name !== base || !pl.online) return false;
+      const cl = room.clients?.get(pl.id);
+      if (!cl && room.clients?.has(pl.id)) return true;
+      if (cl) return Date.now() - (cl.lastSeen || 0) > 5000;
+      return false;
+    });
+    if (staleSameName) p = staleSameName;
+  }
   if (p) {
     const oldId = p.id;
     delete state.players[oldId];
@@ -553,10 +573,31 @@ export class P2PTransport {
       window.addEventListener('pagehide', onHide);
       window.addEventListener('beforeunload', onHide);
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'hidden') return;
+        if (this.role === 'host' && this.room) {
+          this._noteFuelBackup(this.room, true);
+          writeLocalSave(this.room.state).catch(() => {});
+        }
+      });
+    }
+  }
+  _noteFuelBackup(room, force = false) {
+    if (!room || !room.state) return;
+    const now = Date.now();
+    if (!force && now - (room.lastFuelBackupAt || 0) < 1000) return;
+    room.lastFuelBackupAt = now;
+    const backup = writeFuelBackup(null, room.state, now);
+    if (backup) room.lastFuelBackupSig = JSON.stringify(backup);
   }
   leaveOnPageHide() {
     try {
-      if (this.role === 'host' && this.room) { writeLocalSave(this.room.state); return; }
+      if (this.role === 'host' && this.room) {
+        this._noteFuelBackup(this.room, true);
+        writeLocalSave(this.room.state);
+        return;
+      }
       if (this.role !== 'client') return;
       if (this.relayMode && this._relayBridge) {
         this._relayBridge.publish(JSON.stringify({ from: this._relayCid, payload: { t: 'leave-room' } }));
@@ -764,6 +805,11 @@ export class P2PTransport {
   }
   async _relayHostSendPayload(room, to, payload) {
     if (!room || room.closed) return;
+    // 地图整包分片已做过 gzip+base64，再包一层只会额外耗费压缩时间；直接裸发并保持分片顺序
+    if (payload && payload.t === 'map-chunk' && payload.compact) {
+      this._relayHostSendRaw(room, { from: 'host', to, payload });
+      return;
+    }
     let gz = null;
     try { gz = await gzipTextToB64(JSON.stringify(payload)); } catch (e) { gz = null; }
     if (gz) this._relayHostSendRaw(room, { from: 'host', to, gz });
@@ -830,7 +876,27 @@ export class P2PTransport {
     if (!room || room.closed || !client) return;
     const gen = (client.mapGen || 0) + 1;
     client.mapGen = gen;
-    const st = room.state, w = st.w, h = st.h, C = 48;
+    const st = room.state, w = st.w, h = st.h;
+    const fog = Array.isArray(st.fog) && st.fog.length === w * h ? st.fog : new Array(w * h).fill(0);
+    // 整张 640×640 地图打包压缩成少量 base64 分片发送，避免 196 个 JSON 分块排队几秒到几十秒
+    let packed;
+    try { packed = await encodeMapPack(st.map, fog, w, h); }
+    catch (e) { console.warn('[P2P] 地图打包失败，回退逐块发送', e); return this._sendMapChunksLegacy(room, client, sendFn, delayMs); }
+    const parts = slicePack(packed.b64);
+    const gap = Math.max(0, Math.min(8, Number(delayMs) || 0));
+    for (let i = 0; i < parts.length; i++) {
+      if (room.closed || this.room !== room || client.mapGen !== gen || !room.clients.has(client.id)) return;
+      await sendFn({
+        t: 'map-chunk', compact: true, gz: packed.gz, data: parts[i],
+        index: i, total: parts.length, done: i === parts.length - 1
+      });
+      if (gap > 0 && i < parts.length - 1) await new Promise(r => setTimeout(r, gap));
+    }
+  }
+  async _sendMapChunksLegacy(room, client, sendFn, delayMs = 12) {
+    if (!room || room.closed || !client) return;
+    const gen = client.mapGen;
+    const st = room.state, w = st.w, h = st.h, C = 64;
     const terrain = st.map.terrain, ore = st.map.ore, oreAmt = st.map.oreAmt, fog = st.fog || new Array(w * h).fill(0);
     const chunks = [];
     for (let y0 = 0; y0 < h; y0 += C) for (let x0 = 0; x0 < w; x0 += C) {
@@ -927,6 +993,8 @@ export class P2PTransport {
     try { applyAction(room.state, pid, action, events); }
     catch (e) { console.error('[P2P] 处理操作失败', e); return; }
     room.dirty = true;
+    this._noteFuelBackup(room, true);
+    if (action.type !== 'shoot' && action.type !== 'chat') room.fastSaveAt = Date.now() + 280;
     for (const ev of events) room.pendingEvents.push(ev);
   }
   _hostMove(pid, x, y, dir, face, seq) {
@@ -994,7 +1062,7 @@ export class P2PTransport {
     if (room.tickCount % 40 === 0) {
       const now = Date.now();
       for (const c of [...room.clients.values()]) {
-        if (now - (c.lastSeen || now) <= 45000) continue;
+        if (now - (c.lastSeen || now) <= 8000) continue;
         if (c.relay) this._dropRelayClient(room, c.id, true);
         else if (c.conn) this._dropRemote(room, c.conn, true);
       }
@@ -1038,7 +1106,11 @@ export class P2PTransport {
         } catch (e) { /* ignore */ }
       }
     }
-    if (room.dirty && Date.now() - room.lastSave > 8000) this._saveRoomAsync(room);
+    this._noteFuelBackup(room);
+    if (room.dirty && room.fastSaveAt && Date.now() >= room.fastSaveAt) {
+      room.fastSaveAt = 0;
+      this._saveRoomAsync(room);
+    } else if (room.dirty && Date.now() - room.lastSave > 8000) this._saveRoomAsync(room);
   }
   _closeRoom(reason, notifyLocal) {
     const room = this.room;
@@ -1050,6 +1122,7 @@ export class P2PTransport {
     room.closed = true;
     clearInterval(room.timer);
     room.timer = null;
+    this._noteFuelBackup(room, true);
     writeLocalSave(room.state).catch(e => console.warn('[P2P] 关闭时保存失败', e));
     for (const c of room.clients.values()) {
       if (c.relay) continue;
@@ -1184,18 +1257,23 @@ export class P2PTransport {
       else { try { b.close(); } catch (e) { /* ignore */ } }
     }
   }
+  _relayEnqueue(fn) {
+    const run = () => Promise.resolve().then(fn).catch(() => {});
+    this._relayRecvChain = (this._relayRecvChain || Promise.resolve()).then(run, run);
+    return this._relayRecvChain;
+  }
   _onRelayClientMessage(text) {
-    if (!this.relayMode || this.role !== 'client') return;
-    let env; try { env = JSON.parse(text); } catch (e) { return; }
-    if (!env || env.from !== 'host') return;
-    if (env.to && env.to !== this._relayCid) return;
-    if (env.gz) {
-      gunzipB64ToText(env.gz).then(t => {
-        try { this._handleRelayClientPayload(JSON.parse(t)); } catch (e) { /* ignore */ }
-      }).catch(() => {});
-    } else {
-      this._handleRelayClientPayload(env.payload);
-    }
+    this._relayEnqueue(async () => {
+      if (!this.relayMode || this.role !== 'client') return;
+      let env; try { env = JSON.parse(text); } catch (e) { return; }
+      if (!env || env.from !== 'host') return;
+      if (env.to && env.to !== this._relayCid) return;
+      let m = env.payload;
+      if (env.gz) {
+        try { m = JSON.parse(await gunzipB64ToText(env.gz)); } catch (e) { return; }
+      }
+      this._handleRelayClientPayload(m);
+    });
   }
   _handleRelayClientPayload(m) {
     if (!m || typeof m !== 'object' || !this.relayMode) return;
@@ -1236,14 +1314,25 @@ export class P2PTransport {
       const env = JSON.stringify({ from: cid, payload: { t: 'join-room', code, name, clientKey, attemptKey: `${clientKey || ''}:${this._joinNonce || ''}` } });
       for (const b of bridges) { try { b.publish(env); } catch (e) { /* ignore */ } }
     };
-    attempt.timer = setTimeout(() => finishFail('连接超时：房号错误、房主不在线或网络不可用'), 9000);
+    attempt.timer = setTimeout(() => finishFail('连接超时：房号错误、房主不在线或网络不可用'), 15000);
     const onHostText = b => raw => {
-      if (closed || token !== this._relayToken) return;
-      let env; try { env = JSON.parse(raw); } catch (e) { return; }
-      if (!env || env.from !== 'host') return;
-      if (env.to && env.to !== cid) return;
-      const accept = m => {
-        if (closed || token !== this._relayToken || !m || typeof m !== 'object') return;
+      this._relayEnqueue(async () => {
+        if (token !== this._relayToken) return;
+        let env; try { env = JSON.parse(raw); } catch (e) { return; }
+        if (!env || env.from !== 'host') return;
+        if (env.to && env.to !== cid) return;
+        let m = env.payload;
+        if (env.gz) {
+          try { m = JSON.parse(await gunzipB64ToText(env.gz)); } catch (e) { return; }
+        }
+        // 加入成功后，同一队列继续按到达顺序处理 joined 之后的地图/状态消息，避免异步解压乱序丢分片
+        if (this.relayMode && this.role === 'client') {
+          if (this._relayBridge !== b) return;
+          this._handleRelayClientPayload(m);
+          return;
+        }
+        if (closed) return;
+        if (!m || typeof m !== 'object') return;
         if (m.t === 'joined') {
           chosen = b;
           closed = true; attempt.closed = true;
@@ -1255,7 +1344,6 @@ export class P2PTransport {
           this._reconnectInfo = null; clearTimeout(this._reconnectTimer); this._reconnectTimer = null;
           this.role = 'client'; this.localId = m.playerId; this.localCode = code;
           this.relayMode = true; this._relayBridge = b; this._relayCid = cid; this._relayTopic = topic;
-          b.onMessage = raw2 => this._onRelayClientMessage(raw2);
           b.onState = alive => {
             if (alive || this._relayBridge !== b || !this.relayMode) return;
             this._beginReconnect('与房主的连接已断开');
@@ -1265,10 +1353,7 @@ export class P2PTransport {
         } else if (m.t === 'error') {
           finishFail(m.message || '加入房间失败');
         }
-      };
-      if (env.gz) {
-        gunzipB64ToText(env.gz).then(t => { try { accept(JSON.parse(t)); } catch (e) { /* ignore */ } }).catch(() => {});
-      } else accept(env.payload);
+      });
     };
     for (const url of MQTT_URLS) {
       const will = {
@@ -1282,7 +1367,7 @@ export class P2PTransport {
         bridges.push(b);
         publishHello();
         if (!helloIv) {
-          helloIv = setInterval(publishHello, 1000);
+          helloIv = setInterval(publishHello, 700);
           attempt.helloIv = helloIv;
         }
       }).catch(() => {});
