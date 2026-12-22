@@ -319,7 +319,6 @@ function onJoined(msg) {
   if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; G._lastVehicleId = p.vehicleId || null; }
   G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null; G.pointerOverUi = false;
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.cameraLocked = false; G.zoom = 1.05;
-  const peBtn = $('btnTouchPreEdit'); if (peBtn) { peBtn.classList.remove('active'); peBtn.setAttribute('aria-pressed', 'false'); peBtn.textContent = '预编辑'; }
   G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
   G.effects = [];
   $('lobby').classList.add('hidden'); $('hud').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
@@ -445,7 +444,6 @@ function returnToLobby() {
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = '';
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false;
-  const peBtnLobby = $('btnTouchPreEdit'); if (peBtnLobby) { peBtnLobby.classList.remove('active'); peBtnLobby.setAttribute('aria-pressed', 'false'); peBtnLobby.textContent = '预编辑'; }
   $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
   $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden'); $('inspector').classList.remove('storage-ui');
   document.body.classList.remove('storage-panel-open', 'transfer-dragging'); $('rightDock')?.classList.remove('storage-wide');
@@ -1246,10 +1244,6 @@ function initTouchControls() {
     });
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) shootBtn.addEventListener(ev, stopShoot);
   }
-  $('btnTouchPreEdit')?.addEventListener('pointerdown', e => {
-    if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
-    setPreEdit(!G.preEdit);
-  });
   $('btnTouchRemove').addEventListener('pointerdown', e => {
     if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
     if (!G.hover) { toast('先在场景里点一下要拆除的建筑或遗址', 'warn'); return; }
@@ -1709,8 +1703,6 @@ function clearWire() { G.mode = 'normal'; G.wireFrom = null; $('toolWireRed').cl
 function setPreEdit(on) {
   G.preEdit = !!on;
   G.touchPlacePreview = null;
-  const btn = $('btnTouchPreEdit');
-  if (btn) { btn.classList.toggle('active', G.preEdit); btn.setAttribute('aria-pressed', String(G.preEdit)); btn.textContent = G.preEdit ? '退出预编辑' : '预编辑'; }
   renderBuildItems(); updateHint();
   toast(G.preEdit ? '已进入预编辑模式：放置建筑不消耗材料，只生成待建蓝图' : '已退出预编辑模式', G.preEdit ? 'good' : '');
 }
@@ -2003,7 +1995,7 @@ function fuelButtonsHTML(e, byId = false) {
   const p = localPlayer(); if (!p) return '';
   const fuels = Object.entries(p.inv).filter(([k, v]) => v > 0 && ITEMS[k]?.fuel > 0);
   if (!fuels.length) return `<div class="muted small">背包里没有可燃燃料（煤炭、木材、固体燃料、火箭燃料）。</div>`;
-  return `<div class="insp-btns">${fuels.map(([k, v]) => `<button class="btn sm" data-act="${byId ? 'refuel-id' : 'refuel'}" data-item="${k}">加${escapeHTML(ITEMS[k].name)} (${v})</button>`).join('')}</div>`;
+  return `<div class="insp-btns fuel-btns">${fuels.map(([k, v]) => `<button class="btn sm" data-act="${byId ? 'refuel-id' : 'refuel'}" data-item="${k}">加${escapeHTML(ITEMS[k].name)} (${v})</button>`).join('')}</div>`;
 }
 function fluidHTML(e) {
   if (!BUILDINGS[e.type]?.fluid) return '';
@@ -2046,8 +2038,9 @@ function transferBackpackEntries() {
 function buildingHasStoragePanel(e) {
   const def = BUILDINGS[e?.type];
   if (!def || e.ghost || def.ruin) return false;
-  return !!(def.chest || def.vehicle || def.machine || def.lab || def.turret || def.reactor || def.rocketSilo
+  return !!(def.chest || def.vehicle || def.machine || def.lab || def.reactor || def.rocketSilo
     || def.roboport || def.burner || def.inserter?.fuel || def.tombstone || e.type === 'train'
+    || (def.turret && !def.turret.laser && !def.turret.flame)
     || def.belt || def.underground || def.splitter);
 }
 function buildingCanAcceptTransfer(e, item) {
@@ -2275,6 +2268,88 @@ function modulesHTML(e, def) {
     <div class="inv-chips">${listed || '<span class="muted small">没有安装模块。速度/产能/节能模块会影响生产速度、产出与耗电。</span>'}</div>
     ${options ? `<div class="cond-row" style="grid-template-columns:1fr auto"><select id="moduleSelect">${options}</select><button class="btn sm accent" data-act="install-module">安装模块</button></div>` : '<div class="muted small">背包里没有可安装的模块。</div>'}</div>`;
 }
+function buildingOverviewStatus(e, def, st) {
+  if (!def || def.tombstone) return '';
+  const dot = cls => `<span class="status-dot ${cls}"></span>`;
+  // 储物类建筑没有“待机/运行”概念，只显示类型标签
+  if (def.chest) {
+    const roles = {
+      'storage-chest': '物流储存箱', 'provider-chest': '被动供货箱', 'active-provider-chest': '主动供货箱',
+      'buffer-chest': '物流缓冲箱', 'requester-chest': '物流需求箱', 'cargo-landing-pad': '货运着陆平台',
+      'warehouse': '大型仓库',
+    };
+    return `<span class="insp-role-tag">${escapeHTML(roles[e.type] || '储物箱')}</span>`;
+  }
+  // 传送带没有启停状态
+  if (def.belt || def.underground || def.splitter) return '';
+  if (def.vehicle) {
+    const inThis = G.playerId && st.players?.[G.playerId]?.vehicleId === e.id;
+    return inThis ? `${dot('on')}驾驶中` : `${dot('')}已停放`;
+  }
+  if (def.lab) return e.working ? `${dot('on')}研究中` : `${dot('')}待机`;
+  if (def.roboport) {
+    if (e.working) return `${dot('on')}网络运行中`;
+    if (def.electric && (e.sat ?? 1) <= 0.05) return `${dot('warn')}未通电`;
+    return `${dot('')}待机`;
+  }
+  if (def.turret) {
+    const t = def.turret;
+    if (t.laser) return (e.sat ?? 0) > 0.05 ? `${dot('on')}警戒中` : `${dot('warn')}未通电`;
+    if (t.flame) {
+      const hasFluid = Object.values(e.fluids || {}).some(v => (v || 0) > 0.05);
+      return hasFluid ? `${dot('on')}警戒中` : `${dot('warn')}缺少燃料`;
+    }
+    const reserve = (e.inv?.['firearm-magazine'] || 0) + (e.inv?.['piercing-rounds-magazine'] || 0)
+      + (e.inv?.['uranium-rounds-magazine'] || 0) + (e.inv?.['artillery-shell'] || 0);
+    return (e.loadedMag && e.loadedMag.ammo > 0) || reserve > 0 ? `${dot('on')}警戒中` : `${dot('warn')}缺少弹药`;
+  }
+  if (def.machine) {
+    if (e.working) return `${dot('on')}运行中`;
+    if (!e.recipe) return '未选择配方';
+    if (def.burner && (e.fuel || 0) <= 0.01) return `${dot('warn')}缺少燃料`;
+    if (def.electric && (e.sat ?? 1) <= 0.05) return `${dot('warn')}未通电`;
+    return `${dot('')}待机`;
+  }
+  if (def.boiler) {
+    if (e.working) return `${dot('on')}加热中`;
+    if ((e.fuel || 0) <= 0.01) return `${dot('warn')}缺少燃料`;
+    return `${dot('')}待机`;
+  }
+  if (def.miner) {
+    if (e.working) return `${dot('on')}采集中`;
+    if (def.burner && (e.fuel || 0) <= 0.01) return `${dot('warn')}缺少燃料`;
+    if (def.electric && (e.sat ?? 1) <= 0.05) return `${dot('warn')}未通电`;
+    return `${dot('')}待机`;
+  }
+  if (def.pumpjack) {
+    if (e.working) return `${dot('on')}${e.type === 'offshore-pump' ? '抽水中' : '抽取中'}`;
+    if (def.electric && (e.sat ?? 1) <= 0.05) return `${dot('warn')}未通电`;
+    return `${dot('')}待机`;
+  }
+  if (def.inserter) {
+    if (e.working) return `${dot('on')}搬运中`;
+    if (def.inserter.fuel && (e.fuel || 0) <= 0.01) return `${dot('warn')}缺少燃料`;
+    return `${dot('')}待机`;
+  }
+  if (def.reactor) {
+    const fuel = e.inv?.['uranium-fuel-cell'] || 0;
+    return (e.burnLeft || 0) > 0 ? `${dot('on')}燃烧中` : (fuel > 0 ? `${dot('')}待点火` : `${dot('warn')}缺少铀燃料棒`);
+  }
+  if (def.heatExchanger) return e.working ? `${dot('on')}正在换热` : `${dot('')}待机`;
+  if (def.steamEngine) return (e.produced || 0) > 0 ? `${dot('on')}发电中` : `${dot('')}当前无出力`;
+  if (def.solar) return (e.produced || 0) > 0 ? `${dot('on')}发电中` : `${dot('')}当前无出力`;
+  if (def.accumulator) return e.charge > 1 ? `${dot('on')}充电中` : (e.charge < -1 ? `${dot('on')}放电中` : `${dot('')}待机`);
+  if (def.repairStation) return (e.packLeft || 0) > 0 ? `${dot('on')}维修强化中` : `${dot('')}待命`;
+  if (e.type === 'radar') return (e.sat ?? 0) > 0.05 ? `${dot('on')}勘探扫描中` : `${dot('warn')}未通电`;
+  if (def.powerSwitch) return e.enabled !== false ? `${dot('on')}闭合（通电）` : `${dot('warn')}断开（断电）`;
+  if (def.gate) return e.open ? `${dot('on')}已打开` : (e.enabled !== false ? `${dot('')}关闭` : `${dot('warn')}已锁定关闭`);
+  if (def.lamp) return e.lit ? `${dot('on')}点亮` : `${dot('')}熄灭`;
+  if (def.railSignal) {
+    const red = e.railSignalState === 'red' || !e.working;
+    return red ? `${dot('warn')}红灯（前方有列车）` : `${dot('on')}绿灯（区间空闲）`;
+  }
+  return '';
+}
 function renderInspector() {
   const st = G.state, e = st?.entities?.[G.inspectorId];
   if (!e) { closeInspector(); return; }
@@ -2283,7 +2358,7 @@ function renderInspector() {
   const isGhost = !!e.ghost;
   const storagePanel = buildingHasStoragePanel(e);
   $('inspector').classList.toggle('storage-ui', storagePanel);
-  $('inspector').classList.toggle('storage-furnace', e.type === 'stone-furnace');
+  $('inspector').classList.toggle('storage-furnace', ['stone-furnace', 'steel-furnace', 'electric-furnace'].includes(e.type));
   $('inspector').classList.toggle('storage-boiler', !!def.boiler);
   $('inspector').classList.toggle('storage-tombstone', !!def.tombstone);
   $('inspector').classList.toggle('storage-vehicle', !!def.vehicle);
@@ -2299,9 +2374,14 @@ function renderInspector() {
     const hasTombItems = Object.values(e.inv || {}).some(v => v > 0);
     html += `<div class="insp-overview tomb-overview" style="display:flex;gap:10px;align-items:center">${icon}<div style="font-size:12px;color:var(--muted)">坐标 (${e.x}, ${e.y})</div><div class="insp-btns tomb-actions" style="margin:0 0 0 auto">${hasTombItems ? '<button class="btn sm primary" data-act="withdraw-all">一键全部取出</button>' : ''}<button class="btn sm danger-ghost" data-act="remove-here" title="销毁剩余物品">拆除墓碑</button></div></div>`;
   } else {
-    const stateLine = isGhost ? '等待建设机器人' : (e.working ? '<span class="status-dot on"></span>运行中' : '<span class="status-dot"></span>待机');
+    const stateLine = isGhost ? '等待建设机器人' : buildingOverviewStatus(e, def, st);
     const powerLine = def.electric && !isGhost ? `${(e.sat ?? 1) > 0.05 ? '<span class="status-dot on"></span>' : '<span class="status-dot warn"></span>'}电力 ${Math.round((e.sat ?? 0) * 100)}%` : '';
-    html += `<div class="insp-overview" style="display:flex;gap:10px;align-items:center">${icon}<div style="flex:1;min-width:0"><div style="font-size:12.5px;color:#dce9f4">${stateLine}</div><div style="font-size:11.5px;color:var(--muted);margin-top:3px">${powerLine}${powerLine ? ' · ' : ''}坐标 (${e.x}, ${e.y}) · 耐久 ${Math.ceil(e.hp)}/${e.maxHp}</div></div></div>`;
+    const metaLine = `${powerLine}${powerLine ? ' · ' : ''}坐标 (${e.x}, ${e.y}) · 耐久 ${Math.ceil(e.hp)}/${e.maxHp}`;
+    if (stateLine) {
+      html += `<div class="insp-overview" style="display:flex;gap:10px;align-items:center">${icon}<div style="flex:1;min-width:0"><div style="font-size:12.5px;color:#dce9f4">${stateLine}</div><div style="font-size:11.5px;color:var(--muted);margin-top:3px">${metaLine}</div></div></div>`;
+    } else {
+      html += `<div class="insp-overview insp-overview-simple" style="display:flex;gap:10px;align-items:center">${icon}<div style="flex:1;min-width:0"><div style="font-size:11.5px;color:var(--muted)">${metaLine}</div></div></div>`;
+    }
   }
     if (isGhost) {
     html += `<div class="insp-section"><div class="muted small">这一格是蓝图幽灵。附近有通电的机器人指令中心，且物流供货箱/储存箱里有「${escapeHTML(ITEMS[def.item]?.name || def.name)}」时，建设机器人会自动飞来建造。</div><div class="insp-btns"><button class="btn sm primary" data-act="build-ghost">直接建造（消耗背包 1 个）</button><button class="btn sm danger-ghost" data-act="remove-here">移除蓝图</button></div></div>`;
@@ -2338,22 +2418,24 @@ function renderInspector() {
     const ins = def.inserter;
     html += `<div class="insp-section"><div class="insp-row"><span>搬运周期</span><b>${ins.cycle} 秒 · 每趟 ${ins.stack} 个</b></div><div class="insp-row"><span>抓取距离</span><b>身后 ${ins.reach} 格 → 身前 ${ins.reach} 格</b></div><div class="insp-row"><span>手上物品</span><b>${e.held ? `${escapeHTML(ITEMS[e.held.it]?.name || e.held.it)} ×${e.held.n}` : '空'}</b></div>`;
     if (ins.fuel) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
-    html += `</div><div class="insp-section"><div class="insp-section-title">电路条件（接入红/绿线后生效）</div>
+    html += `</div>`;
+    if (ins.fuel) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入燃烧机械臂即可补充燃料。');
+    html += `<div class="insp-section"><div class="insp-section-title">电路条件（接入红/绿线后生效）</div>
       <div class="cond-row">${signalSelect('condSignal', e.condSignal || '', '无条件')}${opSelect('condOp', e.condOp || '>', [['>', '>'], ['<', '<'], ['==', '='], ['>=', '≥']])}<input type="number" data-field="condValue" value="${e.condValue ?? 0}" style="width:58px"></div>
       <div class="muted small">例如：信号「铁板」> 10 时才允许搬运。接入任意颜色的信号线后有效。</div>
       ${stateSignalsHTML(e)}</div>${circuitPresetHTML(e, def)}`;
-    if (ins.fuel) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入燃烧机械臂即可补充燃料。');
   }
   // 箱子和物流需求
   else if (def.chest) {
     const used = chestSlotsUsed(e.inv), slots = def.chest.slots ?? 48;
-    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${used} / ${slots} 栏</b></div>${progressHTML(used / slots * 100, 'blue')}</div>${storageTransferHTML(e, def.logistic === 'buffer' ? '缓冲箱：机器人会按需求送满，也会把多余物品提供给其他需求箱。在右下背包里搜索物品即可存入。' : '')}`;
+    html += `<div class="insp-section"><div class="insp-row"><span>容量</span><b>${used} / ${slots} 栏</b></div>${progressHTML(used / slots * 100, 'blue')}</div>`;
     if (['requester', 'buffer'].includes(def.logistic)) {
       const reqs = Object.entries(e.requests || {}).filter(([, v]) => v > 0);
       html += `<div class="insp-section"><div class="insp-section-title">机器人送货需求</div>${reqs.length ? reqs.map(([k, v]) => `<div class="inv-chip">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b><button class="icon-btn" style="width:20px;height:20px;font-size:12px" data-act="del-request" data-item="${k}">×</button></div>`).join('') : '<span class="muted small">还没有设置需求物品。</span>'}
         <div class="cond-row" style="grid-template-columns:1fr 64px auto"><select id="reqItemSelect">${Object.values(ITEMS).filter(i => i.stack > 0).map(i => `<option value="${i.id}">${escapeHTML(i.name)}</option>`).join('')}</select><input id="reqCountInput" type="number" min="1" max="500" value="50"><button class="btn sm accent" data-act="add-request">设置</button></div>
         <div class="muted small">同物流网络（20 格内通电机器人指令中心）的供货箱/储存箱有货时，物流机器人会送来。</div></div>`;
-    } else if (def.logistic) html += `<div class="insp-section"><div class="muted small">${def.logistic === 'provider' ? '物流机器人会从这里取出物品，送往需求箱或用于建造蓝图幽灵。' : '物流仓储箱：机器人可从中取货，也可用机械臂把物品存进来；也用于提供建造材料。'}</div></div>`;
+    }
+    html += storageTransferHTML(e);
   }
   // 传送带/地下带/分流器
   else if (def.belt || def.underground || def.splitter) {
@@ -2367,8 +2449,9 @@ function renderInspector() {
     const names = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿' };
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
-    html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>${circuitPresetHTML(e, def)}`;
+    html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>`;
     if (def.burner) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
+    html += circuitPresetHTML(e, def);
   } else if (def.pumpjack) {
     const ore = oreAtTile(e.x, e.y);
     html += `<div class="insp-section"><div class="insp-row"><span>${e.type === 'offshore-pump' ? '湖水' : '油田'}</span><b>${e.type === 'offshore-pump' ? '紧邻湖水' : (ore.ore === 6 ? '原油油田' : '不在油田上')}</b></div>${def.electric ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : ''}<div class="insp-row"><span>产速</span><b>${e.type === 'offshore-pump' ? '1200 水/秒' : '1 原油/秒'}</b></div><div class="insp-section-title">管线存储</div>${fluidHTML(e)}<div class="muted small">把管道接到相邻的抽水机/抽油机、锅炉、炼油厂或化工厂，组成连通的流体网络。</div></div>`;
@@ -2379,7 +2462,9 @@ function renderInspector() {
     const fuel = e.inv?.['uranium-fuel-cell'] || 0;
     const spent = e.out?.['depleted-uranium-fuel-cell'] || 0;
     const burnPct = clamp((e.burnLeft || 0) / (def.reactor.fuelBurn || 200) * 100, 0, 100);
-    html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${e.burnLeft > 0 ? '<span class="status-dot on"></span>燃烧中 · 余 ' + Math.ceil(def.reactor.fuelBurn - (e.burnLeft || 0)) + ' 秒' : (fuel > 0 ? '待点火' : '缺少铀燃料棒')}</b></div>${progressHTML(burnPct, 'blue')}<div class="insp-row"><span>输出热功率</span><b>${e.working ? (e.powerMW || 40) + ' 兆瓦（相邻运行反应堆 ${e.neighborCount || 0} 座）' : '0 兆瓦'}</b></div><div class="insp-row"><span>燃料槽</span><b>铀燃料棒 ×${fuel} · 乏燃料 ×${spent}</b></div><div class="muted small">单座反应堆 40 兆瓦，每个相邻的运行反应堆额外提供 +100% 热功率（最多可同时给 4 台换热器供热，邻接加成按每 10 兆瓦增加 1 台配额）。一根铀燃料棒在无邻接加成时燃烧 ${def.reactor.fuelBurn || 200} 秒，加成越高消耗越快。热管连接换热器，换热器消耗水产生蒸汽，再用管道连到蒸汽涡轮发电（单台 5.82 兆瓦，耗 60 蒸汽/秒）。</div>${storageTransferHTML(e, '把铀燃料棒存入反应堆即可自动燃烧；乏燃料可取出。')}</div>`;
+    const remainText = e.burnLeft > 0 ? `燃烧中 · 余 ${Math.ceil(e.burnLeft)} 秒` : (fuel > 0 ? '待点火' : '缺少铀燃料棒');
+    html += `<div class="insp-section"><div class="insp-row"><span>燃料进度</span><b>${remainText}</b></div>${progressHTML(burnPct, 'blue')}<div class="insp-row"><span>输出热功率</span><b>${e.working ? `${e.powerMW || 40} 兆瓦（相邻运行反应堆 ${e.neighborCount || 0} 座）` : '0 兆瓦'}</b></div><div class="insp-row"><span>燃料槽</span><b>铀燃料棒 ×${fuel} · 乏燃料 ×${spent}</b></div><div class="muted small">单座反应堆 40 兆瓦，每个相邻的运行反应堆额外提供 +100% 热功率（最多可同时给 4 台换热器供热，邻接加成按每 10 兆瓦增加 1 台配额）。一根铀燃料棒在无邻接加成时燃烧 ${def.reactor.fuelBurn || 200} 秒，加成越高消耗越快。热管连接换热器，换热器消耗水产生蒸汽，再用管道连到蒸汽涡轮发电（单台 5.82 兆瓦，耗 60 蒸汽/秒）。</div>`;
+    html += storageTransferHTML(e, '把铀燃料棒存入反应堆即可自动燃烧；乏燃料可取出。');
   } else if (def.heatExchanger) {
     html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>10 兆瓦 · 103.09 水/秒 → 103.09 蒸汽/秒（500°C）</b></div><div class="insp-row"><span>当前状态</span><b>${e.working ? '<span class="status-dot on"></span>正在换热' : '待机（需要相邻/热管连通的热反应堆并供给水）'}</b></div>${fluidHTML(e)}<div class="muted small">每台换热器消耗 10 兆瓦热功率；单座反应堆供 4 台，相邻反应堆每座再增加 4 台配额。换热器产生的蒸汽必须用管道送往蒸汽涡轮。</div></div>`;
   } else if (def.vehicle) {
@@ -2388,9 +2473,9 @@ function renderInspector() {
     const profText = vkind === 'car' ? '车载机枪：子弹弹匣，间隔 0.067 秒，射程 20 格'
       : vkind === 'tank' ? '武器：加农炮（炮弹，1.5 秒/射程 30）→ 机枪（子弹，0.067 秒/射程 20）→ 喷火器（火焰燃料，射程 9/最小 3）；物品栏 80 格'
       : '四联火箭发射器：每次发射最多 4 枚火箭，间隔 1 秒，射程 36 格；可跨水面与悬崖；物品栏 80 格';
-    html += `<div class="insp-section"><div class="insp-row"><span>类型</span><b>${escapeHTML(def.name)}</b></div><div class="insp-row"><span>速度 / 耐久</span><b>${def.vehicle.speed} 格/秒 · ${Math.ceil(e.hp)} / ${e.maxHp}</b></div><div class="muted small">${def.vehicle.kind === 'spidertron' ? '蜘蛛机甲可跨越水面与悬崖，使用车载火箭武器。' : '进入载具后可用 WASD/方向键驾驶，移动时人物随车移动；炮塔会优先攻击虫族。'}右键可拆除并回收。<br>${profText}</div><div class="insp-btns">${inThis ? '<button class="btn sm accent" data-act="exit-vehicle">离开载具</button>' : '<button class="btn sm primary" data-act="enter-vehicle">进入载具</button>'}</div></div>`;
-    html += `<div class="insp-section">${equipmentGridHTML(e, vkind, e.id)}</div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>速度 / 耐久</span><b>${def.vehicle.speed} 格/秒 · ${Math.ceil(e.hp)} / ${e.maxHp}</b></div><div class="muted small">${def.vehicle.kind === 'spidertron' ? '蜘蛛机甲可跨越水面与悬崖，使用车载火箭武器。' : '进入载具后可用 WASD/方向键驾驶，移动时人物随车移动；炮塔会优先攻击虫族。'}${document.body.classList.contains('mobile-ui') ? '可从底部「拆除」按钮回收。' : '右键可拆除并回收。'}<br>${profText}</div><div class="insp-btns">${inThis ? '<button class="btn sm accent" data-act="exit-vehicle">离开载具</button>' : '<button class="btn sm primary" data-act="enter-vehicle">进入载具</button>'}</div></div>`;
     html += storageTransferHTML(e, '在右下背包里搜索弹匣、炮弹、火箭弹、燃料与设备并存入载具；驾驶时武器会自动取用。');
+    if (vkind !== 'car') html += `<div class="insp-section">${equipmentGridHTML(e, vkind, e.id)}</div>`;
   }
   // 流体与发电
   else if (def.boiler) {
@@ -2440,9 +2525,9 @@ function renderInspector() {
   else if (def.turret) {
     const t = def.turret;
     const loaded = e.loadedMag && e.loadedMag.ammo > 0 ? `${escapeHTML(ITEMS[e.loadedMag.type]?.name || e.loadedMag.type)} ${e.loadedMag.ammo}/${ITEMS[e.loadedMag.type]?.mag || 0} 发` : '未装填';
-    const dmgText = t.laser ? `${t.damage} 激光伤害/发，每发耗电 800 千焦` : (t.flame ? `${t.damage} 火焰伤害/跳（2.5 格范围，轻油 ×1.1 / 重油 ×1.05 / 原油 ×1）` : `${t.damage}${e.type === 'gun-turret' ? '（按弹匣每发伤害）' : ''}`);
+    const dmgText = t.laser ? `${t.damage} 激光伤害/发，每发耗电 ${Math.round((t.energyPerShot ?? 800000) / 1000)} 千焦` : (t.flame ? `${t.damage} 火焰伤害/跳（2.5 格范围，轻油 ×1.1 / 重油 ×1.05 / 原油 ×1）` : `${t.damage}${e.type === 'gun-turret' ? '（按弹匣每发伤害）' : ''}`);
     let body = `<div class="insp-row"><span>射程${t.minRange ? ' / 最小射程' : ''}</span><b>${t.range}${t.minRange ? ' / ' + t.minRange : ''} 格</b></div><div class="insp-row"><span>伤害 / 开火间隔</span><b>${dmgText} · ${t.cooldown.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} 秒</b></div>`;
-    if (t.laser) body += `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%（待机 24 千瓦，开火平均 1.2 兆瓦）</b></div>`;
+    if (t.laser) body += `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%（待机 ${Math.round((t.idlePower ?? 24000) / 1000)} 千瓦，开火平均 ${((t.peakPower ?? 1200000) / 1e6).toFixed(2).replace(/\.?0+$/, '')} 兆瓦）</b></div>`;
     else if (t.flame) body += `${fluidHTML(e)}<div class="muted small">需用管道向炮塔供应轻油、重油或原油，每次射击消耗 0.2 流体（约 1 流体/秒）。</div>`;
     else body += `<div class="insp-row"><span>当前弹匣</span><b>${loaded}</b></div>${(e.autoResupply !== false) ? `<div class="insp-row"><span>弹药自动补给</span><b><span class="status-dot on"></span>已开启（${(e.inv?.['firearm-magazine'] || 0) + (e.inv?.['piercing-rounds-magazine'] || 0) + (e.inv?.['uranium-rounds-magazine'] || 0) + (e.inv?.['artillery-shell'] || 0)} 发备用）</b></div>` : '<div class="insp-row"><span>弹药自动补给</span><b><span class="status-dot warn"></span>已关闭</b></div>'}<div class="muted small">物流机器人会从 25 格内供电指令中心覆盖的供货箱/储存箱自动补弹（目标 ${e.type === 'artillery-turret' ? 6 : 20} 组）。自动补给由物流机器人执行，需要指令中心装入物流机器人。</div><div class="insp-btns"><button class="btn sm ${(e.autoResupply !== false) ? 'danger-ghost' : 'primary'}" data-act="toggle-auto-resupply">${(e.autoResupply !== false) ? '关闭自动补给' : '开启自动补给'}</button></div><div class="inv-section-title">备用弹匣</div>${invChips(e.inv, '没有备用弹匣，可用机械臂送入，或在下方直接存入。')}<div class="muted small">自动攻击射程内最近的虫族；每发消耗当前弹匣 1 发子弹，打空后自动装填备用弹匣。火炮炮塔可远程轰击虫巢。右键可拆除回收。</div>`;
     html += `<div class="insp-section">${body}</div>${t.laser || t.flame ? '' : storageTransferHTML(e, '可存入适配的弹匣（普通、穿甲、铀弹匣或火炮弹药）。')}${circuitPresetHTML(e, def)}`;
