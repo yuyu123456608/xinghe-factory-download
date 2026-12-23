@@ -370,6 +370,25 @@ D('ruin-workshop', { name: '废弃工坊', draw: 'ruin', ruin: { kind: 'workshop
 D('ruin-lab', { name: '废弃实验室', draw: 'ruin', ruin: { kind: 'lab', desc: '荒废的研究站，密封箱里保存着少量珍贵材料。' }, hp: 240, noPlace: true });
 D('tombstone', { name: '墓碑', draw: 'tombstone', tombstone: true, hp: 500, noPlace: true });
 
+// 原版 Factorio 建筑占格尺寸（宽×高，未列出的默认 1×1）
+// 2×2：石炉/钢炉/热能采矿机/蓄电池/变电站/机枪炮塔/激光炮塔/喷火炮塔
+// 2×3：锅炉；3×2：换热器；3×3：电炉/装配机/电采矿机/抽油机/化工厂/离心机/实验室/信标/雷达/太阳能板/储液罐
+// 3×5：蒸汽机/蒸汽涡轮机；4×4：机器人指令中心/火炮炮塔；5×5：炼油厂/核反应堆/货运着陆平台；9×9：火箭发射井
+export const BUILDING_FOOTPRINTS = {
+  'stone-furnace': [2, 2], 'steel-furnace': [2, 2], 'electric-furnace': [3, 3],
+  'assembling-machine-1': [3, 3], 'assembling-machine-2': [3, 3], 'assembling-machine-3': [3, 3],
+  'burner-mining-drill': [2, 2], 'electric-mining-drill': [3, 3], 'pumpjack': [3, 3],
+  'oil-refinery': [5, 5], 'chemical-plant': [3, 3], 'centrifuge': [3, 3], 'lab': [3, 3],
+  'beacon': [3, 3], 'rocket-silo': [9, 9], 'cargo-landing-pad': [5, 5],
+  'roboport': [4, 4], 'radar': [3, 3], 'solar-panel': [3, 3], 'accumulator': [2, 2], 'substation': [2, 2],
+  'boiler': [2, 3], 'steam-engine': [3, 5], 'steam-turbine': [3, 5], 'heat-exchanger': [3, 2],
+  'nuclear-reactor': [5, 5], 'storage-tank': [3, 3],
+  'gun-turret': [2, 2], 'laser-turret': [2, 2], 'flamethrower-turret': [2, 2], 'artillery-turret': [4, 4]
+};
+for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
+  if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
+}
+
 export const BUILD_TABS = [
   { id: '传送带', icon: 'belt' }, { id: '机械臂与物流', icon: 'inserter' }, { id: '生产', icon: 'assembler' },
   { id: '流体', icon: 'pipe' }, { id: '电力', icon: 'pole' }, { id: '炮塔与防御', icon: 'turret' },

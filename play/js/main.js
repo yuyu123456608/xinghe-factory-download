@@ -463,7 +463,12 @@ function rebuildTileMap() {
   if (G.state) for (const id in G.state.entities) {
     const e = G.state.entities[id];
     if (!e || e.type === 'train') continue;
-    m.set(e.y * W + e.x, e.id);
+    const def = BUILDINGS[e.type] || {};
+    const w = Math.max(1, Number(def.w) || 1), h = Math.max(1, Number(def.h) || 1);
+    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+      const x = e.x + dx, y = e.y + dy;
+      if (x >= 0 && y >= 0 && x < W && y < H) m.set(y * W + x, e.id);
+    }
   }
   G.tileMap = m;
 }
@@ -1505,13 +1510,11 @@ function initInput() {
   });
   $('victoryContinue').addEventListener('click', () => $('victoryOverlay').classList.add('hidden'));
 
-  // 小地图
+  // 小地图：点击打开放大的星球地图（不再把镜头移到点击位置）
   $('minimap').addEventListener('click', e => {
+    e.stopPropagation();
     if (!G.state) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
-    G.camera.x = clamp(x, 0, W); G.camera.y = clamp(y, 0, H); G.cameraLocked = true;
-    toast('镜头已移到地图位置，按 WASD 移动会回到角色', '');
+    openBigMap();
   });
 
   // 放大的星球地图（M 键或小地图标题按钮打开）
@@ -1608,13 +1611,9 @@ function initInput() {
     bigMapCanvas.style.cursor = 'grab';
     try { bigMapCanvas.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
     if (e.type === 'pointerup' && !drag.moved) {
+      // 点击大地图仅保留拖动/缩放交互，已删除“点击地图把镜头移过去”
       const r = bigMapCanvas.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-      const geom = bigMapGeom(bigMapCanvas), pos = bigMapPos(e);
-      const wx = (pos.x - geom.ox) / geom.scale, wy = (pos.y - geom.oy) / geom.scale;
-      if (wx < 0 || wy < 0 || wx > W || wy > H) return;
-      G.camera.x = clamp(wx, 0.5, W - 0.5); G.camera.y = clamp(wy, 0.5, H - 0.5); G.cameraLocked = true;
-      drawBigMapNow(); playSound('click');
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) playSound('click');
     }
   };
   bigMapCanvas.addEventListener('pointerup', finishBigMapPointer);
@@ -1974,7 +1973,11 @@ function closeInspector() {
 function entityInteractDistance(e) {
   const lp = G.localPos || localPlayer();
   if (!lp || !e) return 0;
-  return Math.hypot(lp.x - (e.x + 0.5), lp.y - (e.y + 0.5));
+  const def = BUILDINGS[e.type] || {};
+  const w = Math.max(1, Number(def.w) || 1), h = Math.max(1, Number(def.h) || 1);
+  const dx = lp.x < e.x ? e.x - lp.x : (lp.x > e.x + w ? lp.x - (e.x + w) : 0);
+  const dy = lp.y < e.y ? e.y - lp.y : (lp.y > e.y + h ? lp.y - (e.y + h) : 0);
+  return Math.hypot(dx, dy);
 }
 function selectInspector(id) {
   const lp0 = localPlayer();
@@ -3850,7 +3853,7 @@ function renderHelpModal(body) {
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
       <li><kbd>空格</kbd> 或 <kbd>F</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
-      <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、拖动平移，点击地图可把镜头移过去；点击右下角小地图可把镜头移过去，按 WASD 回到角色。</li>
+      <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、双指捏合缩放、拖动平移；点击右下角小地图或“放大地图”按钮可直接打开放大地图。</li>
       <li><kbd>E</kbd> 打开独立背包界面（「背包」与「手搓制作」两个页签，均支持搜索），<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
       <li><b>丢物品：</b>背包里每件物品和每个弹匣右侧都有“丢”按钮，点击后会把整组物品或该弹匣丢到角色面前的地上；走近物品会自动拾取，弹匣会保留剩余子弹数。</li>
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
@@ -3869,6 +3872,7 @@ function renderHelpModal(body) {
       <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
       <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
       <li><b>战斗：</b>手枪必须携带弹匣才能射击。普通弹匣容量 10 发、每发 5 物理伤害；穿甲弹匣容量 10 发、每发 8 物理伤害；铀弹匣每发 24。霰弹容量 10 发，每次发射 12 颗弹丸（穿甲霰弹 16 颗），每颗 8 伤害。加农炮、火箭、原子弹、火炮弹药容量均为 1。每个弹匣的剩余子弹独立显示，按 <kbd>E</kbd> 打开背包可点击切换当前弹匣。机枪炮塔射程 18 格、每秒 10 发并逐发消耗弹匣；激光炮塔射程 24 格、单发 20 伤害；喷火炮塔射程 30 格、使用管道供油；火炮炮塔射程 224 格。污染按原版 32×32 区块形成污染云，会向相邻区块扩散并被地表、树木与虫巢吸收；虫巢吸收污染后按兵种污染成本把虫子编入进攻队，每 1～10 分钟随机发动一次进攻，污染区内的虫子也会主动寻找污染源。石墙可以阻挡虫子，虫潮会混编红褐色近战虫（咬咬虫）、黄绿色喷吐虫和破土而出的沙虫。怪物按原版分为小型（前期）、中型（中期）、大型（后期）、巨型（终局）四级：随着时间、污染产量和摧毁虫巢提高进化度，高级虫族血量、伤害、攻击速度和体型都会提升，孵化冷却从 6 秒缩短到 2.5 秒；喷吐虫和沙虫的酸液会在地面留下持续伤害并减速的酸液滩。</li>
+      <li><b>建筑占格：</b>大型建筑按原版占用多格（石炉/钢炉 2×2、锅炉 2×3、组装机/电炉/研究中心 3×3、机器人指令中心 4×4、炼油厂 5×5、火箭发射井 9×9 等），放置预览会显示完整占格。旧存档首次加载时多格建筑会自动按新占格调整位置；若新占格压到旁边的原有建筑或传送带，被覆盖的建筑及箱内物资会退回玩家背包。</li>
       <li><b>通关：</b>科技树一路研究到“火箭发射井”，在发射井里生产 100 个火箭部件即可发射火箭。</li>
     </ul></div>
     <div class="help-card"><h4>地形、敌人与遗址</h4><ul>
