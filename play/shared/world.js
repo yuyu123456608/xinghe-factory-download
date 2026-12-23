@@ -1,8 +1,7 @@
 // 星核工厂 —— 共享模拟核心（服务端权威运行，浏览器只渲染与发指令）
 import {
   TILE, WORLD_W, WORLD_H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS,
-  START_RECIPES, MAP_PRESETS, TASKS, opposite, rightOf, leftOf, FLUID_COLORS, MODULES,
-  FLUID_PORT_CONFIG, buildingFluidPorts, buildingHeatPorts, fluidPortsConnect, heatPortsConnect
+  START_RECIPES, MAP_PRESETS, TASKS, opposite, rightOf, leftOf, FLUID_COLORS, MODULES
 } from './data.js';
 import {
   EQUIPMENT, EQUIPMENT_IDS, ARMOR_GRID, VEHICLE_GRID, ensureEquipGrid, equipFindSpot, equipAdd, equipRemove, equipmentStats
@@ -16,45 +15,6 @@ const IDX = (x, y) => y * W + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-// ── 建筑占格（原版多格尺寸，e.x/e.y 始终保存左上角格）────────────────
-export const LAYOUT_VERSION = 2;
-export function footprintOf(eOrType) {
-  const type = typeof eOrType === 'string' ? eOrType : eOrType?.type;
-  const def = BUILDINGS[type];
-  return { w: Math.max(1, Number(def?.w) || 1), h: Math.max(1, Number(def?.h) || 1) };
-}
-export function entityCenter(e) {
-  const { w, h } = footprintOf(e);
-  return { x: (Number(e?.x) || 0) + w / 2, y: (Number(e?.y) || 0) + h / 2 };
-}
-export function distanceToEntity(e, x, y) {
-  const { w, h } = footprintOf(e);
-  const dx = x < e.x ? e.x - x : (x > e.x + w ? x - (e.x + w) : 0);
-  const dy = y < e.y ? e.y - y : (y > e.y + h ? y - (e.y + h) : 0);
-  return Math.hypot(dx, dy);
-}
-export function entityTiles(e) {
-  const { w, h } = footprintOf(e);
-  const list = [];
-  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) list.push({ x: e.x + dx, y: e.y + dy });
-  return list;
-}
-export function entityAdjacentTiles(e) {
-  const { w, h } = footprintOf(e);
-  const out = [], seen = new Set();
-  const add = (x, y) => { const k = y * W + x; if (!seen.has(k)) { seen.add(k); out.push({ x, y }); } };
-  for (let dx = 0; dx < w; dx++) { add(e.x + dx, e.y - 1); add(e.x + dx, e.y + h); }
-  for (let dy = 0; dy < h; dy++) { add(e.x - 1, e.y + dy); add(e.x + w, e.y + dy); }
-  return out;
-}
-// 建筑朝向正前方、紧贴占格边缘的一格（采矿机输出 / 交互用）
-export function entityOutputTile(e, dir = e.dir || 0) {
-  const { w, h } = footprintOf(e);
-  if (dir === 0) return { x: e.x + w, y: e.y + Math.floor((h - 1) / 2) };
-  if (dir === 1) return { x: e.x + Math.floor((w - 1) / 2), y: e.y + h };
-  if (dir === 2) return { x: e.x - 1, y: e.y + Math.floor((h - 1) / 2) };
-  return { x: e.x + Math.floor((w - 1) / 2), y: e.y - 1 };
-}
 const PLAYER_COLORS = ['#4fa3ff', '#ffb84a', '#7ed36b', '#ff6b8a', '#c38cff', '#52d6d0', '#ff8b52', '#d9d95b'];
 export const RELOAD_TIME = 1.6; // 更换弹匣耗时（秒）
 export const INTERACT_RANGE = 8; // 拆除遗址 / 墓碑与客户端界面自动关闭的交互距离（格）
@@ -415,7 +375,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   const creative = !!(options && options.creative);
   const S = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
   const state = {
-    version: 1, layoutVersion: LAYOUT_VERSION, seed, name, preset: preset.id, noEnemies, creative,
+    version: 1, seed, name, preset: preset.id, noEnemies, creative,
     createdAt: Date.now(), updatedAt: Date.now(),
     time: 0, dayTime: 0.26,
     w: W, h: H,
@@ -973,10 +933,8 @@ export function migrateLegacySave(data) {
     if (Number.isFinite(g.x)) g.x += dx;
     if (Number.isFinite(g.y)) g.y += dy;
   }
-  fresh.layoutVersion = 1;
   fresh._tileMap = new Map();
   rebuildTileMap(fresh);
-  migrateFootprintLayout(fresh);
   if (fresh.creative) refreshCreativeState(fresh);
   return fresh;
 }
@@ -986,108 +944,9 @@ export function rebuildTileMap(state) {
   for (const id in state.entities) {
     const e = state.entities[id];
     if (e.type === 'train') continue; // 列车不占用铁轨格
-    const { w, h } = footprintOf(e);
-    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-      const x = e.x + dx, y = e.y + dy;
-      if (x >= 0 && y >= 0 && x < W && y < H) state._tileMap.set(IDX(x, y), e.id);
-    }
+    if (e.x >= 0 && e.y >= 0 && e.x < W && e.y < H) state._tileMap.set(IDX(e.x, e.y), e.id);
   }
 }
-export function migrateFootprintLayout(state) {
-  if (!state || (Number(state.layoutVersion) || 0) >= LAYOUT_VERSION) return { changed: false, refunded: [], relocated: [] };
-  if (!state.entities) state.entities = {};
-  if (!Array.isArray(state.groundItems)) state.groundItems = [];
-  const players = Object.values(state.players || {}).filter(Boolean);
-  const refundPlayer = players[0] || null;
-  const list = Object.values(state.entities).filter(Boolean).sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
-  const targets = list.filter(e => { const { w, h } = footprintOf(e); return (w > 1 || h > 1) && !e.ghost && !BUILDINGS[e.type]?.ruin; });
-  const targetIds = new Set(targets.map(e => e.id));
-  const occupied = new Map();
-  for (const e of list) {
-    if (inMap(e.x, e.y)) occupied.set(IDX(e.x, e.y), e.id);
-  }
-  const clearOcc = (id) => { for (const [k, v] of [...occupied]) if (v === id) occupied.delete(k); };
-  const setOcc = (e) => { const { w, h } = footprintOf(e); for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) { const x = e.x + dx, y = e.y + dy; if (inMap(x, y)) occupied.set(IDX(x, y), e.id); } };
-  const blockedTile = (x, y) => {
-    if (!inMap(x, y)) return true;
-    const t = terrainAt(state, x, y);
-    if (t === 1 || t === 4) return true;
-    const o = oreAt(state, x, y);
-    if (o.ore === 7 && o.amt > 0) return true;
-    return false;
-  };
-  const canFit = (e, x, y) => {
-    const { w, h } = footprintOf(e);
-    if (x < 0 || y < 0 || x + w > W || y + h > H) return false;
-    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-      const tx = x + dx, ty = y + dy;
-      if (blockedTile(tx, ty)) return false;
-      const oid = occupied.get(IDX(tx, ty));
-      if (oid && oid !== e.id && targetIds.has(oid)) return false;
-    }
-    return true;
-  };
-  const refunded = [], relocated = [];
-  const dropOrRefund = (ce) => {
-    if (!ce) return;
-    if (!ce.ghost) {
-      if (refundPlayer) {
-        try { refundEntityToPlayer(ce, refundPlayer); } catch (_) { /* ignore */ }
-      } else {
-        const def = BUILDINGS[ce.type];
-        if (def?.item) state.groundItems.push({ x: ce.x + 0.5, y: ce.y + 0.5, item: def.item, count: 1, age: 0 });
-        for (const [k, v] of Object.entries(ce.inv || {})) if (v > 0) state.groundItems.push({ x: ce.x + 0.5, y: ce.y + 0.5, item: k, count: v, age: 0 });
-        for (const it of ce.items || []) if (it?.it && it.n > 0) state.groundItems.push({ x: ce.x + 0.5, y: ce.y + 0.5, item: it.it, count: it.n, age: 0 });
-      }
-      refunded.push(ce.type);
-    }
-    clearOcc(ce.id);
-    removeEntityById(state, ce.id);
-  };
-  for (const e of targets) {
-    if (!state.entities[e.id]) continue;
-    const { w, h } = footprintOf(e);
-    const oldX = e.x, oldY = e.y;
-    const baseX = oldX - Math.floor((w - 1) / 2), baseY = oldY - Math.floor((h - 1) / 2);
-    let chosen = null;
-    for (let r = 0; r <= 8 && !chosen; r++) {
-      for (let oy = -r; oy <= r && !chosen; oy++) for (let ox = -r; ox <= r && !chosen; ox++) {
-        if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
-        const tx = baseX + ox, ty = baseY + oy;
-        if (canFit(e, tx, ty)) chosen = { x: tx, y: ty };
-      }
-    }
-    // 首选位置即使有可移除的普通建筑（传送带/箱子等）也保留原扩张位置，只有被其他多格建筑挡住/地形挡住时才侧移
-    const preferred = { x: baseX, y: baseY };
-    let use = null;
-    if (canFit(e, preferred.x, preferred.y)) use = preferred;
-    else if (chosen) use = chosen;
-    if (!use) {
-      // 实在放不下：拆除并返还给玩家，避免出现重叠非法状态
-      dropOrRefund(e);
-      continue;
-    }
-    clearOcc(e.id);
-    const blockers = new Set();
-    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-      const oid = occupied.get(IDX(use.x + dx, use.y + dy));
-      if (oid && oid !== e.id) blockers.add(oid);
-    }
-    for (const bid of blockers) {
-      const ce = state.entities[bid];
-      if (ce) dropOrRefund(ce);
-      else clearOcc(bid);
-    }
-    const moved = (use.x !== oldX || use.y !== oldY);
-    e.x = use.x; e.y = use.y;
-    setOcc(e);
-    if (moved) relocated.push({ id: e.id, type: e.type, from: { x: oldX, y: oldY }, to: { x: e.x, y: e.y } });
-  }
-  state.layoutVersion = LAYOUT_VERSION;
-  rebuildTileMap(state);
-  return { changed: true, refunded, relocated };
-}
-
 export function getTileMap(state) {
   if (!state._tileMap) rebuildTileMap(state);
   return state._tileMap;
@@ -1411,7 +1270,7 @@ export function initEntityState(state, e, opts = {}) {
     e.progress = e.progress || 0; e.out = e.out || {}; e.working = false; e.sat = 1;
     if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
   }
-  if (def.fluid) { e.fluids = e.fluids || {}; ensureFluidBoxes(e); }
+  if (def.fluid) e.fluids = e.fluids || {};
   if (def.burner && !def.machine && !def.miner) { e.fuel = e.fuel || 0; e.fuelMax = e.fuelMax || def.burner.usage * 20; }
   if (def.boiler) { e.working = false; e.sat = 1; }
   if (def.steamEngine) { e.produced = 0; e.sat = 1; }
@@ -1461,11 +1320,7 @@ export function addEntity(state, type, x, y, dir = 0, opts = {}) {
   if (opts.ghost) e.ghost = true;
   initEntityState(state, e, opts);
   state.entities[id] = e;
-  const { w, h } = footprintOf(e);
-  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-    const tx = x + dx, ty = y + dy;
-    if (inMap(tx, ty)) getTileMap(state).set(IDX(tx, ty), id);
-  }
+  getTileMap(state).set(IDX(x, y), id);
   if ((def.underground || def.pipeGround) && !e.ghost) pairUnderground(state, e);
   return e;
 }
@@ -1506,11 +1361,7 @@ export function removeEntityById(state, id) {
   if (BUILDINGS[e.type]?.tombstone && Array.isArray(state.deathMarkers)) {
     state.deathMarkers = state.deathMarkers.filter(m => m.tombstoneId !== e.id && m.id !== e.id);
   }
-  const { w: fw, h: fh } = footprintOf(e);
-  for (let dy = 0; dy < fh; dy++) for (let dx = 0; dx < fw; dx++) {
-    const tx = e.x + dx, ty = e.y + dy;
-    if (inMap(tx, ty) && getTileMap(state).get(IDX(tx, ty)) === e.id) getTileMap(state).delete(IDX(tx, ty));
-  }
+  if (getTileMap(state).get(IDX(e.x, e.y)) === e.id) getTileMap(state).delete(IDX(e.x, e.y));
   delete state.entities[id];
   state.circuits = state.circuits.filter(c => c.a !== id && c.b !== id);
   delete state.signals[id];
@@ -2014,161 +1865,56 @@ function updateCraftQueue(state, p, dt, events) {
   }
 }
 
-// ── 流体网络（固定接口 + 分箱存储）────────────────────────────
-// 参照原版：管道/储液罐是一个连通箱体；锅炉、换热器、泵、炼油厂、化工厂、
-// 流体组装机等把输入箱和输出箱分开，不会让水侧和蒸汽侧穿过设备连成一张网。
-export function fluidCap(e) { return BUILDINGS[e?.type]?.fluid?.cap ?? 0; }
+// ── 流体网络 ────────────────────────────────────────────────
+export function fluidCap(e) { return BUILDINGS[e.type]?.fluid?.cap ?? 0; }
 export function fluidAmountOf(e, type) { return e.fluids?.[type] || 0; }
-export function fluidBoxIds(e) {
-  const cfg = FLUID_PORT_CONFIG[e?.type];
-  return cfg?.boxes?.length ? cfg.boxes : ['main'];
-}
-export function fluidBoxStore(e, box = 'main', create = false) {
-  if (!e) return null;
-  if (fluidBoxIds(e).length <= 1) {
-    if (!e.fluids && create) e.fluids = {};
-    return e.fluids || null;
-  }
-  if (!e.fluidBoxes && create) e.fluidBoxes = {};
-  if (create && e.fluidBoxes && !e.fluidBoxes[box]) e.fluidBoxes[box] = {};
-  return e.fluidBoxes?.[box] || null;
-}
-function recipeFluidRole(e, type) {
-  const r = e?.recipe ? RECIPES[e.recipe] : null;
-  if (!r) return null;
-  if ((r.ingredients || []).some(g => g.item === type)) return 'in';
-  if ((r.results || []).some(g => g.item === type)) return 'out';
-  return null;
-}
-function defaultFluidBox(e, type, op = 'query') {
-  const cfg = FLUID_PORT_CONFIG[e?.type];
-  if (!cfg) return 'main';
-  const boxes = cfg.boxes || ['main'];
-  if (boxes.length <= 1) return boxes[0] || 'main';
-  if (e.type === 'boiler' || e.type === 'heat-exchanger') {
-    if (type === 'steam') return 'out';
-    if (type === 'water') return 'in';
-    return op === 'add' || op === 'room' ? 'out' : 'in';
-  }
-  if (e.type === 'steam-engine' || e.type === 'steam-turbine') return 'in';
-  if (e.type === 'pump') return op === 'add' || op === 'room' ? 'out' : 'in';
-  if (e.type === 'pumpjack' || e.type === 'offshore-pump') return 'out';
-  if (e.type === 'electric-mining-drill' || e.type === 'flamethrower-turret') return 'in';
-  const role = type ? recipeFluidRole(e, type) : null;
-  if (role) return role;
-  return op === 'add' || op === 'room' ? 'out' : 'in';
-}
-export function ensureFluidBoxes(e) {
-  if (!e || !BUILDINGS[e.type]?.fluid) return;
-  const cfg = FLUID_PORT_CONFIG[e.type];
-  if (!cfg) { e.fluids = e.fluids || {}; return; }
-  const boxes = cfg.boxes || ['main'];
-  if (boxes.length <= 1) { e.fluids = e.fluids || {}; return; }
-  if (!e.fluidBoxes) e.fluidBoxes = {};
-  for (const b of boxes) if (!e.fluidBoxes[b]) e.fluidBoxes[b] = {};
-  if (e.fluids && Object.keys(e.fluids).length) {
-    // 旧存档迁移：按建筑当前配方或设备性质，把旧单箱流体分到输入/输出箱
-    for (const [k, v] of Object.entries(e.fluids)) {
-      if (!(v > 0)) continue;
-      let b = defaultFluidBox(e, k, 'query');
-      if (!boxes.includes(b)) b = boxes[0];
-      e.fluidBoxes[b][k] = (e.fluidBoxes[b][k] || 0) + v;
-    }
-    e.fluids = {};
-  }
-}
-function fluidNodeKey(id, box) { return id + ':' + box; }
-export function fluidNetworkNodes(state, start, boxId = null) {
-  const nodes = [], seen = new Set();
-  if (!start || start.ghost || !BUILDINGS[start.type]?.fluid || !fluidCap(start)) return nodes;
-  ensureFluidBoxes(start);
-  const boxes = fluidBoxIds(start);
-  let startBox = boxId || (boxes.length > 1 ? defaultFluidBox(start, null, 'query') : boxes[0]);
-  if (!boxes.includes(startBox)) startBox = boxes[0];
-  const q = [{ e: start, box: startBox }];
-  seen.add(fluidNodeKey(start.id, startBox));
+export function fluidNetwork(state, start) {
+  const list = [], seen = new Set();
+  if (!start || start.ghost || !BUILDINGS[start.type]?.fluid || !fluidCap(start)) return list;
+  const q = [start]; seen.add(start.id);
   while (q.length) {
-    const cur = q.shift(); nodes.push(cur);
-    const ports = buildingFluidPorts(cur.e, state).filter(p => p.box === cur.box);
-    for (const p of ports) {
-      const d = DIRS[p.side];
-      const nx = p.x + d.dx, ny = p.y + d.dy;
-      if (!inMap(nx, ny)) continue;
-      const nb = entityAt(state, nx, ny);
-      if (!nb || nb.ghost || nb.id === cur.e.id || !BUILDINGS[nb.type]?.fluid || !fluidCap(nb)) continue;
-      ensureFluidBoxes(nb);
-      for (const np of buildingFluidPorts(nb, state)) {
-        if (!fluidPortsConnect(p, np)) continue;
-        const key = fluidNodeKey(nb.id, np.box);
-        if (seen.has(key)) continue;
-        seen.add(key); q.push({ e: nb, box: np.box });
-      }
-    }
-    // 地下管道两端内部直接连通，可跨越中间距离
-    if (cur.box === 'main' && BUILDINGS[cur.e.type]?.pipeGround && cur.e.pairId) {
-      const pair = state.entities?.[cur.e.pairId];
-      if (pair && !pair.ghost && BUILDINGS[pair.type]?.fluid && fluidCap(pair)) {
-        ensureFluidBoxes(pair);
-        const key = fluidNodeKey(pair.id, 'main');
-        if (!seen.has(key)) { seen.add(key); q.push({ e: pair, box: 'main' }); }
+    const cur = q.shift(); list.push(cur);
+    const edges = DIRS.map(d => entityAt(state, cur.x + d.dx, cur.y + d.dy));
+    if (BUILDINGS[cur.type]?.pipeGround && cur.pairId) edges.push(state.entities[cur.pairId]);
+    for (const n of edges) {
+      if (n && !n.ghost && n.id !== start.id && !seen.has(n.id) && fluidCap(n) > 0 && BUILDINGS[n.type]?.fluid && (n.role !== 'exit' || BUILDINGS[cur.type]?.pipeGround || true)) {
+        // 地下管道对的另一端可以跳过中间距离；普通管道只连相邻流体设备
+        seen.add(n.id); q.push(n);
       }
     }
   }
-  return nodes;
+  return list;
 }
-export function fluidNetwork(state, start, boxId = null) {
-  const out = [], seen = new Set();
-  for (const n of fluidNetworkNodes(state, start, boxId)) {
-    if (seen.has(n.e.id)) continue;
-    seen.add(n.e.id); out.push(n.e);
-  }
-  return out;
-}
-export function fluidNetworkAmount(state, start, type, boxId = null) {
-  const boxes = fluidBoxIds(start);
-  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'query') : boxes[0]);
+export function fluidNetworkAmount(state, start, type) {
   let s = 0;
-  for (const n of fluidNetworkNodes(state, start, box)) s += fluidBoxStore(n.e, n.box)?.[type] || 0;
+  for (const e of fluidNetwork(state, start)) s += e.fluids?.[type] || 0;
   return s;
 }
-export function fluidNetworkRoom(state, start, type, boxId = null) {
-  const boxes = fluidBoxIds(start);
-  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'room') : boxes[0]);
+export function fluidNetworkRoom(state, start, type) {
   let s = 0;
-  for (const n of fluidNetworkNodes(state, start, box)) {
-    const store = fluidBoxStore(n.e, n.box) || {};
-    let total = 0; for (const v of Object.values(store)) total += v;
-    s += Math.max(0, fluidCap(n.e) - total);
-  }
+  for (const e of fluidNetwork(state, start)) s += Math.max(0, fluidCap(e) - (e.fluids?.[type] || 0));
   return s;
 }
-export function fluidNetworkAdd(state, start, type, amount, boxId = null) {
-  const boxes = fluidBoxIds(start);
-  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'add') : boxes[0]);
+export function fluidNetworkAdd(state, start, type, amount) {
   let left = amount;
-  const net = fluidNetworkNodes(state, start, box);
-  for (const n of net) {
-    const store = fluidBoxStore(n.e, n.box, true); if (!store) continue;
-    let total = 0; for (const v of Object.values(store)) total += v;
-    const cap = fluidCap(n.e), room = cap - total;
+  const net = fluidNetwork(state, start);
+  for (const e of net) {
+    const cap = fluidCap(e), cur = e.fluids?.[type] || 0, room = cap - cur;
     if (room <= 0) continue;
-    const take = Math.min(room, left), cur = store[type] || 0;
-    store[type] = cur + take; left -= take;
+    const take = Math.min(room, left);
+    e.fluids = e.fluids || {}; e.fluids[type] = cur + take; left -= take;
     if (left <= 1e-9) break;
   }
   return amount - left;
 }
-export function fluidNetworkTake(state, start, type, amount, boxId = null) {
-  const boxes = fluidBoxIds(start);
-  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'query') : boxes[0]);
+export function fluidNetworkTake(state, start, type, amount) {
   let left = amount;
-  const net = fluidNetworkNodes(state, start, box);
-  for (const n of net) {
-    const store = fluidBoxStore(n.e, n.box); if (!store) continue;
-    const cur = store[type] || 0;
+  const net = fluidNetwork(state, start);
+  for (const e of net) {
+    const cur = e.fluids?.[type] || 0;
     if (cur <= 0) continue;
     const take = Math.min(cur, left);
-    store[type] = cur - take; if (store[type] <= 1e-9) delete store[type];
+    e.fluids[type] = cur - take; if (e.fluids[type] <= 1e-9) delete e.fluids[type];
     left -= take;
     if (left <= 1e-9) break;
   }
@@ -2532,8 +2278,7 @@ export function entityWantsPower(state, e) {
   if (def.radar || def.roboport || def.beacon) return true;
   if (def.turret) {
     if (def.turret.laser) {
-      const c = entityCenter(e);
-      for (const en of allCombatTargets(state)) if (dist(en.x, en.y, c.x, c.y) <= def.turret.range) return true;
+      for (const en of allCombatTargets(state)) if (dist(en.x, en.y, e.x + 0.5, e.y + 0.5) <= def.turret.range) return true;
       return false;
     }
     return false;
@@ -2555,7 +2300,7 @@ function updatePower(state, dt, events) {
     if (def.powerSwitch && (e.enabled === false || !circuitPresetAllows(state, e))) offSwitches.push(e);
   }
   // 断开的电源开关会切断其连接的电杆网络（不是只关掉身边 1.5 格内的设备）。
-  const nearOffSwitch = e => offSwitches.some(s => dist(entityCenter(e).x, entityCenter(e).y, entityCenter(s).x, entityCenter(s).y) <= 1.5);
+  const nearOffSwitch = e => offSwitches.some(s => dist(e.x, e.y, s.x, s.y) <= 1.5);
   // 并查集
   const parent = new Map();
   for (const p of poles) parent.set(p.id, p.id);
@@ -2564,17 +2309,16 @@ function updatePower(state, dt, events) {
   for (let i = 0; i < poles.length; i++) for (let j = i + 1; j < poles.length; j++) {
     const a = poles[i], b = poles[j];
     const reach = Math.min(BUILDINGS[a.type].pole.wire, BUILDINGS[b.type].pole.wire) + 0.5;
-    const ac = entityCenter(a), bc = entityCenter(b);
-    if (dist(ac.x, ac.y, bc.x, bc.y) <= reach) union(a.id, b.id);
+    if (dist(a.x + 0.5, a.y + 0.5, b.x + 0.5, b.y + 0.5) <= reach) union(a.id, b.id);
   }
   // 每个用电/发电设备归属到最近的电线杆网络
   const netOf = e => {
     let best = null, bd = 1e9;
     for (const p of poles) {
-      if (!BUILDINGS[p.type].pole) continue;
-      const ec = entityCenter(e), pc = entityCenter(p);
-      const d0 = dist(ec.x, ec.y, pc.x, pc.y);
-      if (d0 <= BUILDINGS[p.type].pole.wire + 0.25 && d0 < bd) { bd = d0; best = p; }
+      if (dist(e.x + 0.5, e.y + 0.5, p.x + 0.5, p.y + 0.5) <= BUILDINGS[p.type].pole.wire + 0.25) {
+        const d = dist(e.x + 0.5, e.y + 0.5, p.x + 0.5, p.y + 0.5);
+        if (d < bd) { bd = d; best = p; }
+      }
     }
     return best ? find(best.id) : null;
   };
@@ -2585,17 +2329,15 @@ function updatePower(state, dt, events) {
   if (offSwitches.length) {
     for (const s of offSwitches) {
       let best = null, bd = 1e9;
-      const sc = entityCenter(s);
       for (const p of poles) {
-        const pc = entityCenter(p), reach = BUILDINGS[p.type].pole.wire + 1.5;
-        const d = dist(sc.x, sc.y, pc.x, pc.y);
+        const reach = BUILDINGS[p.type].pole.wire + 1.5;
+        const d = dist(s.x + 0.5, s.y + 0.5, p.x + 0.5, p.y + 0.5);
         if (d <= reach && d < bd) { bd = d; best = p; }
       }
       if (best) offNetRoots.add(find(best.id));
       // 开关两侧若各有一根不相连的电杆，则两侧一起视为被开关分隔
       for (const p of poles) {
-        const pc = entityCenter(p);
-        if (dist(sc.x, sc.y, pc.x, pc.y) <= 2.4) offNetRoots.add(find(p.id));
+        if (dist(s.x + 0.5, s.y + 0.5, p.x + 0.5, p.y + 0.5) <= 2.4) offNetRoots.add(find(p.id));
       }
     }
   }
@@ -2628,7 +2370,7 @@ function updatePower(state, dt, events) {
       const se = BUILDINGS[e.type].steamEngine || {};
       e.powerCap = se.power || 900000;
       e.steamRate = se.steam || 30;
-      e.cap = fluidNetworkAmount(state, e, 'steam', 'in') > 0.05 ? e.powerCap : 0;
+      e.cap = fluidNetworkAmount(state, e, 'steam') > 0.05 ? e.powerCap : 0;
       e.produced = 0;
     }
     let demand = 0;
@@ -2667,54 +2409,12 @@ function updatePower(state, dt, events) {
     for (const a of net.acc) if (a.charge === undefined) a.charge = 0;
     // 蒸汽机消耗蒸汽
     for (const e of net.steam) {
-      if (e.produced > 0) fluidNetworkTake(state, e, 'steam', (e.produced / (e.powerCap || 900000)) * (e.steamRate || 30) * dt, 'in');
+      if (e.produced > 0) fluidNetworkTake(state, e, 'steam', (e.produced / (e.powerCap || 900000)) * (e.steamRate || 30) * dt);
     }
   }
   // 不在任何电网里的设备
   for (const e of consumers) if (e._net == null) e.sat = 0;
   for (const p of poles) p.sat = 1;
-}
-// 泵：把输入口一侧管网里的流体泵到输出口一侧管网（官方 1200 流体/秒），单向运送
-function updatePumps(state, dt) {
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost || e.type !== 'pump') continue;
-    if ((e.sat ?? 0) <= 0.02) { e.working = false; continue; }
-    const inNodes = fluidNetworkNodes(state, e, 'in');
-    const outNodes = fluidNetworkNodes(state, e, 'out');
-    // 输出侧已有流体时，只允许继续输送同一种流体，避免不同液体混在一起
-    const outTypes = new Set();
-    for (const n of outNodes) {
-      const st = fluidBoxStore(n.e, n.box);
-      if (!st) continue;
-      for (const [k, v] of Object.entries(st)) if (v > 0.0001) outTypes.add(k);
-    }
-    if (outTypes.size > 1) { e.working = false; continue; }
-    const onlyType = outTypes.size === 1 ? [...outTypes][0] : null;
-    const totals = new Map();
-    for (const n of inNodes) {
-      const st = fluidBoxStore(n.e, n.box);
-      if (!st) continue;
-      for (const [k, v] of Object.entries(st)) if (v > 1e-9) totals.set(k, (totals.get(k) || 0) + v);
-    }
-    let pick = null, best = 0;
-    for (const [k, v] of totals) {
-      if (onlyType && k !== onlyType) continue;
-      if (v > best) { best = v; pick = k; }
-    }
-    if (!pick) { e.working = false; continue; }
-    let room = 0;
-    for (const n of outNodes) {
-      const st = fluidBoxStore(n.e, n.box) || {};
-      let total = 0; for (const v of Object.values(st)) total += v;
-      room += Math.max(0, fluidCap(n.e) - total);
-    }
-    const move = Math.min(best, room, 1200 * dt);
-    if (move <= 1e-9) { e.working = false; continue; }
-    const taken = fluidNetworkTake(state, e, pick, move, 'in');
-    const added = fluidNetworkAdd(state, e, pick, taken, 'out');
-    e.working = added > 0;
-  }
 }
 function BUILDDINGS_usage(e) {
   const def = BUILDINGS[e.type];
@@ -2783,21 +2483,21 @@ const entityWantsPowerCache = new Map();
 function hasCraftIngredients(state, e, r) {
   for (const g of r.ingredients) {
     if (ITEMS[g.item]?.fluid) {
-      if (fluidNetworkAmount(state, e, g.item, 'in') < g.count - 1e-6) return false;
+      if (fluidNetworkAmount(state, e, g.item) < g.count - 1e-6) return false;
     } else if ((e.inv[g.item] || 0) < g.count) return false;
   }
   return true;
 }
 function consumeCraftIngredients(state, e, r) {
   for (const g of r.ingredients) {
-    if (ITEMS[g.item]?.fluid) fluidNetworkTake(state, e, g.item, g.count, 'in');
+    if (ITEMS[g.item]?.fluid) fluidNetworkTake(state, e, g.item, g.count);
     else invRemove(e.inv, g.item, g.count);
   }
 }
 function canOutputRecipe(state, e, r) {
   for (const g of r.results) {
     if (ITEMS[g.item]?.fluid) {
-      if (fluidNetworkRoom(state, e, g.item, 'out') < g.count - 1e-6) return false;
+      if (fluidNetworkRoom(state, e, g.item) < g.count - 1e-6) return false;
     }
   }
   return true;
@@ -2806,7 +2506,7 @@ function produceRecipeResults(state, e, r, events, player, prodBonus = 0) {
   for (const g of r.results) {
     if (g.chance !== undefined && g.chance < 1 && nextRand(state) > g.chance) continue;
     if (ITEMS[g.item]?.fluid) {
-      fluidNetworkAdd(state, e, g.item, g.count, 'out');
+      fluidNetworkAdd(state, e, g.item, g.count);
       recordCraft(state, g.item, g.count, events);
     } else if (BUILDINGS[e.type]?.rocketSilo && g.item === 'rocket-part') {
       e.parts = (e.parts || 0) + g.count;
@@ -2873,31 +2573,23 @@ function updateBoiler(state, e, dt, events) {
   if (!def.boiler) return;
   // 官方 2.0.77：1.8MW 锅炉把 60 水/秒加热成 60 蒸汽/秒，可供 2 台 30 蒸汽/秒的蒸汽机
   const waterNeed = 60 * dt, steamOut = 60 * dt;
-  if (fluidNetworkAmount(state, e, 'water', 'in') < waterNeed) { e.working = false; return; }
-  if (fluidNetworkRoom(state, e, 'steam', 'out') < steamOut) { e.working = false; return; }
+  if (fluidNetworkAmount(state, e, 'water') < waterNeed) { e.working = false; return; }
+  if (fluidNetworkRoom(state, e, 'steam') < steamOut) { e.working = false; return; }
   if ((e.fuel || 0) <= 0) { e.working = false; return; }
   if (!burnFuel(e, dt)) { e.working = false; return; }
-  fluidNetworkTake(state, e, 'water', waterNeed, 'in');
-  fluidNetworkAdd(state, e, 'steam', steamOut, 'out');
+  fluidNetworkTake(state, e, 'water', waterNeed);
+  fluidNetworkAdd(state, e, 'steam', steamOut);
   e.working = true;
 }
 function reactorActive(r) {
   if (!r || r.ghost || !BUILDINGS[r.type]?.reactor) return false;
   return r.working === true || r.burnLeft > 0 || (r.inv?.['uranium-fuel-cell'] || 0) > 0;
 }
-function heatPortsLinked(a, b) {
-  const pa = buildingHeatPorts(a), pb = buildingHeatPorts(b);
-  if (!pa.length || !pb.length) return false;
-  for (const p of pa) for (const q of pb) if (heatPortsConnect(p, q)) return true;
-  return false;
-}
 function reactorNeighborCount(state, r) {
-  let n = 0; const seen = new Set();
-  for (const p of buildingHeatPorts(r)) {
-    const d = DIRS[p.side];
-    const o = entityAt(state, p.x + d.dx, p.y + d.dy);
-    if (!o || o.ghost || o.id === r.id || seen.has(o.id) || !BUILDINGS[o.type]?.reactor || !reactorActive(o)) continue;
-    if (heatPortsLinked(r, o)) { seen.add(o.id); n++; }
+  let n = 0;
+  for (const d of DIRS) {
+    const o = entityAt(state, r.x + d.dx, r.y + d.dy);
+    if (reactorActive(o)) n++;
   }
   return n;
 }
@@ -2940,16 +2632,14 @@ function updateHeatExchangers(state, dt, events) {
   const heatedExch = new Set();
   for (const start of nodes) {
     if (visited.has(start.id)) continue;
-    // 先找同一个热网连通分量：只沿热接口（热管四向、反应堆四边、换热器底边中心）连通
+    // 先找同一个热管/反应堆连通分量
     const comp = [], queue = [start];
     visited.add(start.id);
     while (queue.length) {
       const cur = queue.shift(); comp.push(cur);
-      for (const p of buildingHeatPorts(cur)) {
-        const d = DIRS[p.side];
-        const n = entityAt(state, p.x + d.dx, p.y + d.dy);
+      for (const d of DIRS) {
+        const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
         if (!n || !nodeIds.has(n.id) || visited.has(n.id)) continue;
-        if (!heatPortsLinked(cur, n)) continue;
         visited.add(n.id); queue.push(n);
       }
     }
@@ -2958,22 +2648,24 @@ function updateHeatExchangers(state, dt, events) {
     let totalMW = 0;
     for (const r of activeReactors) {
       const rd = BUILDINGS[r.type].reactor;
-      const adj = reactorNeighborCount(state, r);
+      let adj = 0;
+      for (const d of DIRS) {
+        const n = entityAt(state, r.x + d.dx, r.y + d.dy);
+        if (n && !n.ghost && BUILDINGS[n.type]?.reactor && n.working) adj++;
+      }
       r.neighborCount = adj;
       r.powerMW = (rd.powerMW || 40) * (1 + adj * (rd.neighborBonus ?? 1));
       totalMW += r.powerMW;
     }
     const slots = Math.floor(totalMW / 10 + 1e-6);
     if (slots <= 0) continue;
-    // 收集热接口紧贴热网的换热器（只认换热器底边中心热口），按总热量配额分配
+    // 收集紧贴热网（反应堆或热管）的换热器，按总热量配额分配
     const candidates = [];
     const seenEx = new Set();
     for (const cur of comp) {
-      for (const p of buildingHeatPorts(cur)) {
-        const d = DIRS[p.side];
-        const n = entityAt(state, p.x + d.dx, p.y + d.dy);
-        if (!n || !exchIds.has(n.id) || heatedExch.has(n.id) || seenEx.has(n.id)) continue;
-        if (!heatPortsLinked(n, cur)) continue;
+      for (const d of DIRS) {
+        const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
+        if (!n || n.ghost || !exchIds.has(n.id) || heatedExch.has(n.id) || seenEx.has(n.id)) continue;
         seenEx.add(n.id); candidates.push(n);
       }
     }
@@ -2988,10 +2680,10 @@ function updateHeatExchangers(state, dt, events) {
     if (!ex._heat) continue;
     const rate = BUILDINGS[ex.type]?.heatExchanger?.water || 103.09278;
     const waterNeed = rate * dt, steamOut = rate * dt;
-    if (fluidNetworkAmount(state, ex, 'water', 'in') < waterNeed - 1e-9) { ex.working = false; continue; }
-    if (fluidNetworkRoom(state, ex, 'steam', 'out') < steamOut - 1e-9) { ex.working = false; continue; }
-    fluidNetworkTake(state, ex, 'water', waterNeed, 'in');
-    fluidNetworkAdd(state, ex, 'steam', steamOut, 'out');
+    if (fluidNetworkAmount(state, ex, 'water') < waterNeed - 1e-9) { ex.working = false; continue; }
+    if (fluidNetworkRoom(state, ex, 'steam') < steamOut - 1e-9) { ex.working = false; continue; }
+    fluidNetworkTake(state, ex, 'water', waterNeed);
+    fluidNetworkAdd(state, ex, 'steam', steamOut);
     ex.working = true;
   }
 }
@@ -3001,16 +2693,14 @@ function updatePumpjack(state, e, dt, events) {
   const mods = getModuleStats(state, e);
   if (def.pumpjack) {
     if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
-    let oilTile = null;
-    for (const t of entityTiles(e)) if (inMap(t.x, t.y) && oreAt(state, t.x, t.y).ore === 6) { oilTile = t; break; }
-    if (!oilTile) { e.working = false; return; }
-    const idx = IDX(oilTile.x, oilTile.y);
+    const idx = IDX(e.x, e.y);
+    if (oreAt(state, e.x, e.y).ore !== 6) { e.working = false; return; }
     const key = String(idx);
     state.oilInitialYield = state.oilInitialYield || {};
     state.oilExtracted = state.oilExtracted || {};
     if (state.oilInitialYield[key] === undefined) {
       // 油田单格初始丰度 30%～100%，按地图种子与坐标确定性生成
-      const h = (((Math.imul(oilTile.x + 1, 374761393) ^ Math.imul(oilTile.y + 1, 668265263) ^ Math.imul((state.seed || 1) | 0, 2246822519)) >>> 0) / 4294967296);
+      const h = (((Math.imul(e.x + 1, 374761393) ^ Math.imul(e.y + 1, 668265263) ^ Math.imul((state.seed || 1) | 0, 2246822519)) >>> 0) / 4294967296);
       state.oilInitialYield[key] = 0.3 + h * 0.7;
     }
     const initial = state.oilInitialYield[key];
@@ -3018,7 +2708,7 @@ function updatePumpjack(state, e, dt, events) {
     // 官方：每开采 300 原油，丰度下降 1%，最低不低于 20%；100% 丰度对应 10 原油/秒。
     const yieldPct = Math.max(0.2, initial - 0.01 * Math.floor(extracted / 300));
     const rate = 10 * yieldPct * (e.sat ?? 1) * mods.speed;
-    const room = fluidNetworkRoom(state, e, 'crude-oil', 'out');
+    const room = fluidNetworkRoom(state, e, 'crude-oil');
     const baseAdd = Math.min(room, dt * rate);
     if (baseAdd > 0) {
       let out = baseAdd;
@@ -3028,19 +2718,17 @@ function updatePumpjack(state, e, dt, events) {
         out += Math.floor(bonus) + (nextRand(state) < (bonus - Math.floor(bonus)) ? 1 : 0);
         out = Math.min(out, room);
       }
-      fluidNetworkAdd(state, e, 'crude-oil', out, 'out');
+      fluidNetworkAdd(state, e, 'crude-oil', out);
       state.oilExtracted[key] = extracted + baseAdd;
       recordMined(state, 'crude-oil', out, events);
     }
     e.working = baseAdd > 0;
   } else if (e.type === 'offshore-pump') {
-    let adjWater = false;
-    for (const t of entityAdjacentTiles(e)) if (inMap(t.x, t.y) && terrainAt(state, t.x, t.y) === 1) { adjWater = true; break; }
-    if (!adjWater) { e.working = false; return; }
-    const room = fluidNetworkRoom(state, e, 'water', 'out');
+    if (!hasAdjacentWater(state, e.x, e.y)) { e.working = false; return; }
+    const room = fluidNetworkRoom(state, e, 'water');
     // 官方 2.0.77：抽水速度 20 流体/tick = 1200 水/秒
     const add = Math.min(room, 1200 * dt);
-    if (add > 0) fluidNetworkAdd(state, e, 'water', add, 'out');
+    if (add > 0) fluidNetworkAdd(state, e, 'water', add);
     e.working = add > 0;
   }
 }
@@ -3054,10 +2742,8 @@ function minerOreTarget(state, e) {
   const span = Math.ceil(r);
   const tech = getTechMods(state);
   let best = null, bestD = 1e9, bestKey = 0;
-  const center = entityCenter(e);
-  const baseX = Math.floor(center.x), baseY = Math.floor(center.y);
   for (let dy = -span; dy <= span; dy++) for (let dx = -span; dx <= span; dx++) {
-    const x = baseX + dx, y = baseY + dy;
+    const x = e.x + dx, y = e.y + dy;
     if (!inMap(x, y)) continue;
     const d = Math.hypot(dx, dy);
     if (d > r + 0.001) continue;
@@ -3066,7 +2752,7 @@ function minerOreTarget(state, e) {
     if (c.ore === 5) {
       if (def.burner || !def.electric) continue;
       if (!tech.flags['mining-with-fluid']) continue;
-      if (fluidNetworkAmount(state, e, 'sulfuric-acid', 'in') < 1 - 1e-6) continue;
+      if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) continue;
     }
     const key = y * W + x;
     if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && key < bestKey)) {
@@ -3089,10 +2775,10 @@ function updateMiner(state, e, dt, events, player) {
     e.working = false; return;
   }
   if (e.oreDepletedNotified) e.oreDepletedNotified = false;
-  // 自动向面前一格输出（多格建筑取朝向一侧的占格边缘）
+  // 自动向面前一格输出
   if (invTotal(e.out) > 0) {
-    const ft = entityOutputTile(e, e.dir || 0);
-    const dst = containerAt(state, ft.x, ft.y);
+    const d = DIRS[e.dir];
+    const dst = containerAt(state, e.x + d.dx, e.y + d.dy);
     if (dst) for (const it of Object.keys(e.out)) {
       const put = depositItem(state, dst, it, e.out[it]);
       if (put > 0) { invRemove(e.out, it, put); if ((e.out[it] || 0) <= 0) delete e.out[it]; }
@@ -3114,8 +2800,8 @@ function updateMiner(state, e, dt, events, player) {
     const cur = minerOreTarget(state, e);
     if (!cur) break;
     if (cur.ore === 5) {
-      if (fluidNetworkAmount(state, e, 'sulfuric-acid', 'in') < 1 - 1e-6) break;
-      fluidNetworkTake(state, e, 'sulfuric-acid', 1, 'in');
+      if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) break;
+      fluidNetworkTake(state, e, 'sulfuric-acid', 1);
     }
     const item = oreItem(cur.ore);
     let extra = Math.floor(prodChance);
@@ -3186,49 +2872,29 @@ export function canPlaceType(state, type, x, y, dir, opts = {}) {
   const def = BUILDINGS[type];
   if (!def) return { ok: false, why: '未知建筑' };
   const existing = entityAt(state, x, y);
+  const terrain = terrainAt(state, x, y);
+  const ore = oreAt(state, x, y);
   if (def.landfill) {
-    if (terrainAt(state, x, y) !== 1) return { ok: false, why: '填海料只能铺在水面上' };
-    if (existing && !(opts.replaceGhost && existing.ghost)) return { ok: false, why: '这里已有建筑' };
+    if (terrain !== 1) return { ok: false, why: '填海料只能铺在水面上' };
     return { ok: true };
   }
-  const { w, h } = footprintOf(type);
   const onRail = existing && existing.type === 'rail' && (def.train || def.trainCar);
+  if (existing && !onRail && !(opts.replaceGhost && existing.ghost)) return { ok: false, why: '这里已有建筑' };
+  if (terrain === 1) return { ok: false, why: '不能建在水面上' };
+  if (terrain === 4) return { ok: false, why: '不能建在悬崖上' };
+  if (ore.ore === 7) return { ok: false, why: '先砍掉这里的树' };
+  if (def.miner) {
+    if (ore.ore < 1 || ore.ore > 5 || ore.amt <= 0) return { ok: false, why: '采矿机必须放在矿脉上' };
+  }
+  if (def.pumpjack && ore.ore !== 6) return { ok: false, why: '抽油机必须放在原油油田上' };
+  if (type === 'offshore-pump' && !hasAdjacentWater(state, x, y)) return { ok: false, why: '抽水机必须紧邻湖水' };
   if (def.train || def.trainCar) {
     if (!onRail) return { ok: false, why: '列车与车厢只能放在铁轨上' };
     if (existing.trainOccupied) return { ok: false, why: '这段铁轨上已经停着列车或车厢' };
-    return { ok: true };
-  }
-  let hasMinerOre = false, hasOil = false;
-  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-    const tx = x + dx, ty = y + dy;
-    if (!inMap(tx, ty)) return { ok: false, why: '超出地图边界' };
-    const ex = entityAt(state, tx, ty);
-    if (ex && !(def.trainCar && ex.type === 'rail')) {
-      if (!(opts.replaceGhost && ex.ghost)) return { ok: false, why: '这里已有建筑' };
-    }
-    const terrain = terrainAt(state, tx, ty);
-    if (terrain === 1) return { ok: false, why: '不能建在水面上' };
-    if (terrain === 4) return { ok: false, why: '不能建在悬崖上' };
-    const ore = oreAt(state, tx, ty);
-    if (ore.ore === 7 && ore.amt > 0) return { ok: false, why: '先砍掉这里的树' };
-    if (ore.ore >= 1 && ore.ore <= 5 && ore.amt > 0) hasMinerOre = true;
-    if (ore.ore === 6) hasOil = true;
-  }
-  if (def.miner && !hasMinerOre) return { ok: false, why: '采矿机必须放在矿脉上' };
-  if (def.pumpjack && !hasOil) return { ok: false, why: '抽油机必须放在原油油田上' };
-  if (type === 'offshore-pump') {
-    let adjWater = false;
-    const probe = { type, x, y };
-    for (const t of entityAdjacentTiles(probe)) if (inMap(t.x, t.y) && terrainAt(state, t.x, t.y) === 1) { adjWater = true; break; }
-    if (!adjWater) return { ok: false, why: '抽水机必须紧邻湖水' };
   }
   if (def.railStop) {
     let adjRail = false;
-    const probe = { type, x, y };
-    for (const t of entityAdjacentTiles(probe)) {
-      if (!inMap(t.x, t.y)) continue;
-      const n = entityAt(state, t.x, t.y); if (n && n.type === 'rail') adjRail = true;
-    }
+    for (const d of DIRS) { const n = entityAt(state, x + d.dx, y + d.dy); if (n && n.type === 'rail') adjRail = true; }
     if (!adjRail) return { ok: false, why: '火车站必须紧邻铁轨' };
   }
   return { ok: true };
@@ -3423,7 +3089,7 @@ export function applyAction(state, playerId, a, events) {
       if (p.dead) return;
       const e = entityAt(state, a.x, a.y), def = e && BUILDINGS[e.type];
       if (!e || e.ghost || !def || def.ruin || def.tombstone || def.train || def.trainCar) return;
-      if (distanceToEntity(e, p.x, p.y) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法旋转', to: playerId }); return; }
+      if (dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法旋转', to: playerId }); return; }
       e.dir = ((e.dir || 0) + 1) & 3;
       // 旋转后同步调整传送带等实体附带的朝向字段
       if (typeof e.outputDir === 'number') e.outputDir = (e.outputDir + 1) & 3;
@@ -4688,7 +4354,6 @@ export function tickGame(state, dt, events) {
     if (BUILDINGS[e.type]?.boiler) updateBoiler(state, e, dt, events);
   }
   updatePower(state, dt, events);
-  updatePumps(state, dt);
   updateRepairStations(state, dt);
   for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost && BUILDINGS[e.type]?.reactor) updateReactor(state, e, dt, events); }
   updateHeatExchangers(state, dt, events);
@@ -5105,7 +4770,6 @@ function updateRobots(state, dt, events) {
     const rd = BUILDINGS[rp.type]?.roboport || {};
     return { logistic: rd.logisticRange ?? 25, construction: rd.constructionRange ?? 55 };
   };
-  const ec = e => entityCenter(e);
   const tm = getTechMods(state);
   const botSpeed = 1 + (tm.workerSpeed || 0);
   const botCargo = 1 + Math.floor(tm.workerStorage || 0);
@@ -5120,25 +4784,21 @@ function updateRobots(state, dt, events) {
     let bestRp = null, bestD = 1e9;
     for (const rp of roboports) {
       if (botCount(rp.id, 'build') >= (rp.robotCounts?.construction || 0)) continue;
-      const rc = ec(rp), gc = ec(g);
-      const d = dist(rc.x, rc.y, gc.x, gc.y);
+      const d = dist(rp.x + 0.5, rp.y + 0.5, g.x + 0.5, g.y + 0.5);
       if (d <= rpRanges(rp).construction && d < bestD) { bestD = d; bestRp = rp; }
     }
     if (!bestRp) continue;
-    const rpc = ec(bestRp);
-    const chestCenter = c => ({ x: c.x + footprintOf(c).w / 2, y: c.y + footprintOf(c).h / 2 });
-    const avail = chests.filter(c => { const cc = chestCenter(c); return dist(cc.x, cc.y, rpc.x, rpc.y) <= rpRanges(bestRp).logistic && (c.inv?.[item] || 0) > 0; });
+    const avail = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= rpRanges(bestRp).logistic && (c.inv?.[item] || 0) > 0);
     const got = takeReserved(state, avail, item, 1);
     if (!got) continue;
     const src = got.chest;
-    const sc = chestCenter(src), gc2 = ec(g);
-    const d1 = dist(rpc.x, rpc.y, sc.x, sc.y);
-    const d2 = dist(sc.x, sc.y, gc2.x, gc2.y);
+    const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
+    const d2 = dist(src.x + 0.5, src.y + 0.5, g.x + 0.5, g.y + 0.5);
     state.bots.push({
       id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'build', phase: 0, t: 0,
-      from: { x: rpc.x, y: rpc.y }, pick: { x: sc.x, y: sc.y }, to: { x: gc2.x, y: gc2.y },
+      from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: g.x + 0.5, y: g.y + 0.5 },
       dur1: Math.max(0.15, d1 / (8 * botSpeed)), dur2: Math.max(0.15, d2 / (8 * botSpeed)), item, qty: 1, ghost: g.id,
-      px: rpc.x, py: rpc.y, color: '#f1c45a'
+      px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#f1c45a'
     });
   }
   // 物流机器人：把供货箱/储存箱的物品送到需求箱
@@ -5158,25 +4818,21 @@ function updateRobots(state, dt, events) {
       let bestRp = null, bd = 1e9;
       for (const rp of roboports) {
         if (botCount(rp.id, 'logistic') >= (rp.robotCounts?.logistic || 0)) continue;
-        const c = ec(rp), rq = ec(req);
-        const d = dist(c.x, c.y, rq.x, rq.y);
+        const d = dist(rp.x + 0.5, rp.y + 0.5, req.x + 0.5, req.y + 0.5);
         if (d <= rpRanges(rp).logistic && d < bd) { bd = d; bestRp = rp; }
       }
       if (!bestRp) continue;
-      const rpc = ec(bestRp);
-      const chestCenter = c => ({ x: c.x + footprintOf(c).w / 2, y: c.y + footprintOf(c).h / 2 });
-      const availChests = chests.filter(c => { const cc = chestCenter(c); return dist(cc.x, cc.y, rpc.x, rpc.y) <= rpRanges(bestRp).logistic && (c.inv?.[item] || 0) > 0; });
+      const availChests = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= rpRanges(bestRp).logistic && (c.inv?.[item] || 0) > 0);
       const got = takeReserved(state, availChests, item, Math.min(deficit, botCargo));
       if (!got) continue;
       const src = got.chest;
-      const sc = chestCenter(src), rqc = ec(req);
-      const d1 = dist(rpc.x, rpc.y, sc.x, sc.y);
-      const d2 = dist(sc.x, sc.y, rqc.x, rqc.y);
+      const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
+      const d2 = dist(src.x + 0.5, src.y + 0.5, req.x + 0.5, req.y + 0.5);
       state.bots.push({
         id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'logistic', phase: 0, t: 0,
-        from: { x: rpc.x, y: rpc.y }, pick: { x: sc.x, y: sc.y }, to: { x: rqc.x, y: rqc.y },
+        from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: req.x + 0.5, y: req.y + 0.5 },
         dur1: Math.max(0.15, d1 / (8 * botSpeed)), dur2: Math.max(0.15, d2 / (8 * botSpeed)), item, qty: got.qty, reqId: req.id,
-        px: rpc.x, py: rpc.y, color: '#69b7ff'
+        px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#69b7ff'
       });
       deficit -= got.qty;
       if (deficit <= 0) break;
@@ -5193,18 +4849,14 @@ function updateRobots(state, dt, events) {
     let deficit = targetStock - have - inflight;
     if (deficit <= 0) continue;
     if (invTotal(e.inv || {}) >= 500) continue;
-    const te = ec(e);
     let bestRp = null, bd = 1e9;
     for (const rp of roboports) {
       if (botCount(rp.id, 'logistic') >= (rp.robotCounts?.logistic || 0)) continue;
-      const rc = ec(rp);
-      const d = dist(rc.x, rc.y, te.x, te.y);
+      const d = dist(rp.x + 0.5, rp.y + 0.5, e.x + 0.5, e.y + 0.5);
       if (d <= rpRanges(rp).logistic && d < bd) { bd = d; bestRp = rp; }
     }
     if (!bestRp) continue;
-    const rpc = ec(bestRp);
-    const chestCenter = c => ({ x: c.x + footprintOf(c).w / 2, y: c.y + footprintOf(c).h / 2 });
-    const inRange = chests.filter(c => { const cc = chestCenter(c); return dist(cc.x, cc.y, rpc.x, rpc.y) <= rpRanges(bestRp).logistic; });
+    const inRange = chests.filter(c => dist(c.x + 0.5, c.y + 0.5, bestRp.x + 0.5, bestRp.y + 0.5) <= rpRanges(bestRp).logistic);
     for (const k of opts) {
       if (deficit <= 0) break;
       const availChests = inRange.filter(c => (c.inv?.[k] || 0) > 0);
@@ -5212,14 +4864,13 @@ function updateRobots(state, dt, events) {
       const got = takeReserved(state, availChests, k, Math.min(deficit, botCargo));
       if (!got) continue;
       const src = got.chest;
-      const sc = chestCenter(src);
-      const d1 = dist(rpc.x, rpc.y, sc.x, sc.y);
-      const d2 = dist(sc.x, sc.y, te.x, te.y);
+      const d1 = dist(bestRp.x + 0.5, bestRp.y + 0.5, src.x + 0.5, src.y + 0.5);
+      const d2 = dist(src.x + 0.5, src.y + 0.5, e.x + 0.5, e.y + 0.5);
       state.bots.push({
         id: 'bot' + state.nextId++, homeId: bestRp.id, kind: 'resupply', phase: 0, t: 0,
-        from: { x: rpc.x, y: rpc.y }, pick: { x: sc.x, y: sc.y }, to: { x: te.x, y: te.y },
+        from: { x: bestRp.x + 0.5, y: bestRp.y + 0.5 }, pick: { x: src.x + 0.5, y: src.y + 0.5 }, to: { x: e.x + 0.5, y: e.y + 0.5 },
         dur1: Math.max(0.15, d1 / (8 * botSpeed)), dur2: Math.max(0.15, d2 / (8 * botSpeed)), item: k, qty: got.qty, turretId: e.id,
-        px: rpc.x, py: rpc.y, color: '#ffb24a'
+        px: bestRp.x + 0.5, py: bestRp.y + 0.5, color: '#ffb24a'
       });
       deficit -= got.qty;
     }
@@ -5871,7 +5522,7 @@ function updateSpitter(state, en, players, dt, events) {
   let targetE = null, ed = 40;
   if ((!targetP || (bd >= AGGRO_RADIUS && en.agg !== targetP.id)) && pollutionAt(state, en.x, en.y) > 0) {
     const pe = nearestPolluterFor(state, en.x, en.y, 40);
-    if (pe) { targetE = pe; const pc = entityCenter(pe); ed = dist(pc.x, pc.y, en.x, en.y); }
+    if (pe) { targetE = pe; ed = dist(pe.x + 0.5, pe.y + 0.5, en.x, en.y); }
   }
   let moveX = null, moveY = null, fire = false, hitX = 0, hitY = 0, targetPId = null, targetEId = null;
   if (targetP && (bd < AGGRO_RADIUS || en.agg === targetP.id)) {
@@ -5881,12 +5532,11 @@ function updateSpitter(state, en, players, dt, events) {
     else if (bd < minKeep) { moveX = en.x - (targetP.x - en.x) * 2; moveY = en.y - (targetP.y - en.y) * 2; }
     else { en.dir = Math.atan2(targetP.y - en.y, targetP.x - en.x); }
   } else if (targetE) {
-    const tc = entityCenter(targetE);
-    targetEId = targetE.id; hitX = tc.x; hitY = tc.y;
+    targetEId = targetE.id; hitX = targetE.x + 0.5; hitY = targetE.y + 0.5;
     if (ed <= spitRange) fire = true;
-    if (ed > spitRange) { moveX = tc.x; moveY = tc.y; }
-    else if (ed < Math.max(2.6, minKeep - 0.8)) { moveX = en.x - (tc.x - en.x) * 2; moveY = en.y - (tc.y - en.y) * 2; }
-    else { en.dir = Math.atan2(tc.y - en.y, tc.x - en.x); }
+    if (ed > spitRange) { moveX = targetE.x + 0.5; moveY = targetE.y + 0.5; }
+    else if (ed < Math.max(2.6, minKeep - 0.8)) { moveX = en.x - (targetE.x + 0.5 - en.x) * 2; moveY = en.y - (targetE.y + 0.5 - en.y) * 2; }
+    else { en.dir = Math.atan2(targetE.y + 0.5 - en.y, targetE.x + 0.5 - en.x); }
   } else {
     moveX = en.nestX + Math.sin(state.time * 0.5 + en.id) * 2.5;
     moveY = en.nestY + Math.cos(state.time * 0.4 + en.id) * 2.5;
@@ -5913,13 +5563,13 @@ function updateWorm(state, w, players, dt, events) {
     for (const id in state.entities) {
       const e = state.entities[id];
       if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
-      const d = distanceToEntity(e, w.x, w.y);
+      const d = dist(e.x + 0.5, e.y + 0.5, w.x, w.y);
       if (d <= ed) { ed = d; targetE = e; }
     }
   }
   let hitX = 0, hitY = 0, targetPId = null, targetEId = null;
   if (targetP) { hitX = targetP.x; hitY = targetP.y; targetPId = targetP.id; }
-  else if (targetE) { const tc = entityCenter(targetE); hitX = tc.x; hitY = tc.y; targetEId = targetE.id; }
+  else if (targetE) { hitX = targetE.x + 0.5; hitY = targetE.y + 0.5; targetEId = targetE.id; }
   else return;
   w.dir = Math.atan2(hitY - w.y, hitX - w.x);
   if (w.cd <= 0) {
@@ -5944,7 +5594,7 @@ function impactAcid(state, s, events) {
   const hitStruct = new Set();
   const hitOne = e => {
     if (!e || e.ghost || e._removed || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.tombstone || hitStruct.has(e.id)) return;
-    const d = distanceToEntity(e, s.tx, s.ty);
+    const d = dist(e.x + 0.5, e.y + 0.5, s.tx, s.ty);
     if (d > radius + 0.55) return;
     e.hp -= s.dmg; hitStruct.add(e.id);
     events.push({ type: 'acid-hit', x: s.tx, y: s.ty, id: e.id });
@@ -6028,7 +5678,7 @@ function nearestPolluterFor(state, x, y, maxDist = 40) {
   for (const id in state.entities) {
     const e = state.entities[id];
     if (!e || e.ghost || !e.working || pollutionPerMinute(e.type) <= 0) continue;
-    const d = distanceToEntity(e, x, y);
+    const d = dist(e.x + 0.5, e.y + 0.5, x, y);
     if (d < bd) { bd = d; best = e; }
   }
   return best;
@@ -6192,10 +5842,9 @@ function updateCombat(state, dt, events) {
     const isArtillery = e.type === 'artillery-turret';
     const range = t.range * (isArtillery ? (1 + (turretTech.artilleryRange || 0)) : 1);
     const minR = t.minRange || 0;
-    const eCenter = entityCenter(e);
     let target = null, bd = range;
     for (const en of allCombatTargets(state)) {
-      const d = dist(en.x, en.y, eCenter.x, eCenter.y);
+      const d = dist(en.x, en.y, e.x + 0.5, e.y + 0.5);
       if (d >= minR && d <= bd) { bd = d; target = en; }
     }
     // 没有虫子时，火炮炮塔可以轰击射程内的虫巢；喷火炮塔也会烧射程内的虫巢
@@ -6203,7 +5852,7 @@ function updateCombat(state, dt, events) {
     if (!target && (isArtillery || t.flame)) {
       let nbd = range;
       for (const n of state.nests) {
-        const d = dist(n.x + 0.5, n.y + 0.5, eCenter.x, eCenter.y);
+        const d = dist(n.x + 0.5, n.y + 0.5, e.x + 0.5, e.y + 0.5);
         if (d >= minR && d <= nbd) { nbd = d; targetNest = n; }
       }
     }
@@ -6211,7 +5860,7 @@ function updateCombat(state, dt, events) {
     let remoteTarget = null;
     if (isArtillery) {
       for (const mk of state.artilleryTargets) {
-        const d = dist(mk.x, mk.y, eCenter.x, eCenter.y);
+        const d = dist(mk.x, mk.y, e.x + 0.5, e.y + 0.5);
         if (d >= minR && d <= range) { remoteTarget = mk; break; }
       }
     }
@@ -6220,7 +5869,7 @@ function updateCombat(state, dt, events) {
       if (!target || (e.sat ?? 0) <= 0.05) continue;
       e.cd = t.cooldown / (1 + (turretTech.gunSpeed.laser || 0));
       const laserDmg = t.damage * (1 + (turretTech.ammoDamage.laser || 0));
-      events.push({ type: 'shot', x1: eCenter.x, y1: eCenter.y, x2: target.x, y2: target.y, color: '#66c8ff' });
+      events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#66c8ff' });
       events.push({ type: 'sfx', name: 'laser' });
       hurtEnemy(state, target, laserDmg, null, events, 'laser');
     } else if (t.flame) {
@@ -6228,10 +5877,10 @@ function updateCombat(state, dt, events) {
       const fluidOpts = [['light-oil', 1.1], ['heavy-oil', 1.05], ['crude-oil', 1]];
       let picked = null;
       for (const [fl, mult] of fluidOpts) {
-        if (fluidNetworkAmount(state, e, fl, 'in') >= (t.fluidUse ?? 0.2) - 1e-9) { picked = { fl, mult }; break; }
+        if (fluidNetworkAmount(state, e, fl) >= (t.fluidUse ?? 0.2) - 1e-9) { picked = { fl, mult }; break; }
       }
       if (!picked) continue;
-      fluidNetworkTake(state, e, picked.fl, t.fluidUse ?? 0.2, 'in');
+      fluidNetworkTake(state, e, picked.fl, t.fluidUse ?? 0.2);
       e.cd = t.cooldown;
       const tx = target ? target.x : targetNest.x + 0.5, ty = target ? target.y : targetNest.y + 0.5;
       const dmg = (t.damage || 3) * picked.mult
@@ -6242,7 +5891,7 @@ function updateCombat(state, dt, events) {
       for (const nest of [...state.nests]) {
         if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= (t.splash || 2.5) + 0.6) nest.hp -= dmg;
       }
-      events.push({ type: 'shot', x1: eCenter.x, y1: eCenter.y, x2: tx, y2: ty, color: '#ff9a4a' });
+      events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: tx, y2: ty, color: '#ff9a4a' });
       events.push({ type: 'explosion', x: tx, y: ty, color: '#ff7a2a', ttl: 0.22 });
       events.push({ type: 'sfx', name: 'flame' });
     } else {
@@ -6277,17 +5926,17 @@ function updateCombat(state, dt, events) {
           if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= Math.max(splashR, 4) + 0.6) nest.hp -= direct;
         }
         if (remoteTarget) state.artilleryTargets = state.artilleryTargets.filter(m => m.id !== remoteTarget.id);
-        events.push({ type: 'shot', x1: eCenter.x, y1: eCenter.y, x2: tx, y2: ty, color: '#ffb06a' });
+        events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: tx, y2: ty, color: '#ffb06a' });
         events.push({ type: 'explosion', x: tx, y: ty, color: '#ffb04a', ttl: 0.55 });
         events.push({ type: 'sfx', name: 'explosion' });
       } else {
         // 机枪炮塔：按弹匣的每发伤害结算（普通 5、穿甲 8、铀弹 24），射程 18 格，每秒 10 发
         if (target) {
-          events.push({ type: 'shot', x1: eCenter.x, y1: eCenter.y, x2: target.x, y2: target.y, color: '#ffe28a' });
+          events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#ffe28a' });
           hurtEnemy(state, target, direct, null, events, 'physical');
         } else if (targetNest) {
           targetNest.hp -= direct;
-          events.push({ type: 'shot', x1: eCenter.x, y1: eCenter.y, x2: tx, y2: ty, color: '#ffe28a' });
+          events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: tx, y2: ty, color: '#ffe28a' });
         }
         events.push({ type: 'sfx', name: 'shoot' });
       }
@@ -6319,7 +5968,7 @@ function updateCombat(state, dt, events) {
     for (const id in state.entities) {
       const e = state.entities[id];
       if (!e || e.ghost || e.type === 'train' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
-      const d = distanceToEntity(e, en.x, en.y);
+      const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
       if (d < nd) { nd = d; nearE = e; }
     }
     if (nearE) {

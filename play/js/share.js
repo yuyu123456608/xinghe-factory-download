@@ -9,7 +9,7 @@ const CODE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const CODE_LEN = 16;
 const CHUNK_SIZE = 48000;
 export const SHARE_FORMAT_VERSION = 2;
-export const SHARE_APP_VERSION = '20261224-fix56';
+export const SHARE_APP_VERSION = '20261224-fix57';
 
 export function fnv1a32(str) {
   let h = 0x811c9dc5;
@@ -267,3 +267,4 @@ export async function downloadShareCode(rawCode, expectedKind) {
   else if (meta.appVersion && meta.appVersion !== SHARE_APP_VERSION) compatibility = 'version-note';
   return { code, meta, data, preview, compatibility, legacy: mv < SHARE_FORMAT_VERSION };
 }
+
