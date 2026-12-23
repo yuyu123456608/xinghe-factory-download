@@ -1139,7 +1139,7 @@ function updateTooltip() {
   if (!G.joined || G.modal || !G.state || G.pointerOverUi) { tip.classList.add('hidden'); return; }
   if (G.hover && !G.selected && !isTileExplored(G.hover.x, G.hover.y)) { tip.classList.add('hidden'); return; }
   if (G.hover && G.selected?.kind === 'item') {
-    const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap);
+    const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap, G.buildDir);
     const item = ITEMS[G.selected.item];
     tip.innerHTML = `<b>${escapeHTML(item?.name)}</b>${chk.ok ? '' : ` · <span style="color:#ff9a8c">${escapeHTML(chk.why)}</span>`}<div class="tt-sub">${escapeHTML(item?.desc || '')}</div>`;
     tip.classList.remove('hidden');
@@ -1737,7 +1737,7 @@ function onLeftDown(e) {
       if (!sameTile) {
         if (!pre && count <= 0) { G.touchPlacePreview = null; toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); updateHint(); return; }
         G.touchPlacePreview = { item: itemId, x, y };
-        const previewChk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
+        const previewChk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap, G.buildDir);
         if (!pre && !previewChk.ok) toast(previewChk.why, 'warn');
         updateHint();
         return;
@@ -1747,7 +1747,7 @@ function onLeftDown(e) {
     }
     if (!pre) {
       if (count <= 0) { toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); return; }
-      const chk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
+      const chk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap, G.buildDir);
       if (!chk.ok) { toast(chk.why, 'warn'); return; }
     } else {
       const existing = entityAtTile(x, y);

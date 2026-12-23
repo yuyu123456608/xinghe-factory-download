@@ -389,6 +389,26 @@ for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
   if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
 }
 
+// 原版 Alt 模式风格的输入/输出口提示：只给真正有物品/流体端口的工作方块配置，
+// 传送带、机械臂、电线杆、墙、箱子、炮塔等不给箭头。方向以建筑自身朝向为基准：
+// front=正前方输出口，back/left/right=其余输入面。
+const MACHINE_PORTS = { inputs: ['back', 'left', 'right'], outputs: ['front'] };
+export const BUILDING_PORTS = {
+  'stone-furnace': MACHINE_PORTS,
+  'steel-furnace': MACHINE_PORTS,
+  'electric-furnace': MACHINE_PORTS,
+  'assembling-machine-1': MACHINE_PORTS,
+  'assembling-machine-2': MACHINE_PORTS,
+  'assembling-machine-3': MACHINE_PORTS,
+  'oil-refinery': MACHINE_PORTS,
+  'chemical-plant': MACHINE_PORTS,
+  'centrifuge': MACHINE_PORTS,
+  'lab': { inputs: ['front', 'back', 'left', 'right'], outputs: [] }
+};
+for (const [id, ports] of Object.entries(BUILDING_PORTS)) {
+  if (BUILDINGS[id]) BUILDINGS[id].ports = ports;
+}
+
 export const BUILD_TABS = [
   { id: '传送带', icon: 'belt' }, { id: '机械臂与物流', icon: 'inserter' }, { id: '生产', icon: 'assembler' },
   { id: '流体', icon: 'pipe' }, { id: '电力', icon: 'pole' }, { id: '炮塔与防御', icon: 'turret' },

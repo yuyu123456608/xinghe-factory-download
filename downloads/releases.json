@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix53",
+  "current": "20261224-fix54",
   "releases": [
+    {
+      "version": "20261224-fix54",
+      "releasedAt": "2026-12-24",
+      "note": "工作方块（石炉/钢炉/电炉、各级组装机、炼油厂、化工厂、离心机、实验室）放置与落地后显示原版 Alt 风格黄色输入/输出箭头，其余建筑不显示；预放置改为按完整多格占格绘制同款建筑模型，旋转时模型同步旋转，修复预放置看着一格、落地变多格的问题，并删除预放置阶段的灰色虚线与中心方向线。",
+      "apkName": "XingheFactory-Android-44c5ac4c.apk",
+      "bytes": 394924,
+      "sha256": "44c5ac4c947496c1d0fe85a6fedb171fe4acc73b9b1b958efedfbab3af63908c",
+      "recordedAt": "2026-12-23T18:46:53.816Z",
+      "rollbackTo": "20261224-fix53"
+    },
     {
       "version": "20261224-fix53",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 374445,
       "sha256": "0b48f1e2e0302dbd7fea1d3183697b02cb2e1a22f7e78cbaeb645d4283db008a",
       "recordedAt": "2026-12-22T20:43:58.024Z",
-      "rollbackTo": "20261223-fix45"
+      "rollbackTo": "20261223-fix45",
+      "pruned": true
     },
     {
       "version": "20261223-fix45",

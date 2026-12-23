@@ -11,6 +11,19 @@ const TERRAIN_COLORS = ['#425e3d', '#1d436c', '#877b5d', '#4b4538', '#5b626a'];
 const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: '#79d76a', 6: '#262321', 7: '#5d8a45', 8: '#2f7fa8' };
 const ITEM_COLORS = new Proxy({}, { get: (_, k) => ITEMS[k]?.color || '#aab4bd' });
 const OPP = d => (d + 2) % 4;
+const SIDE_DIR_OFFSET = { front: 0, right: 1, back: 2, left: 3 };
+const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab']);
+function drawPortArrow(ctx, x, y, dx, dy, size) {
+  const px = -dy, py = dx;
+  const tip = size * 0.55, base = size * 0.45, half = size * 0.28;
+  ctx.beginPath();
+  ctx.moveTo(x + dx * tip, y + dy * tip);
+  ctx.lineTo(x - dx * base + px * half, y - dy * base + py * half);
+  ctx.lineTo(x - dx * base - px * half, y - dy * base - py * half);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd23f'; ctx.fill();
+  ctx.strokeStyle = 'rgba(34,26,8,.92)'; ctx.lineWidth = 0.045; ctx.lineJoin = 'round'; ctx.stroke();
+}
 const _groundIconCache = new Map();
 function groundItemIcon(itemId) {
   if (_groundIconCache.has(itemId)) return _groundIconCache.get(itemId);
@@ -650,13 +663,19 @@ export class Renderer {
   }
 
   // ── 实体绘制分发 ─────────────────────────────────────────
-  drawEntity(ctx, e, o) {
+  drawEntity(ctx, e, o, opts = {}) {
     const def = BUILDINGS[e.type];
     if (!def) return;
     const draw = def.draw;
     const w = Math.max(1, Number(def.w) || 1), h = Math.max(1, Number(def.h) || 1);
     const cx = e.x + 0.5, cy = e.y + 0.5;
     ctx.save();
+    // 方形工作方块整体随朝向旋转（炉子/组装机/化工厂/炼油厂/离心机/实验室）
+    const rot = VISUAL_ROTATE_DRAWS.has(draw) && w === h ? (((Number(e.dir) || 0) % 4 + 4) % 4) : 0;
+    if (rot) {
+      const mx = e.x + w / 2, my = e.y + h / 2;
+      ctx.translate(mx, my); ctx.rotate(rot * Math.PI / 2); ctx.translate(-mx, -my);
+    }
     if (w > 1 || h > 1) {
       // 多格建筑：沿用单格绘制逻辑，以占格中心为基准放大到 w×h
       ctx.translate(e.x + w / 2, e.y + h / 2);
@@ -664,7 +683,7 @@ export class Renderer {
       ctx.translate(-(e.x + 0.5), -(e.y + 0.5));
     }
     // 阴影
-    if (draw !== 'rail') { ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx + 0.06, cy + 0.1, 0.4, 0.27, 0, 0, 6.283); ctx.fill(); }
+    if (!opts.noShadow && draw !== 'rail') { ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx + 0.06, cy + 0.1, 0.4, 0.27, 0, 0, 6.283); ctx.fill(); }
     switch (draw) {
       case 'belt': this.drawBelt(ctx, e, o); break;
       case 'underground': this.drawUnderground(ctx, e, o); break;
@@ -709,6 +728,27 @@ export class Renderer {
       case 'tile': this.drawTile(ctx, e, o); break;
       default: this.drawGeneric(ctx, cx, cy, def.color || '#789', e, o);
     }
+    ctx.restore();
+    if (!opts.noPorts) this.drawPortArrows(ctx, e, def);
+  }
+
+  drawPortArrows(ctx, e, def) {
+    const ports = def?.ports; if (!ports) return;
+    const w = Math.max(1, Number(def.w) || 1), h = Math.max(1, Number(def.h) || 1);
+    const dir = (((Number(e.dir) || 0) % 4) + 4) % 4;
+    const cx = e.x + w / 2, cy = e.y + h / 2;
+    const size = Math.min(0.5, Math.max(0.38, Math.min(w, h) * 0.13));
+    ctx.save();
+    const arrow = (side, isInput) => {
+      const off = SIDE_DIR_OFFSET[side]; if (off === undefined) return;
+      const d = DIRS[(dir + off) & 3];
+      const ex = d.dx !== 0 ? w / 2 : 0, ey = d.dy !== 0 ? h / 2 : 0;
+      const inset = size * 0.55; // 输出箭头尖端正好落在占格边缘，输入箭头尖端朝内
+      const px = cx + d.dx * (ex - inset), py = cy + d.dy * (ey - inset);
+      drawPortArrow(ctx, px, py, isInput ? -d.dx : d.dx, isInput ? -d.dy : d.dy, size);
+    };
+    for (const side of ports.inputs || []) arrow(side, true);
+    for (const side of ports.outputs || []) arrow(side, false);
     ctx.restore();
   }
 
@@ -1961,38 +2001,25 @@ export class Renderer {
     const w = Math.max(1, Number(def.w) || 1), h = Math.max(1, Number(def.h) || 1);
     ctx.save();
     ctx.globalAlpha = alpha;
-    // 占位范围框（不随建筑旋转，保持格子方向）
-    roundRect(ctx, cx - w / 2 + 0.04, cy - h / 2 + 0.04, w - 0.08, h - 0.08, 0.12);
-    ctx.fillStyle = 'rgba(18,36,54,.55)'; ctx.fill();
-    ctx.strokeStyle = '#9bd6ff'; ctx.lineWidth = 0.045; ctx.setLineDash([0.11, 0.08]); ctx.stroke(); ctx.setLineDash([]);
-    // 显示该建筑原本的物品图标，而不是纯色方块
-    const icon = groundItemIcon(def.item);
-    if (icon) {
-      const s = Math.min(w, h) * 0.84;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(icon, cx - s / 2, cy - s / 2, s, s);
-    } else {
-      const col = ITEMS[def.item]?.color || '#8ec8ff';
-      const s = Math.min(w, h) * 0.52;
-      ctx.fillStyle = col; roundRect(ctx, cx - s / 2, cy - s / 2, s, s, 0.08); ctx.fill();
-    }
-    // 可旋转建筑在朝向一侧加一个小圆点提示方向
-    if (def.rotatable) {
-      const d = DIRS[dir || 0];
-      const ox = d.dx !== 0 ? d.dx * (w / 2 - 0.12) : 0, oy = d.dy !== 0 ? d.dy * (h / 2 - 0.12) : 0;
-      ctx.fillStyle = 'rgba(155,214,255,.95)';
-      ctx.beginPath(); ctx.arc(cx + ox, cy + oy, 0.07, 0, 6.28); ctx.fill();
-    }
+    // 占位范围只铺半透明底色，不再画虚线/方向灰线；真正占格由下方同尺寸建筑模型直接体现
+    roundRect(ctx, cx - w / 2 + 0.03, cy - h / 2 + 0.03, w - 0.06, h - 0.06, 0.1);
+    ctx.fillStyle = 'rgba(70,160,230,.14)'; ctx.fill();
+    // 用与落地后完全相同的模型、占地尺寸和朝向绘制预览，旋转时同步转动
+    const fake = {
+      id: 0, type, x: cx - w / 2, y: cy - h / 2,
+      dir: (((Number(dir) || 0) % 4) + 4) % 4, ghost: true, working: false
+    };
+    this.drawEntity(ctx, fake, o, { noShadow: true });
     ctx.restore();
   }
   drawPlacement(ctx, o) {
     const g = o.g, st = o.st; if (!g.hover) return;
-    const { x, y } = g.hover;
+    const pos = g.touchMode && g.touchPlacePreview ? g.touchPlacePreview : g.hover;
+    const { x, y } = pos;
     if (g.selected?.kind === 'item') {
-      const type = g.selected.building;
+      const type = g.selected.building, def = BUILDINGS[type]; if (!def) return;
       const chk = this.clientCanPlace(st, type, x, y, g.tileMap, g.buildDir);
-      const def = BUILDINGS[type];
-      const w = Math.max(1, Number(def?.w) || 1), h = Math.max(1, Number(def?.h) || 1);
+      const w = Math.max(1, Number(def.w) || 1), h = Math.max(1, Number(def.h) || 1);
       const cx = x + w / 2, cy = y + h / 2;
       // 覆盖范围
       if (def.pole || def.roboport || def.turret || def.radar) {
@@ -2004,11 +2031,7 @@ export class Renderer {
         ctx.save(); ctx.fillStyle = 'rgba(255,80,60,.28)'; ctx.strokeStyle = '#ff6b5a'; ctx.lineWidth = 0.06; roundRect(ctx, x + 0.06, y + 0.06, w - 0.12, h - 0.12, 0.08); ctx.fill(); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(x + 0.25, y + 0.25); ctx.lineTo(x + w - 0.25, y + h - 0.25); ctx.moveTo(x + w - 0.25, y + 0.25); ctx.lineTo(x + 0.25, y + h - 0.25); ctx.lineWidth = 0.08; ctx.stroke(); ctx.restore();
       } else {
-        this.drawGhost(ctx, type, cx, cy, g.buildDir, o, 0.75);
-        // 方向箭头
-        const d = DIRS[g.buildDir];
-        const ax = cx + d.dx * (w / 2 - 0.04), ay = cy + d.dy * (h / 2 - 0.04);
-        ctx.save(); ctx.strokeStyle = '#ffe58a'; ctx.fillStyle = '#ffe58a'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ax, ay); ctx.stroke(); ctx.beginPath(); ctx.arc(ax, ay, 0.08, 0, 6.28); ctx.fill(); ctx.restore();
+        this.drawGhost(ctx, type, cx, cy, g.buildDir, o, 0.78);
       }
     } else if (g.selected?.kind === 'blueprint') {
       const bp = st.blueprints[g.selected.id];
