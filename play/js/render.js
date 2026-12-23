@@ -43,7 +43,7 @@ function beltItemSprite(itemId) {
 // 传送带双轨 UI：每格两条独立轨道（上轨/下轨），双排流动箭头 + 中央隔条 + 两侧金属护栏
 const BELT_LANE_OFFSET = 0.205;
 const BELT_ITEM_SIZE = 0.31;
-const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack', 'boiler', 'engine']);
+const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack']);
 // 预放置方向提示线：灰色细线 + 端点圆点，随建筑朝向旋转
 const GHOST_DIR_LINE_COLOR = 'rgba(176,190,204,.9)';
 function beltAnimPhase(def, now, lowQuality) {

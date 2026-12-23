@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix57",
+  "current": "20261224-fix58",
   "releases": [
+    {
+      "version": "20261224-fix58",
+      "releasedAt": "2026-12-24",
+      "note": "撤销锅炉、换热器、蒸汽机、蒸汽轮机的模型朝向旋转：这些建筑点击旋转后仅更新朝向数据，预放置与落地模型恢复固定朝向，不再随方向转动；其余 1×1 占格回退、通用贴边流体/热力连通、预放置模型复用与灰色方向线、双轨传送带 UI 与地图改动保持不变。",
+      "apkName": "XingheFactory-Android-51b64dc1.apk",
+      "bytes": 394924,
+      "sha256": "51b64dc1e512cfb1cf09e56f7901cf60a0d98c4a375f2238ba49aacefa70549c",
+      "recordedAt": "2026-12-23T21:41:00.490Z",
+      "rollbackTo": "20261224-fix57"
+    },
     {
       "version": "20261224-fix57",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 390828,
       "sha256": "714ee3fa84f2b76b94f86fdbc119174f47bc50539747726ff0000d795d70320e",
       "recordedAt": "2026-12-23T15:20:12.910Z",
-      "rollbackTo": "20261223-fix49"
+      "rollbackTo": "20261223-fix49",
+      "pruned": true
     },
     {
       "version": "20261223-fix49",
