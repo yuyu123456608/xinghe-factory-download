@@ -1,6 +1,7 @@
 // 星核工厂 —— Canvas 2D 渲染器（地形离屏缓存 + 程序化实体绘制）
 import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf } from '../shared/data.js';
 import { drawItemIcon, roundRect, shade } from './icons.js';
+import { drawHdBoiler, drawHdEngine } from './hd-boiler-engine.js';
 
 const MAP_PX = 40;
 // 384×384 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
@@ -682,8 +683,8 @@ export class Renderer {
       ctx.scale(w, h);
       ctx.translate(-(e.x + 0.5), -(e.y + 0.5));
     }
-    // 阴影
-    if (!opts.noShadow && draw !== 'rail') { ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx + 0.06, cy + 0.1, 0.4, 0.27, 0, 0, 6.283); ctx.fill(); }
+    // 阴影（锅炉/换热器/蒸汽机自带高细节投影，避免重复叠加椭圆阴影）
+    if (!opts.noShadow && draw !== 'rail' && draw !== 'boiler' && draw !== 'engine') { ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx + 0.06, cy + 0.1, 0.4, 0.27, 0, 0, 6.283); ctx.fill(); }
     switch (draw) {
       case 'belt': this.drawBelt(ctx, e, o); break;
       case 'underground': this.drawUnderground(ctx, e, o); break;
@@ -989,32 +990,12 @@ export class Renderer {
     ctx.restore();
   }
   drawBoiler(ctx, e, o) {
-    const cx = e.x + 0.5, cy = e.y + 0.5; const col = ITEMS['boiler'].color;
-    ctx.save(); ctx.translate(cx, cy);
-    roundRect(ctx, -0.42, -0.38, 0.84, 0.78, 0.12); const g = ctx.createLinearGradient(-0.42, 0, 0.42, 0); g.addColorStop(0, shade(col, 0.65)); g.addColorStop(0.45, shade(col, 1.25)); g.addColorStop(1, shade(col, 0.6)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.42); ctx.lineWidth = 0.045; ctx.stroke();
-    // 火窗
-    roundRect(ctx, -0.2, 0.05, 0.4, 0.24, 0.05); ctx.fillStyle = '#1a1613'; ctx.fill();
-    if (e.working) { const fg = ctx.createRadialGradient(0, 0.17, 0.01, 0, 0.17, 0.25); fg.addColorStop(0, '#fff0a0'); fg.addColorStop(0.5, '#ff9a3a'); fg.addColorStop(1, 'rgba(255,90,20,0)'); ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(0, 0.17, 0.25, 0, 6.28); ctx.fill(); }
-    // 压力表
-    ctx.fillStyle = '#d8e1e7'; ctx.beginPath(); ctx.arc(0.24, -0.18, 0.1, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#39444c'; ctx.lineWidth = 0.025; ctx.stroke();
-    ctx.strokeStyle = '#c94a3a'; ctx.beginPath(); ctx.moveTo(0.24, -0.18); ctx.lineTo(0.29 + Math.sin(o.now * 2 + e.id) * 0.035, -0.23); ctx.stroke();
-    // 水管接头
-    ctx.fillStyle = '#697782'; ctx.fillRect(-0.5, -0.13, 0.1, 0.26); ctx.fillRect(0.4, -0.13, 0.1, 0.26);
-    // 燃料槽
-    ctx.fillStyle = '#252c33'; roundRect(ctx, -0.36, 0.33, 0.72, 0.08, 0.03); ctx.fill(); ctx.fillStyle = '#ffb24a'; roundRect(ctx, -0.36, 0.33, 0.72 * Math.min(1, (e.fuel || 0) / (e.fuelMax || 1)), 0.08, 0.03); ctx.fill();
-    ctx.restore();
+    // 高细节 2D 工业风锅炉 / 换热器（替换旧版单格拉伸画法）
+    drawHdBoiler(ctx, e, o, BUILDINGS[e.type]);
   }
   drawSteamEngine(ctx, e, o) {
-    const cx = e.x + 0.5, cy = e.y + 0.5; const col = ITEMS['steam-engine'].color;
-    ctx.save(); ctx.translate(cx, cy);
-    roundRect(ctx, -0.42, -0.36, 0.84, 0.74, 0.12); const g = ctx.createLinearGradient(0, -0.36, 0, 0.38); g.addColorStop(0, shade(col, 1.3)); g.addColorStop(1, shade(col, 0.66)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.45); ctx.lineWidth = 0.045; ctx.stroke();
-    roundRect(ctx, -0.5, -0.5, 0.2, 0.06, 0.02); ctx.fillStyle = '#7b8893'; ctx.fill(); // 顶部烟囱/管
-    ctx.fillStyle = '#222a31'; for (const x of [-0.22, 0, 0.22]) { roundRect(ctx, x - 0.05, -0.18, 0.1, 0.4, 0.04); ctx.fill(); }
-    // 活塞动画
-    const ph = e.produced > 0 ? (Math.sin(o.now * 12 + e.id) * 0.08) : 0;
-    ctx.fillStyle = '#a9b6c1'; ctx.beginPath(); ctx.arc(-0.22 + ph, 0.03, 0.11, 0, 6.28); ctx.fill();
-    ctx.fillStyle = e.produced > 0 ? '#84e895' : '#594b44'; ctx.beginPath(); ctx.arc(0.28, 0.24, 0.06, 0, 6.28); ctx.fill();
-    ctx.restore();
+    // 高细节 2D 工业风蒸汽机 / 蒸汽涡轮机（带运转动画，替换旧版单格拉伸画法）
+    drawHdEngine(ctx, e, o, BUILDINGS[e.type]);
   }
   drawSolar(ctx, e, o, big = false) {
     const cx = e.x + 0.5, cy = e.y + 0.5;
