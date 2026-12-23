@@ -1,6 +1,16 @@
 {
-  "current": "20261223-fix50",
+  "current": "20261223-fix51",
   "releases": [
+    {
+      "version": "20261223-fix51",
+      "releasedAt": "2026-12-23",
+      "note": "机械臂向传送带投料改为按 Factorio 原版固定落在远离自身的一侧轨道：与传送带垂直时落在远侧轨道，与传送带同向或反向时落在传送带自身视角的右侧轨道；远侧轨道入口被占时机械臂等待，不改投近侧。同步更新传送带/机械臂帮助说明与专项测试。",
+      "apkName": "XingheFactory-Android-612e4d88.apk",
+      "bytes": 390828,
+      "sha256": "612e4d886038e23308da10f84c09ad35a75809dcef8380eccd57ae83f8a86174",
+      "recordedAt": "2026-12-23T15:55:47.196Z",
+      "rollbackTo": "20261223-fix50"
+    },
     {
       "version": "20261223-fix50",
       "releasedAt": "2026-12-23",
@@ -79,7 +89,8 @@
       "bytes": 366252,
       "sha256": "61cabdce1a95c0d429c9fb69db7a83ab7dbac3c2cd776e59da3ec40b04d39452",
       "recordedAt": "2026-12-22T18:14:32.390Z",
-      "rollbackTo": "20261222-fix42"
+      "rollbackTo": "20261222-fix42",
+      "pruned": true
     },
     {
       "version": "20261222-fix42",

@@ -1909,11 +1909,11 @@ export function machineAcceptsItem(e, item) {
   if (def.boiler) return fuelValue(item) > 0;
   return false;
 }
-export function depositItem(state, target, item, n = 1) {
+export function depositItem(state, target, item, n = 1, lane = undefined) {
   if (!target) return 0;
   if (target.items) { // 传送带
     if (BUILDINGS[target.type]?.underground && target.role !== 'entry') return 0;
-    return beltInsert(target, item, n);
+    return beltInsert(target, item, n, 0, lane);
   }
   if (target.ghost) return 0;
   const def = BUILDINGS[target.type];
@@ -2047,11 +2047,23 @@ function inserterFuel(e) {
   if ((e.fuel || 0) > 0) return true;
   return false;
 }
+// 原版规则：机械臂向传送带投料时固定落在远离机械臂的一侧轨道；
+// 若机械臂与传送带同向/反向（没有远近侧之分），则落在传送带自身视角的右侧轨道（lane 1）。
+function inserterDropLane(e, dst) {
+  const insDir = ((Number(e.dir) || 0) % 4 + 4) % 4;
+  const beltDir = ((Number(dst.dir) || 0) % 4 + 4) % 4;
+  const leftDir = (beltDir + 3) % 4;  // lane 0：传送带左侧
+  const rightDir = (beltDir + 1) % 4; // lane 1：传送带右侧
+  if (insDir === leftDir) return 0;
+  if (insDir === rightDir) return 1;
+  return 1; // 同向或反向：传送带右侧轨道
+}
 // 目标此刻能否真正接收该物品（用于机械臂选货，避免抓错物品卡死）
-function destinationAcceptsItem(state, dst, item) {
+function destinationAcceptsItem(state, dst, item, lane = undefined) {
   if (!dst || dst.ghost) return false;
   if (dst.items) {
     if (BUILDINGS[dst.type]?.underground && dst.role !== 'entry') return false;
+    if (lane === 0 || lane === 1) return laneSpace(dst, lane);
     return beltSpace(dst);
   }
   const def = BUILDINGS[dst.type];
@@ -2104,7 +2116,7 @@ function sourceTakeableItems(src) {
   else if (def.turret) { for (const it of [def.turret.ammo2, def.turret.ammo]) if (src.inv?.[it] > 0) list.push({ it, n: src.inv[it] }); }
   return list;
 }
-function pickInserterItem(state, src, dst) {
+function pickInserterItem(state, src, dst, lane = undefined) {
   if (!src || !dst || dst.ghost) return null;
   const cands = sourceTakeableItems(src);
   if (!cands.length) return null;
@@ -2112,7 +2124,7 @@ function pickInserterItem(state, src, dst) {
   const fmax = dstDef?.burner ? (dst.fuelMax || fuelMaxFor(dst)) : 0;
   const fuelLow = fmax > 0 && (dst.fuel || 0) < fmax * 0.4;
   const ordered = fuelLow ? [...cands].sort((a, b) => (fuelValue(b.it) > 0 ? 1 : 0) - (fuelValue(a.it) > 0 ? 1 : 0)) : cands;
-  for (const c of ordered) if (destinationAcceptsItem(state, dst, c.it)) return c;
+  for (const c of ordered) if (destinationAcceptsItem(state, dst, c.it, lane)) return c;
   return null;
 }
 // ── 电路快捷模块（自动开关 / 库存阈值 / 灯光指示）──────────
@@ -2171,10 +2183,11 @@ function updateInserter(state, e, dt, events) {
   const srcP = inserterTile(e, ins.reach, -1), dstP = inserterTile(e, ins.reach, 1);
   const src = containerAt(state, srcP.x, srcP.y);
   const dst = containerAt(state, dstP.x, dstP.y);
+  const dropLane = dst && dst.items ? inserterDropLane(e, dst) : undefined;
   const speedFactor = def.inserter.fuel ? 1 : (e.sat ?? 1);
   let active = false;
   if (!e.held) {
-    const cand = pickInserterItem(state, src, dst);
+    const cand = pickInserterItem(state, src, dst, dropLane);
     if (cand) {
       const tm = getTechMods(state);
       const capBonus = e.type === 'stack-inserter' ? (tm.bulkInserter || 0) + (tm.inserterStack || 0) : 0;
@@ -2185,7 +2198,7 @@ function updateInserter(state, e, dt, events) {
   } else {
     e.timer += dt * speedFactor;
     if (e.timer >= ins.cycle) {
-      const put = depositItem(state, dst, e.held.it, e.held.n);
+      const put = depositItem(state, dst, e.held.it, e.held.n, dropLane);
       if (put > 0) {
         e.held.n -= put;
         if (e.held.n <= 0) e.held = null;
