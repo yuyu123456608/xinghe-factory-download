@@ -3,7 +3,7 @@
 // 对上层 main.js 暴露与 WebSocket 相同的 send / onmessage 接口。
 import {
   createGame, addPlayer, applyAction, tickGame,
-  exportFullState, exportLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
+  exportFullState, exportLightState, packLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
   ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave, refreshCreativeState
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
@@ -340,23 +340,42 @@ async function decodeLocalSaveText(text) {
   }
   return text;
 }
+const pendingLocalSaves = new Map(); // 同一存档合并排队中的写入：只保留最新快照，避免连续操作时大量存档文本堆积占内存
 function writeLocalSave(state) {
   const id = state.saveId;
   if (!id || !safeId(id)) return Promise.resolve();
   const copy = serializeSave(state);
   state.updatedAt = copy.updatedAt;
   const text = JSON.stringify(copy);
+  let job = pendingLocalSaves.get(id);
+  if (job) {
+    // 已有等待执行的写入：直接用最新快照覆盖，之前和这次的调用方都等最新这次落盘
+    job.text = text; job.updatedAt = copy.updatedAt;
+    return new Promise((res, rej) => { job.waiters.push({ res, rej }); });
+  }
+  job = { id, text, updatedAt: copy.updatedAt, waiters: [] };
+  pendingLocalSaves.set(id, job);
+  const task = new Promise((res, rej) => { job.waiters.push({ res, rej }); });
   // 串行写队列：退出房间/快速重开时，读取存档一定会等到最近一次写入完成，避免读到空旧存档
-  const task = saveChain.then(async () => {
-    let payload = text;
-    // 存档自动压缩：大于 24KB 的本地存档用 gzip 压缩后写入 IndexedDB，读取时自动解压
-    if (text.length > 24576) {
-      try { const gz = await gzipTextToB64(text); if (gz) payload = LOCAL_GZ_PREFIX + gz; } catch (e) { /* 保持明文 */ }
+  const run = async () => {
+    const cur = pendingLocalSaves.get(id);
+    if (!cur) return;
+    pendingLocalSaves.delete(id);
+    try {
+      let payload = cur.text;
+      // 存档自动压缩：大于 24KB 的本地存档用 gzip 压缩后写入 IndexedDB，读取时自动解压
+      if (cur.text.length > 24576) {
+        try { const gz = await gzipTextToB64(cur.text); if (gz) payload = LOCAL_GZ_PREFIX + gz; } catch (e) { /* 保持明文 */ }
+      }
+      await idbPut(id, payload);
+      clearFuelBackupIfCovered(null, id, cur.updatedAt);
+      for (const w of cur.waiters) w.res();
+    } catch (e) {
+      for (const w of cur.waiters) w.rej(e);
+      throw e;
     }
-    await idbPut(id, payload);
-    clearFuelBackupIfCovered(null, id, copy.updatedAt);
-  });
-  saveChain = task.catch(() => {});
+  };
+  saveChain = saveChain.then(run).catch(() => {});
   return task;
 }
 async function loadLocalSave(id) {
@@ -586,10 +605,10 @@ export class P2PTransport {
   _noteFuelBackup(room, force = false) {
     if (!room || !room.state) return;
     const now = Date.now();
-    if (!force && now - (room.lastFuelBackupAt || 0) < 1000) return;
+    if (!force && now - (room.lastFuelBackupAt || 0) < 2500) return;
     room.lastFuelBackupAt = now;
-    const backup = writeFuelBackup(null, room.state, now);
-    if (backup) room.lastFuelBackupSig = JSON.stringify(backup);
+    // 备份写入 localStorage 是同步操作，降低频率并去掉无用的二次 JSON 序列化，减少手机端卡顿与内存分配
+    writeFuelBackup(null, room.state, now);
   }
   leaveOnPageHide() {
     try {
@@ -1086,7 +1105,7 @@ export class P2PTransport {
       if (now2 - (c.snapAt || 0) >= interval) due.push(c);
     }
     if (due.length) {
-      const m = { t: 'state', state: exportLightState(room.state) };
+      const m = { t: 'state', state: packLightState(room.state) };
       let raw = null;
       for (const c of due) {
         if (c.relay) {

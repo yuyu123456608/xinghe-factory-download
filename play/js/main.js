@@ -9,6 +9,7 @@ import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } f
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
 import { decodeMapPack } from './map-pack.js';
+import { unpackLightState } from '../shared/world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -352,6 +353,7 @@ function onJoined(msg) {
 }
 function onSnapshot(s) {
   if (!G.state) return;
+  unpackLightState(s);
   const map = G.state.map;
   const fog = G.state.fog;
   G.state = Object.assign({}, G.state, s);
@@ -4323,6 +4325,8 @@ async function initMain() {
   G.ready = true;
   requestAnimationFrame(frame);
 }
+// 供 Android 壳在 onTrimMemory / 低内存时调用，主动释放离屏缓存
+window.__sfTrimMemory = function () { try { if (G.renderer && G.renderer.trimMemory) G.renderer.trimMemory(); } catch (e) { /* ignore */ } };
 if (new URLSearchParams(location.search).has('test')) {
   window.__sfTest = {
     get state() { return G.state; }, get localPos() { return G.localPos; }, get localFace() { return G.localFace; },

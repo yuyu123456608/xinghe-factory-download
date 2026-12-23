@@ -5557,6 +5557,58 @@ export function exportLightState(state) {
     stats: state.stats, chat: state.chat
   };
 }
+// 网络快照压缩：传送带/地下带/分流器上的物品数量大，用紧凑字符串代替逐件对象并量化位置，客户端收到后还原
+const PACK_ITEM_IDS = Object.keys(ITEMS);
+const PACK_ITEM_INDEX = new Map(PACK_ITEM_IDS.map((id, i) => [id, i]));
+export function packBeltItemsString(items) {
+  const parts = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const idx = PACK_ITEM_INDEX.get(it.it);
+    const n = Math.max(1, Math.round(Number(it.n) || 1));
+    const p = Math.round((Number(it.p) || 0) * 1000) / 1000;
+    parts[i] = (idx === undefined ? it.it : idx) + ',' + n + ',' + p;
+  }
+  return parts.join(';');
+}
+export function decodePackedBeltItems(str) {
+  if (!str || typeof str !== 'string') return [];
+  const out = [];
+  for (const part of str.split(';')) {
+    if (!part) continue;
+    const a = part.split(',');
+    const idx = Number(a[0]);
+    const it = Number.isInteger(idx) && PACK_ITEM_IDS[idx] !== undefined ? PACK_ITEM_IDS[idx] : a[0];
+    out.push({ it, n: Math.max(1, Number(a[1]) || 1), p: Number(a[2]) || 0 });
+  }
+  return out;
+}
+export function packLightState(state) {
+  const light = exportLightState(state);
+  let packed = null;
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    const def = e && BUILDINGS[e.type];
+    if (!def || !(def.belt || def.underground || def.splitter) || !Array.isArray(e.items) || !e.items.length) continue;
+    if (!packed) packed = { ...state.entities };
+    const copy = { ...e, itemsP: packBeltItemsString(e.items) };
+    delete copy.items;
+    packed[id] = copy;
+  }
+  if (packed) light.entities = packed;
+  return light;
+}
+export function unpackLightState(state) {
+  if (!state || !state.entities) return state;
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (e && typeof e.itemsP === 'string') {
+      e.items = decodePackedBeltItems(e.itemsP);
+      delete e.itemsP;
+    }
+  }
+  return state;
+}
 
 // 供测试使用：直接生成一局游戏并放几个玩家
 export function createSoloGame(seed = 1, name = '测试存档', preset = 'standard') {

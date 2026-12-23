@@ -20,6 +20,93 @@ function groundItemIcon(itemId) {
   _groundIconCache.set(itemId, c);
   return c;
 }
+// 传送带物品贴图缓存：把阴影、彩色方块、描边和高光预渲染成一张小图，满带时只做 drawImage，避免每件物品每帧创建多条路径
+const _beltItemSpriteCache = new Map();
+function beltItemSprite(itemId) {
+  const key = itemId || '';
+  if (_beltItemSpriteCache.has(key)) return _beltItemSpriteCache.get(key);
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  const S = 160; // 贴图覆盖局部坐标 [-0.20, 0.20]
+  g.setTransform(S, 0, 0, S, 32, 32);
+  const col = ITEM_COLORS[itemId] || '#ccd';
+  g.fillStyle = 'rgba(0,0,0,.35)'; roundRect(g, -0.13, -0.08, 0.26, 0.26, 0.05); g.fill();
+  g.fillStyle = col; roundRect(g, -0.14, -0.16, 0.28, 0.28, 0.06); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 0.022; g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.35)'; roundRect(g, -0.09, -0.12, 0.11, 0.08, 0.03); g.fill();
+  _beltItemSpriteCache.set(key, c);
+  return c;
+}
+
+// 传送带底座贴图缓存：把底座、移动箭头和护栏按 12 个动画相位预渲染，满带时每格只画一张图
+const _beltTileSpriteCache = new Map();
+const BELT_PHASES = 12;
+function beltTileSprite(itemId, phase) {
+  const key = itemId + '|' + phase;
+  if (_beltTileSpriteCache.has(key)) return _beltTileSpriteCache.get(key);
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 96;
+  const g = c.getContext('2d');
+  g.setTransform(96, 0, 0, 96, 48, 48); // 局部坐标 [-0.5, 0.5]
+  const col = ITEMS[itemId]?.color || '#c9a53d';
+  roundRect(g, -0.5, -0.4, 1.0, 0.8, 0.1); g.fillStyle = '#252b32'; g.fill();
+  g.strokeStyle = '#46525e'; g.lineWidth = 0.04; g.stroke();
+  roundRect(g, -0.5, -0.3, 1.0, 0.6, 0.06); g.fillStyle = '#313941'; g.fill();
+  const off = phase * (0.32 / BELT_PHASES);
+  g.strokeStyle = col; g.lineWidth = 0.065; g.globalAlpha = 0.9; g.lineCap = 'round';
+  for (let k = -2; k <= 2; k++) {
+    const x = -0.55 + k * 0.32 + off;
+    if (x < -0.48 || x > 0.48) continue;
+    g.beginPath(); g.moveTo(x - 0.09, -0.15); g.lineTo(x + 0.02, 0); g.lineTo(x - 0.09, 0.15); g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = '#596773'; g.fillRect(-0.5, -0.41, 1.0, 0.045); g.fillRect(-0.5, 0.365, 1.0, 0.045);
+  _beltTileSpriteCache.set(key, c);
+  return c;
+}
+
+// 屏幕像素级传送带底座缓存：按“物品|朝向|动画相位|设备像素尺寸”预渲染，满带时按 1:1 贴图直接落屏，不再旋转缩放
+const _beltPixelSpriteCache = new Map();
+const BELT_PIXEL_CACHE_MAX = 192;
+function beltPixelSprite(itemId, dir, phase, size) {
+  const key = itemId + '|' + dir + '|' + phase + '|' + size;
+  const hit = _beltPixelSpriteCache.get(key);
+  if (hit) {
+    _beltPixelSpriteCache.delete(key); _beltPixelSpriteCache.set(key, hit);
+    return hit;
+  }
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const g = c.getContext('2d');
+  g.translate(size / 2, size / 2);
+  g.rotate(dir * Math.PI / 2);
+  g.scale(size, size); // 局部坐标 [-0.5, 0.5]
+  const col = ITEMS[itemId]?.color || '#c9a53d';
+  roundRect(g, -0.5, -0.4, 1.0, 0.8, 0.1); g.fillStyle = '#252b32'; g.fill();
+  g.strokeStyle = '#46525e'; g.lineWidth = 0.04; g.stroke();
+  roundRect(g, -0.5, -0.3, 1.0, 0.6, 0.06); g.fillStyle = '#313941'; g.fill();
+  const off = phase * (0.32 / BELT_PHASES);
+  g.strokeStyle = col; g.lineWidth = 0.065; g.globalAlpha = 0.9; g.lineCap = 'round';
+  for (let k = -2; k <= 2; k++) {
+    const x = -0.55 + k * 0.32 + off;
+    if (x < -0.48 || x > 0.48) continue;
+    g.beginPath(); g.moveTo(x - 0.09, -0.15); g.lineTo(x + 0.02, 0); g.lineTo(x - 0.09, 0.15); g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = '#596773'; g.fillRect(-0.5, -0.41, 1.0, 0.045); g.fillRect(-0.5, 0.365, 1.0, 0.045);
+  _beltPixelSpriteCache.set(key, c);
+  while (_beltPixelSpriteCache.size > BELT_PIXEL_CACHE_MAX) {
+    const oldestKey = _beltPixelSpriteCache.keys().next().value;
+    const old = _beltPixelSpriteCache.get(oldestKey);
+    if (old) { try { old.width = 0; old.height = 0; } catch (e) { /* ignore */ } }
+    _beltPixelSpriteCache.delete(oldestKey);
+  }
+  return c;
+}
 
 function hashTile(x, y, s = 0) {
   let h = Math.imul(x + 13, 374761393) ^ Math.imul(y + 7, 668265263) ^ Math.imul(s + 3, 1442695041);
@@ -40,6 +127,12 @@ export class Renderer {
     this.fogCanvas = null;
     this.fogCtx = null;
     this.fogImg = null;
+    this._vignette = null;
+    this._vignetteKey = '';
+    this._beltItemGroups = new Map(); // 屏幕空间传送带物品按颜色分批绘制：color -> [x,y,...]
+    this._beltItemShadow = [];
+    this._beltItemHi = [];
+    this._beltItemText = [];
     // 手机/平板 WebView 显存较紧：限制主画布像素比与地形分块缓存数量，避免长时间游玩后闪退
     this.isMobile = (typeof window !== 'undefined') && (
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
@@ -54,6 +147,10 @@ export class Renderer {
     c.width = Math.floor(window.innerWidth * this.dpr);
     c.height = Math.floor(window.innerHeight * this.dpr);
     c.style.width = window.innerWidth + 'px'; c.style.height = window.innerHeight + 'px';
+    if (this._vignette) {
+      try { this._vignette.width = 0; this._vignette.height = 0; } catch (e) { /* ignore */ }
+      this._vignette = null; this._vignetteKey = '';
+    }
   }
   maxChunks() {
     if (this.lowQuality) return this.isMobile ? 8 : 16;
@@ -67,6 +164,18 @@ export class Renderer {
     const c = this.mapChunks.get(key);
     if (c) { try { c.width = 0; c.height = 0; } catch (e) { /* ignore */ } }
     this.mapChunks.delete(key);
+  }
+  // 内存压力回调：释放可从可见区域按需重建的离屏缓存，降低 Android WebView 渲染进程被回收的概率
+  trimMemory() {
+    for (const k of [...this.mapChunks.keys()]) this.dropChunk(k);
+    if (this._vignette) {
+      try { this._vignette.width = 0; this._vignette.height = 0; } catch (e) { /* ignore */ }
+      this._vignette = null; this._vignetteKey = '';
+    }
+    for (const c of _beltPixelSpriteCache.values()) {
+      try { c.width = 0; c.height = 0; } catch (e) { /* ignore */ }
+    }
+    _beltPixelSpriteCache.clear();
   }
   // ── 地形分块缓存 ─────────────────────────────────────────
   buildMap() {
@@ -422,10 +531,15 @@ export class Renderer {
     for (const e of ents) {
       if (e.ghost) continue;
       if (!(groundTypes.has(BUILDINGS[e.type]?.draw) || groundTypes.has(e.type))) continue;
-      if (e.type === 'rail' || e.type === 'train') continue;
+      if (e.type === 'rail' || e.type === 'train' || e.type === 'belt') continue;
       if (!visible(e.x, e.y, 2.5)) continue;
       this.drawEntity(ctx, e, ctxObj);
     }
+    // 传送带走屏幕像素级批量绘制：1:1 贴图底座 + 按颜色合并路径的物品，显著降低满带时的栅格化开销
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.drawBeltsFast(ctx, ents, minX, maxX, minY, maxY, Wpx, Hpx, dpr, now, lq, ctxObj);
+    ctx.restore();
     // 列车
     for (const e of ents) if (e.type === 'train' && !e.ghost && visible(e.locoX ?? e.x, e.locoY ?? e.y, 8)) this.drawTrain(ctx, e, ctxObj);
     // 蓝图幽灵
@@ -443,7 +557,7 @@ export class Renderer {
       if (en.kind === 'spitter') this.drawSpitter(ctx, en, ctxObj); else this.drawBiter(ctx, en, ctxObj);
     }
     // 玩家
-    for (const pid in this.remoteRender) { if (!st.players || !st.players[pid] || st.players[pid].online === false || st.players[pid].dead) this.remoteRender.delete(pid); }
+    for (const pid of [...this.remoteRender.keys()]) { if (!st.players || !st.players[pid] || st.players[pid].online === false || st.players[pid].dead) this.remoteRender.delete(pid); }
     for (const pid in st.players) {
       const p = st.players[pid];
       if (p.online === false || p.dead) continue;
@@ -620,42 +734,110 @@ export class Renderer {
   }
 
   drawBeltItems(ctx, e, o, frontOnly = false) {
-    if (!e.items?.length) return;
-    for (const it of e.items) {
-      const x = -0.5 + (e.dir === 0 || e.dir === 2 ? it.p : it.p) ; // 局部坐标：-0.5 → 0.5
+    const items = e.items;
+    if (!items || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
       const lx = -0.5 + it.p;
-      ctx.save();
-      ctx.translate(lx, 0);
-      ctx.fillStyle = 'rgba(0,0,0,.35)'; roundRect(ctx, -0.13, -0.08, 0.26, 0.26, 0.05); ctx.fill();
-      const col = ITEM_COLORS[it.it] || '#ccd';
-      ctx.fillStyle = col; roundRect(ctx, -0.14, -0.16, 0.28, 0.28, 0.06); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 0.022; ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,.35)'; roundRect(ctx, -0.09, -0.12, 0.11, 0.08, 0.03); ctx.fill();
-      if (it.n > 1) { ctx.fillStyle = '#fff'; ctx.font = 'bold 0.22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(String(it.n), 0.12, 0.24); }
-      ctx.restore();
+      const icon = beltItemSprite(it.it);
+      if (icon) ctx.drawImage(icon, lx - 0.2, -0.2, 0.4, 0.4);
+      if (it.n > 1) {
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 0.22px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(String(it.n), lx + 0.12, 0.24);
+      }
     }
   }
   drawBelt(ctx, e, o) {
     const def = BUILDINGS[e.type];
-    const col = ITEMS[def.item]?.color || '#c9a53d';
+    const itemId = def?.item || 'transport-belt';
     ctx.save(); ctx.translate(e.x + 0.5, e.y + 0.5); ctx.rotate(e.dir * Math.PI / 2);
-    // 底座
-    roundRect(ctx, -0.5, -0.4, 1.0, 0.8, 0.1); ctx.fillStyle = '#252b32'; ctx.fill();
-    ctx.strokeStyle = '#46525e'; ctx.lineWidth = 0.04; ctx.stroke();
-    roundRect(ctx, -0.5, -0.3, 1.0, 0.6, 0.06); ctx.fillStyle = '#313941'; ctx.fill();
-    // 移动箭头纹理
-    const off = o.lowQuality ? 0 : (o.now * 1.9) % 0.32;
-    ctx.strokeStyle = col; ctx.lineWidth = 0.065; ctx.globalAlpha = 0.9; ctx.lineCap = 'round';
-    for (let k = -2; k <= 2; k++) {
-      const x = -0.55 + k * 0.32 + off;
-      if (x < -0.48 || x > 0.48) continue;
-      ctx.beginPath(); ctx.moveTo(x - 0.09, -0.15); ctx.lineTo(x + 0.02, 0); ctx.lineTo(x - 0.09, 0.15); ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    // 两侧护栏
-    ctx.fillStyle = '#596773'; ctx.fillRect(-0.5, -0.41, 1.0, 0.045); ctx.fillRect(-0.5, 0.365, 1.0, 0.045);
+    const phase = o.lowQuality ? 0 : Math.floor((((o.now * 1.9) % 0.32) / 0.32) * BELT_PHASES) % BELT_PHASES;
+    const tile = beltTileSprite(itemId, phase);
+    if (tile) ctx.drawImage(tile, -0.5, -0.5, 1, 1);
     this.drawBeltItems(ctx, e, o);
     ctx.restore();
+  }
+  // 满带高速绘制：底座使用屏幕像素级 1:1 贴图，物品按颜色合批为少量填充路径（调用方已切到设备像素坐标）
+  drawBeltsFast(ctx, ents, minX, maxX, minY, maxY, Wpx, Hpx, dpr, now, lq, o) {
+    const belts = this._fastBelts || (this._fastBelts = []);
+    belts.length = 0;
+    for (const e of ents) {
+      if (e.type !== 'belt' || e.ghost) continue;
+      if (e.x < minX - 2.5 || e.x > maxX + 2.5 || e.y < minY - 2.5 || e.y > maxY + 2.5) continue;
+      belts.push(e);
+    }
+    if (!belts.length) return;
+    const g = this.game;
+    const scalePx = TILE * g.zoom * dpr;
+    const size = Math.max(8, Math.ceil(scalePx));
+    const halfWpx = Wpx * dpr / 2, halfHpx = Hpx * dpr / 2;
+    const camx = g.camera.x, camy = g.camera.y;
+    const phase = lq ? 0 : Math.floor((((now * 1.9) % 0.32) / 0.32) * BELT_PHASES) % BELT_PHASES;
+    // 底座：直接按设备像素 1:1 贴图，避免逐格 save/rotate/缩放的栅格化成本
+    for (const e of belts) {
+      const def = BUILDINGS[e.type];
+      const itemId = def?.item || 'transport-belt';
+      const dir = ((e.dir % 4) + 4) % 4;
+      const spr = beltPixelSprite(itemId, dir, phase, size);
+      if (!spr) continue;
+      const x = Math.round(halfWpx + (e.x - camx) * scalePx);
+      const y = Math.round(halfHpx + (e.y - camy) * scalePx);
+      ctx.drawImage(spr, x, y);
+    }
+    // 物品：阴影 / 高光各合批一次，主色按物品颜色分组填充
+    const groups = this._beltItemGroups;
+    for (const arr of groups.values()) arr.length = 0;
+    const shadow = this._beltItemShadow; shadow.length = 0;
+    const hi = this._beltItemHi; hi.length = 0;
+    const texts = this._beltItemText; texts.length = 0;
+    const itemPx = Math.max(3, Math.round(scalePx * 0.4));
+    const hiOff = Math.max(1, Math.round(itemPx * 0.16));
+    let hasItems = false;
+    for (const e of belts) {
+      const items = e.items;
+      if (!items || !items.length) continue;
+      const dir = ((e.dir % 4) + 4) % 4;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        let wx, wy;
+        if (dir === 0) { wx = e.x + it.p; wy = e.y + 0.5; }
+        else if (dir === 1) { wx = e.x + 0.5; wy = e.y + it.p; }
+        else if (dir === 2) { wx = e.x + 1 - it.p; wy = e.y + 0.5; }
+        else { wx = e.x + 0.5; wy = e.y + 1 - it.p; }
+        const cx = halfWpx + (wx - camx) * scalePx;
+        const cy = halfHpx + (wy - camy) * scalePx;
+        const x = Math.round(cx - itemPx / 2), y = Math.round(cy - itemPx / 2);
+        hasItems = true;
+        shadow.push(x + 1, y + 1);
+        hi.push(x + hiOff, y + hiOff);
+        const col = ITEM_COLORS[it.it] || '#aab4bd';
+        let arr = groups.get(col);
+        if (!arr) { arr = []; groups.set(col, arr); }
+        arr.push(x, y);
+        if (it.n > 1) texts.push(x + itemPx * 0.78, y + itemPx * 0.92, it.n);
+      }
+    }
+    if (!hasItems) return;
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    ctx.beginPath();
+    for (let i = 0; i < shadow.length; i += 2) ctx.rect(shadow[i], shadow[i + 1], itemPx, itemPx);
+    ctx.fill();
+    for (const [col, arr] of groups) {
+      if (!arr.length) continue;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      for (let i = 0; i < arr.length; i += 2) ctx.rect(arr[i], arr[i + 1], itemPx, itemPx);
+      ctx.fill();
+    }
+    const hiW = Math.max(1, Math.round(itemPx * 0.4)), hiH = Math.max(1, Math.round(itemPx * 0.28));
+    ctx.fillStyle = 'rgba(255,255,255,.32)';
+    ctx.beginPath();
+    for (let i = 0; i < hi.length; i += 2) ctx.rect(hi[i], hi[i + 1], hiW, hiH);
+    ctx.fill();
+    if (texts.length) {
+      ctx.fillStyle = '#fff'; ctx.font = 'bold ' + Math.max(8, Math.round(itemPx * 0.68)) + 'px sans-serif'; ctx.textAlign = 'center';
+      for (let i = 0; i < texts.length; i += 3) ctx.fillText(String(texts[i + 2]), texts[i], texts[i + 1]);
+    }
   }
   drawUnderground(ctx, e, o) {
     const col = ITEMS['underground-belt']?.color || '#b08c2f';
@@ -1765,10 +1947,21 @@ export class Renderer {
       if (lp) { const grad = ctx.createRadialGradient(lp.x, lp.y, 0.2, lp.x, lp.y, 5.5); grad.addColorStop(0, `rgba(190,220,255,${0.28 * (dark / 0.5)})`); grad.addColorStop(1, 'rgba(190,220,255,0)'); ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(lp.x, lp.y, 5.5, 0, 6.28); ctx.fill(); }
       ctx.restore();
     }
-    // 暗角
-    ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const vg = ctx.createRadialGradient(Wpx / 2, Hpx / 2, Math.min(Wpx, Hpx) * 0.35, Wpx / 2, Hpx / 2, Math.max(Wpx, Hpx) * 0.72);
-    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.32)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, Wpx, Hpx); ctx.restore();
+    // 暗角：按窗口尺寸/像素比缓存成离屏贴图，每帧 1:1 贴回，避免每帧创建全屏径向渐变
+    const vkey = Wpx + 'x' + Hpx + '@' + dpr;
+    if (!this._vignette || this._vignetteKey !== vkey) {
+      if (this._vignette) { try { this._vignette.width = 0; this._vignette.height = 0; } catch (e) { /* ignore */ } }
+      const vc = document.createElement('canvas');
+      vc.width = Math.max(1, Math.round(Wpx * dpr)); vc.height = Math.max(1, Math.round(Hpx * dpr));
+      const vgx = vc.getContext('2d');
+      vgx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const vg = vgx.createRadialGradient(Wpx / 2, Hpx / 2, Math.min(Wpx, Hpx) * 0.35, Wpx / 2, Hpx / 2, Math.max(Wpx, Hpx) * 0.72);
+      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.32)'); vgx.fillStyle = vg; vgx.fillRect(0, 0, Wpx, Hpx);
+      this._vignette = vc; this._vignetteKey = vkey;
+    }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this._vignette, 0, 0);
+    ctx.restore();
   }
   ensureMiniMap(st) {
     const miniKey = st.seed + ':' + (st.preset || 'standard') + ':' + W + 'x' + H;

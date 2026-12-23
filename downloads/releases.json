@@ -1,6 +1,16 @@
 {
-  "current": "20261223-fix47",
+  "current": "20261223-fix48",
   "releases": [
+    {
+      "version": "20261223-fix48",
+      "releasedAt": "2026-12-23",
+      "note": "修复满传送带严重卡顿：传送带底座改为屏幕像素级 1:1 缓存贴图，物品按颜色合批绘制，暗角缓存为离屏贴图（无头软件渲染满带基准约 11 → 30 FPS，绘制耗时约 67 → 16ms）；修复安卓端玩一会闪退：WebView 渲染进程被回收时自动重建并恢复当前房间，低内存时释放地形分块/贴图缓存，修复队友平滑状态 Map 清理失效，合并排队中的本地存档写入避免内存堆积，降低燃料备份同步写入频率。",
+      "apkName": "XingheFactory-Android-fefa1217.apk",
+      "bytes": 378540,
+      "sha256": "fefa12174527bcbb056cea64c1877ef2170d2c3a5ed2184b01dbac959d5437cf",
+      "recordedAt": "2026-12-23T13:31:11.555Z",
+      "rollbackTo": "20261223-fix47"
+    },
     {
       "version": "20261223-fix47",
       "releasedAt": "2026-12-23",
@@ -79,7 +89,8 @@
       "bytes": 357911,
       "sha256": "817202b0ef8264d37d1249f79e04f37122d109b0561b11c514af05a1120ff2b7",
       "recordedAt": "2026-12-21T21:19:39.195Z",
-      "rollbackTo": "20261222-fix38"
+      "rollbackTo": "20261222-fix38",
+      "pruned": true
     },
     {
       "version": "20261222-fix38",
