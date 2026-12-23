@@ -451,7 +451,7 @@ export class Renderer {
         if (!visible(p.x, p.y, 2)) continue;
         this.drawPlayer(ctx, p, true, ctxObj);
       } else {
-        const sm = this.smoothRemote(pid, p, dt);
+        const sm = this.smoothRemote(pid, p, dt, now);
         if (!visible(sm.x, sm.y, 2)) continue;
         this.drawPlayer(ctx, { ...p, x: sm.x, y: sm.y, face: sm.face }, false, ctxObj);
       }
@@ -1508,26 +1508,65 @@ export class Renderer {
     ctx.restore();
   }
 
-  // 队友位置/朝向平滑：目标点随快照更新，实际绘制位置逐帧逼近目标；远距离传送直接吸附
-  smoothRemote(pid, p, dt) {
+  // 队友位置/朝向平滑：缓存近期快照样本，按自适应延迟（约 1.5 个快照间隔）线性插值，断流时短暂外推，避免随 10~20Hz 快照一顿一顿
+  smoothRemote(pid, p, dt, nowSec) {
     const face = Number.isFinite(p.face) ? p.face : (p.dir || 0) * Math.PI / 2;
+    const now = Number.isFinite(nowSec) ? nowSec * 1000 : performance.now();
+    const normAngle = a => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+    const lerpFace = (a, b, u) => a + normAngle(b - a) * u;
+    const seed = (x, y, f) => [{ t: now - 220, x, y, face: f }, { t: now, x, y, face: f }];
     let r = this.remoteRender.get(pid);
-    if (!r) { r = { x: p.x, y: p.y, tx: p.x, ty: p.y, face, tface: face }; this.remoteRender.set(pid, r); return r; }
-    if (r.tx !== p.x || r.ty !== p.y) {
-      const jump = Math.hypot(p.x - r.tx, p.y - r.ty);
-      r.tx = p.x; r.ty = p.y;
-      if (jump > 6) { r.x = p.x; r.y = p.y; }
+    if (!r) {
+      r = { x: p.x, y: p.y, face, samples: seed(p.x, p.y, face), lastX: p.x, lastY: p.y, lastFace: face, interval: 80 };
+      this.remoteRender.set(pid, r);
+      return r;
     }
-    r.tface = face;
-    const step = Math.max(0.001, Math.min(0.08, dt || 0.016));
-    const k = 1 - Math.exp(-step * 26);
-    r.x += (r.tx - r.x) * k;
-    r.y += (r.ty - r.y) * k;
-    let df = r.tface - r.face;
-    while (df > Math.PI) df -= Math.PI * 2;
-    while (df < -Math.PI) df += Math.PI * 2;
-    r.face += df * k;
-    if (Math.hypot(r.tx - r.x, r.ty - r.y) < 0.003) { r.x = r.tx; r.y = r.ty; }
+    const jump = Math.hypot(p.x - r.lastX, p.y - r.lastY);
+    const turned = Math.abs(normAngle(face - r.lastFace)) > 0.03;
+    if (jump > 0.002 || turned) {
+      if (jump > 6) {
+        r.samples = seed(p.x, p.y, face);
+        r.interval = 80;
+      } else {
+        const last = r.samples[r.samples.length - 1];
+        const gap = Math.max(8, now - last.t);
+        if (gap > 450) {
+          // 从静止/断线恢复时重置缓冲，避免把长时间间隔当成一段缓慢位移
+          r.samples = seed(p.x, p.y, face);
+          r.interval = 80;
+        } else {
+          r.samples.push({ t: now, x: p.x, y: p.y, face });
+          if (r.samples.length > 24) r.samples.shift();
+          if (gap < 260) r.interval = (r.interval || gap) * 0.7 + gap * 0.3;
+        }
+      }
+      r.lastX = p.x; r.lastY = p.y; r.lastFace = face;
+    }
+    const samples = r.samples;
+    const delay = Math.max(60, Math.min(300, (r.interval || 80) * 1.5 + 20));
+    const targetT = now - delay;
+    const first = samples[0], last = samples[samples.length - 1];
+    if (targetT <= first.t) {
+      r.x = first.x; r.y = first.y; r.face = first.face;
+    } else if (targetT >= last.t) {
+      const prev = samples.length > 1 ? samples[samples.length - 2] : last;
+      const span = last.t - prev.t;
+      if (span > 1) {
+        const u = Math.min(1.4, Math.min(120, targetT - last.t) / span);
+        r.x = last.x + (last.x - prev.x) * u;
+        r.y = last.y + (last.y - prev.y) * u;
+        r.face = lerpFace(prev.face, last.face, Math.min(1.6, 1 + u));
+      } else {
+        r.x = last.x; r.y = last.y; r.face = last.face;
+      }
+    } else {
+      let i = samples.length - 2;
+      while (i > 0 && samples[i].t > targetT) i--;
+      const a = samples[i], b = samples[i + 1];
+      const u = b.t > a.t ? Math.max(0, Math.min(1, (targetT - a.t) / (b.t - a.t))) : 1;
+      r.x = a.x + (b.x - a.x) * u; r.y = a.y + (b.y - a.y) * u;
+      r.face = lerpFace(a.face, b.face, u);
+    }
     return r;
   }
   drawPlayer(ctx, p, isLocal, o) {

@@ -1817,7 +1817,7 @@ function vehicleFireInterval(veh) {
   if (kind === 'spidertron') return 1.0;
   return 0.22;
 }
-function update(dt, now) {
+function update(dt, now, rawDt) {
   if (!G.joined || !G.state) return;
   const p = localPlayer();
   const typing = isTyping();
@@ -1831,12 +1831,19 @@ function update(dt, now) {
       if (mag > 1) { vx /= mag; vy /= mag; mag = 1; }
       const veh = p.vehicleId ? G.state.entities?.[p.vehicleId] : null;
       const vdef = veh ? BUILDINGS[veh.type]?.vehicle : null;
-      const speed = (vdef ? Math.min(5.6, vdef.speed * 2.7) : 5.6) * mag * (p.speedBonus || 1), nx = G.localPos.x + vx * speed * dt, ny = G.localPos.y + vy * speed * dt;
-      const tx = Math.floor(nx), ty = Math.floor(ny);
+      const speed = (vdef ? Math.min(5.6, vdef.speed * 2.7) : 5.6) * mag * (p.speedBonus || 1);
       const canStep = (cx, cy) => vdef?.kind === 'spidertron' ? (cx >= 0 && cy >= 0 && cx < W && cy < H) : walkableTile(cx, cy);
-      // 先横向、再纵向分别判定，斜向撞墙时可沿墙滑动，不会整个卡死
-      if (canStep(tx, Math.floor(G.localPos.y))) G.localPos.x = clamp(nx, 0.3, W - 0.3);
-      if (canStep(Math.floor(G.localPos.x), ty)) G.localPos.y = clamp(ny, 0.3, H - 0.3);
+      // 移动按真实经过时间积分（帧率低时不再因为 dt 被截断而慢于 5.6 格/秒），并拆成 <=25ms 的子步避免穿墙
+      const moveDt = Math.min(0.25, Math.max(dt, Number.isFinite(rawDt) ? rawDt : dt));
+      const subCount = Math.max(1, Math.ceil(moveDt / 0.025));
+      const subDt = moveDt / subCount;
+      for (let si = 0; si < subCount; si++) {
+        const nx = G.localPos.x + vx * speed * subDt, ny = G.localPos.y + vy * speed * subDt;
+        const tx = Math.floor(nx), ty = Math.floor(ny);
+        // 先横向、再纵向分别判定，斜向撞墙时可沿墙滑动，不会整个卡死
+        if (canStep(tx, Math.floor(G.localPos.y))) G.localPos.x = clamp(nx, 0.3, W - 0.3);
+        if (canStep(Math.floor(G.localPos.x), ty)) G.localPos.y = clamp(ny, 0.3, H - 0.3);
+      }
       // 人物朝向：斜着走时面罩与枪口也指向斜方向，不再只朝上下左右
       const moveAngle = Math.atan2(vy, vx);
       G.localFace = moveAngle;
@@ -1928,18 +1935,20 @@ function update(dt, now) {
   // 放大的星球地图 5Hz 刷新
   if (G.bigMapOpen && now - G.lastBigMap > 0.2) { G.lastBigMap = now; drawBigMapNow(); }
   updateTooltip();
-  // FPS
+  // FPS（用真实帧间隔统计，不受物理 dt 截断影响）
+  const fpsDt = Number.isFinite(rawDt) ? rawDt : dt;
   G.frames++;
-  G.fpsAcc += dt;
+  G.fpsAcc += fpsDt;
   if (G.fpsAcc >= 0.6) { G.fps = Math.round(G.frames / G.fpsAcc); G.frames = 0; G.fpsAcc = 0; $('fpsText').textContent = `${G.fps} FPS · 房间 ${G.code || ''} · ${G.connected ? '已连接' : '重连中'}`; }
 }
 function frame(nowMs) {
   const now = nowMs / 1000;
-  const dt = Math.min(0.05, Math.max(0.001, now - (G.lastFrame || now)));
+  const rawDt = Math.max(0.001, now - (G.lastFrame || now));
+  const dt = Math.min(0.05, rawDt);
   G.lastFrame = now;
   try {
     if (!G.updateBlocked && G.joined && G.state) {
-      update(dt, now);
+      update(dt, now, rawDt);
       if (G.mobileUi) layoutQuestTracker();
       if (G.renderer) G.renderer.draw(now, dt);
     }

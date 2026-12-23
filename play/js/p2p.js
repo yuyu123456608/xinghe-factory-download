@@ -1016,7 +1016,7 @@ export class P2PTransport {
       try { raw = raw || JSON.stringify(msg); c.conn.send(raw); } catch (e) { /* ignore */ }
     }
     const now = Date.now();
-    if (hasRelay && now - (room.lastMoveRelayAt || 0) >= 110) {
+    if (hasRelay && now - (room.lastMoveRelayAt || 0) >= 70) {
       room.lastMoveRelayAt = now;
       this._relayHostSendRaw(room, { from: 'host', payload: msg });
     }

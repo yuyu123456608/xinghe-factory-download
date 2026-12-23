@@ -1,6 +1,16 @@
 {
-  "current": "20261223-fix46",
+  "current": "20261223-fix47",
   "releases": [
+    {
+      "version": "20261223-fix47",
+      "releasedAt": "2026-12-23",
+      "note": "修复低帧率电脑端移动速度达不到 5.6 格/秒（按真实帧时间积分并拆分子步，帧率显示改为真实值）；联机队友移动改为自适应延迟线性插值并提高状态同步频率与中继移动包频率，解决队友走路一顿一顿、一步一瞬移的问题；同步修复缓存版本参数。",
+      "apkName": "XingheFactory-Android-f51930a6.apk",
+      "bytes": 374445,
+      "sha256": "f51930a61aee50c884559923ed3468aa44431832047c3590e223682d0c47a07a",
+      "recordedAt": "2026-12-23T08:53:08.980Z",
+      "rollbackTo": "20261223-fix46"
+    },
     {
       "version": "20261223-fix46",
       "releasedAt": "2026-12-23",
@@ -79,7 +89,8 @@
       "bytes": 353815,
       "sha256": "d7f6b42a71881a215cc586c9e3a3e9ce856253496cff36a8e150ea9f9d9edd8f",
       "recordedAt": "2026-12-21T20:37:52.998Z",
-      "rollbackTo": null
+      "rollbackTo": null,
+      "pruned": true
     }
   ]
 }

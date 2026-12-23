@@ -3837,20 +3837,30 @@ export function movePlayerOrVehicle(state, pid, x, y, dir, face, seq) {
     if (d > maxStep) { const k = maxStep / d; mx = p.x + dx * k; my = p.y + dy * k; }
     return { mx, my };
   };
+  // 沿移动线段按 0.2 格采样检查地形，防止大跨度补帧时越过薄墙/悬崖/水域
+  const segmentClear = (fx, fy, tx, ty, allowWater) => {
+    const dd = Math.hypot(tx - fx, ty - fy);
+    const n = Math.max(1, Math.ceil(dd / 0.2));
+    for (let i = 1; i <= n; i++) {
+      const u = i / n;
+      const cx = Math.floor(fx + (tx - fx) * u), cy = Math.floor(fy + (ty - fy) * u);
+      if (!inMap(cx, cy)) return false;
+      if (!allowWater && isBlockedTerrain(terrainAt(state, cx, cy))) return false;
+    }
+    return true;
+  };
   const pickMove = (tx, ty, maxStep, allowWater) => {
     const list = [];
     const needCatchup = Math.hypot(tx - p.x, ty - p.y) > maxStep + 1e-6;
     list.push(stepTo(tx, ty, maxStep));
     if (needCatchup) {
-      // 仅在网络补帧追赶时才用单轴绕行，正常小步移动仍严格校验目标格
+      // 仅在网络补帧追赶时才用单轴绕行，正常小步移动仍严格校验路径
       list.push(stepTo(tx, p.y, maxStep));
       list.push(stepTo(p.x, ty, maxStep));
     }
     for (const c of list) {
       if (Math.hypot(c.mx - p.x, c.my - p.y) < 1e-6) continue;
-      const cx = Math.floor(c.mx), cy = Math.floor(c.my);
-      if (!inMap(cx, cy)) continue;
-      if (!allowWater && isBlockedTerrain(terrainAt(state, cx, cy))) continue;
+      if (!segmentClear(p.x, p.y, c.mx, c.my, allowWater)) continue;
       return c;
     }
     return null;
@@ -3858,8 +3868,8 @@ export function movePlayerOrVehicle(state, pid, x, y, dir, face, seq) {
   const veh = p.vehicleId ? state.entities?.[p.vehicleId] : null;
   const vdef = veh && veh.driverId === pid ? BUILDINGS[veh.type] : null;
   if (vdef?.vehicle) {
-    // 网络抖动/少量移动包丢失后，允许按每包最多 1.2 格的速度追赶客户端位置，避免直接丢弃导致永久落后后瞬移
-    const chosen = pickMove(nx, ny, 1.2, vdef.vehicle.kind === 'spidertron');
+    // 网络抖动/低帧率导致移动包间隔变长时，允许每包最多 2 格追赶客户端位置（低帧率下 0.25s 最多移动 1.4 格）
+    const chosen = pickMove(nx, ny, 2.0, vdef.vehicle.kind === 'spidertron');
     if (!chosen) return false;
     veh.x = Math.max(0, Math.min(W - 1, chosen.mx - 0.5));
     veh.y = Math.max(0, Math.min(H - 1, chosen.my - 0.5));
@@ -3870,7 +3880,7 @@ export function movePlayerOrVehicle(state, pid, x, y, dir, face, seq) {
     if (veh.remoteTarget && dist(p.x, p.y, veh.remoteTarget.x, veh.remoteTarget.y) < 0.6) veh.remoteTarget = null;
     return true;
   }
-  const chosen = pickMove(nx, ny, 1.2, false);
+  const chosen = pickMove(nx, ny, 2.0, false);
   if (!chosen) return false;
   p.x = chosen.mx; p.y = chosen.my; p.lastMoveAt = state.time;
   setFacing();
