@@ -1,6 +1,16 @@
 {
-  "current": "20261223-fix51",
+  "current": "20261224-fix52",
   "releases": [
+    {
+      "version": "20261224-fix52",
+      "releasedAt": "2026-12-24",
+      "note": "污染与虫族改为 Factorio 原版结构：32×32 区块污染云与地形吸收、扩散，污染排放按原版每分钟数值对齐；虫巢自然孵化不依赖污染并吸收区块污染按兵种成本编队，1～10 分钟随机周期统一发起进攻，兵种权重阈值按原版曲线修正；取消黑雾/探索迷雾（全图可见、不再揭雾、旧字段兼容）。",
+      "apkName": "XingheFactory-Android-84fec80a.apk",
+      "bytes": 390828,
+      "sha256": "84fec80a7d6df3a0da001ecbd445d9af51a38b72aad5e340927fad35c1645521",
+      "recordedAt": "2026-12-23T16:29:47.996Z",
+      "rollbackTo": "20261223-fix51"
+    },
     {
       "version": "20261223-fix51",
       "releasedAt": "2026-12-23",
@@ -79,7 +89,8 @@
       "bytes": 370348,
       "sha256": "f41d1b5adb88d949e08252a27254d60b512d7ba7402c614afe5f3e5f456d4365",
       "recordedAt": "2026-12-22T19:09:03.517Z",
-      "rollbackTo": "20261223-fix43"
+      "rollbackTo": "20261223-fix43",
+      "pruned": true
     },
     {
       "version": "20261223-fix43",

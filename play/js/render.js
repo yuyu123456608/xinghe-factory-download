@@ -213,45 +213,12 @@ export class Renderer {
     if (!this.mapBuilt || !this.game.state?.map) return;
     this.dropChunk(this.chunkKey(x, y));
   }
-  // ── 探索迷雾（1 像素 = 1 格，绘制时最近邻放大成黑色迷雾）──
+  // 黑雾机制已取消：不再生成/绘制探索迷雾遮罩
   buildFog() {
-    const st = this.game.state;
-    if (!st) { this.fogReady = false; return; }
-    if (!Array.isArray(st.fog) || st.fog.length !== W * H) st.fog = new Array(W * H).fill(0);
     if (this.fogCanvas) { try { this.fogCanvas.width = 0; this.fogCanvas.height = 0; } catch (e) { /* ignore */ } }
-    this.fogImg = null;
-    this.fogCanvas = document.createElement('canvas');
-    this.fogCanvas.width = W; this.fogCanvas.height = H;
-    this.fogCtx = this.fogCanvas.getContext('2d');
-    this.fogImg = this.fogCtx.createImageData(W, H);
-    const data = this.fogImg.data, fog = st.fog;
-    for (let i = 0; i < W * H; i++) {
-      const o = i * 4;
-      data[o] = 5; data[o + 1] = 10; data[o + 2] = 16;
-      data[o + 3] = fog[i] ? 0 : 255;
-    }
-    this.fogCtx.putImageData(this.fogImg, 0, 0);
-    this.fogReady = true;
+    this.fogCanvas = null; this.fogCtx = null; this.fogImg = null; this.fogReady = false;
   }
-  revealFogTiles(tiles) {
-    const st = this.game.state;
-    if (!st) return;
-    if (!Array.isArray(st.fog) || st.fog.length !== W * H) st.fog = new Array(W * H).fill(0);
-    if (!this.fogReady) this.buildFog();
-    const fog = st.fog, data = this.fogImg.data;
-    let x0 = W, y0 = H, x1 = -1, y1 = -1;
-    for (const i of tiles || []) {
-      if (!Number.isInteger(i) || i < 0 || i >= W * H) continue;
-      fog[i] = 1;
-      const x = i % W, y = (i / W) | 0, o = i * 4;
-      if (data[o + 3] !== 0) {
-        data[o + 3] = 0;
-        if (x < x0) x0 = x; if (x > x1) x1 = x;
-        if (y < y0) y0 = y; if (y > y1) y1 = y;
-      }
-    }
-    if (x1 >= x0 && y1 >= y0) this.fogCtx.putImageData(this.fogImg, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-  }
+  revealFogTiles(tiles) {}
   drawMapTile(ctx, x, y) {
     const st = this.game.state, i = y * W + x, t = st.map.terrain[i], ore = st.map.ore[i], amt = st.map.oreAmt[i];
     const px = x * MAP_PX, py = y * MAP_PX, S = MAP_PX;
@@ -598,13 +565,6 @@ export class Renderer {
     this.drawHighlights(ctx, ctxObj);
     // 建造预览
     this.drawPlacement(ctx, ctxObj);
-    // 探索迷雾：覆盖所有未探索区域的地形、矿石、建筑与特效
-    if (!this.fogReady) this.buildFog();
-    if (this.fogReady) {
-      ctx.save(); ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.fogCanvas, 0, 0, W, H);
-      ctx.restore();
-    }
 
     ctx.restore();
 
@@ -2116,6 +2076,19 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#0b1118'; ctx.fillRect(0, 0, w, h);
     ctx.drawImage(this._miniMap, ox, oy, W * scale, H * scale);
+    // 区块污染云（32×32 区块，红色半透明覆盖）
+    if (Array.isArray(st.pollutionGrid) && st.pollutionGrid.length) {
+      const csz = 32, cw = Math.ceil(W / csz), ch = Math.ceil(H / csz);
+      for (let i = 0; i < st.pollutionGrid.length; i++) {
+        const v = st.pollutionGrid[i] || 0;
+        if (v <= 1) continue;
+        const cx = (i % cw) * csz, cy = Math.floor(i / cw) * csz;
+        if (big && (cx + csz < vx0 || cx > vx1 || cy + csz < vy0 || cy > vy1)) continue;
+        const a = Math.min(0.42, 0.06 + v / 1200);
+        ctx.fillStyle = `rgba(190,45,35,${a.toFixed(3)})`;
+        ctx.fillRect(px(cx), py(cy), Math.min(csz, W - cx) * scale, Math.min(csz, H - cy) * scale);
+      }
+    }
     if (big && scale >= 3) {
       // 放大后显示 16 格区块参考线
       ctx.save(); ctx.strokeStyle = 'rgba(0,0,0,.22)'; ctx.lineWidth = 1; ctx.beginPath();
@@ -2155,9 +2128,6 @@ export class Renderer {
     // 沙虫与酸液滩
     for (const w of st.worms || []) { if (!inView(w.x, w.y)) continue; const wr = erad * 1.4, wx = px(w.x), wy = py(w.y); ctx.fillStyle = '#2a1712'; ctx.beginPath(); ctx.arc(wx, wy, wr + 1, 0, 6.28); ctx.fill(); ctx.fillStyle = '#d8a15f'; ctx.beginPath(); ctx.arc(wx, wy, wr, 0, 6.28); ctx.fill(); }
     for (const p of st.acidPuddles || []) { if (!inView(p.x, p.y)) continue; ctx.fillStyle = 'rgba(155,220,75,.5)'; ctx.beginPath(); ctx.arc(px(p.x), py(p.y), Math.max(1.2, (p.radius || 0.7) * scale * 0.85), 0, 6.28); ctx.fill(); }
-    // 迷雾
-    if (!this.fogReady) this.buildFog();
-    if (this.fogReady && this.fogCanvas) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(this.fogCanvas, ox, oy, W * scale, H * scale); ctx.restore(); }
     // 当前视野框
     const cam = this.game.camera, z = this.game.zoom;
     const vw = window.innerWidth / (TILE * z) * scale, vh = window.innerHeight / (TILE * z) * scale;

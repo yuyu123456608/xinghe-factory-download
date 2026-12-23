@@ -549,7 +549,7 @@ export const F2_ITEMS = [
     "shape": "radar",
     "mag": 0,
     "damage": 0,
-    "desc": "通电后持续揭开周围迷雾，并扫描更远区域的地图。",
+    "desc": "通电后扫描周围区域的矿产储量并持续警戒。",
     "officialType": "item",
     "place": "radar"
   },

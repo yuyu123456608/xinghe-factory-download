@@ -238,79 +238,113 @@ export const RADAR_SCAN_INTERVAL = 1.0;
 // 记录每个玩家上一次揭雾时所在的格子（运行期临时数据，不写入存档）
 const fogSeenTile = new WeakMap();
 
+// 黑雾机制已取消：保留全可见 fog 数组仅用于兼容旧存档与网络格式
 export function ensureFog(state) {
   const n = W * H;
-  if (!Array.isArray(state.fog) || state.fog.length !== n) state.fog = new Array(n).fill(0);
+  if (!Array.isArray(state.fog) || state.fog.length !== n) state.fog = new Array(n).fill(1);
   return state.fog;
 }
-// 揭开圆形范围内的迷雾，只返回本次新揭开的格子索引
 export function revealFogCircle(state, cx, cy, radius) {
-  const fog = ensureFog(state);
-  const changed = [];
-  const r2 = radius * radius;
-  const x0 = Math.max(0, Math.floor(cx - radius)), x1 = Math.min(W - 1, Math.ceil(cx + radius));
-  const y0 = Math.max(0, Math.floor(cy - radius)), y1 = Math.min(H - 1, Math.ceil(cy + radius));
-  for (let y = y0; y <= y1; y++) {
-    const dy = y + 0.5 - cy, dy2 = dy * dy;
-    for (let x = x0; x <= x1; x++) {
-      const i = y * W + x;
-      if (fog[i]) continue;
-      const dx = x + 0.5 - cx;
-      if (dx * dx + dy2 <= r2) { fog[i] = 1; changed.push(i); }
-    }
-  }
-  return changed;
+  ensureFog(state);
+  return [];
 }
-// 揭开方形范围内的迷雾（雷达按 7×7 区块的方形区域覆盖）
 export function revealFogSquare(state, cx, cy, radius) {
-  const fog = ensureFog(state);
-  const changed = [];
-  const tx = Math.floor(cx), ty = Math.floor(cy);
-  const x0 = Math.max(0, tx - radius), x1 = Math.min(W - 1, tx + radius);
-  const y0 = Math.max(0, ty - radius), y1 = Math.min(H - 1, ty + radius);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const i = y * W + x;
-    if (!fog[i]) { fog[i] = 1; changed.push(i); }
-  }
-  return changed;
+  ensureFog(state);
+  return [];
 }
 function updateFog(state, dt, events) {
   ensureFog(state);
-  let changed = null;
-  const reveal = (cx, cy, r) => {
-    const tiles = revealFogCircle(state, cx, cy, r);
-    if (tiles.length) {
-      if (!changed) changed = tiles;
-      else for (const i of tiles) changed.push(i);
+}
+
+// ── 原版区块污染 ──────────────────────────────────────────────
+export const POLLUTION_CHUNK_SIZE = 32;
+export const POLLUTION_CHUNKS_X = Math.ceil(W / POLLUTION_CHUNK_SIZE);
+export const POLLUTION_CHUNKS_Y = Math.ceil(H / POLLUTION_CHUNK_SIZE);
+// 原版 Factorio 2.0.77 建筑污染排放：每分钟污染值
+const POLLUTION_PER_MINUTE = {
+  'boiler': 30,
+  'burner-mining-drill': 12,
+  'electric-mining-drill': 10,
+  'pumpjack': 10,
+  'stone-furnace': 2,
+  'steel-furnace': 4,
+  'electric-furnace': 1,
+  'oil-refinery': 6,
+  'chemical-plant': 4,
+  'centrifuge': 4,
+  'assembling-machine-1': 4,
+  'assembling-machine-2': 3,
+  'assembling-machine-3': 2,
+  'foundry': 6,
+  'electromagnetic-plant': 4,
+  'cryogenic-plant': 6
+};
+export function pollutionPerMinute(type) { return POLLUTION_PER_MINUTE[type] || 0; }
+export function pollutionChunkIndexAt(x, y) {
+  const cx = Math.max(0, Math.min(POLLUTION_CHUNKS_X - 1, Math.floor(x / POLLUTION_CHUNK_SIZE)));
+  const cy = Math.max(0, Math.min(POLLUTION_CHUNKS_Y - 1, Math.floor(y / POLLUTION_CHUNK_SIZE)));
+  return cy * POLLUTION_CHUNKS_X + cx;
+}
+export function ensurePollutionGrid(state) {
+  const n = POLLUTION_CHUNKS_X * POLLUTION_CHUNKS_Y;
+  if (!Array.isArray(state.pollutionGrid) || state.pollutionGrid.length !== n) {
+    const old = Math.max(0, Number(state.pollution) || 0);
+    const grid = new Array(n).fill(0);
+    if (old > 0) {
+      const sp = state.spawn || { x: Math.floor(W / 2), y: Math.floor(H / 2) };
+      grid[pollutionChunkIndexAt(sp.x, sp.y)] = old;
     }
-  };
-  const revealSquare = (cx, cy, r) => {
-    const tiles = revealFogSquare(state, cx, cy, r);
-    if (tiles.length) {
-      if (!changed) changed = tiles;
-      else for (const i of tiles) changed.push(i);
-    }
-  };
-  for (const pid in state.players) {
-    const p = state.players[pid];
-    if (!p || !p.online || p.dead) continue;
-    const key = Math.floor(p.x) + ',' + Math.floor(p.y);
-    if (fogSeenTile.get(p) !== key) {
-      reveal(p.x, p.y, PLAYER_REVEAL_RADIUS);
-      fogSeenTile.set(p, key);
+    state.pollutionGrid = grid;
+  }
+  return state.pollutionGrid;
+}
+export function chunkPollution(state, cx, cy) {
+  if (cx < 0 || cy < 0 || cx >= POLLUTION_CHUNKS_X || cy >= POLLUTION_CHUNKS_Y) return 0;
+  const grid = state.pollutionGrid;
+  return Array.isArray(grid) ? (grid[cy * POLLUTION_CHUNKS_X + cx] || 0) : 0;
+}
+export function pollutionAt(state, x, y) {
+  const grid = state.pollutionGrid;
+  if (!Array.isArray(grid)) return 0;
+  return grid[pollutionChunkIndexAt(x, y)] || 0;
+}
+// 每个区块地表的自然吸收量（污染/秒），按原版地表表映射现有 terrain 类型
+const TILE_POLLUTION_ABSORB = [0.000018, 0.000025, 0.000015, 0.000018, 0, 0.000015, 0.000015, 0.000018, 0.000018, 0.0000125];
+function absorbPollutionChunks(state, grid, stepDt) {
+  const terrain = state.map?.terrain, ore = state.map?.ore;
+  const rates = new Array(POLLUTION_CHUNKS_X * POLLUTION_CHUNKS_Y).fill(0);
+  if (Array.isArray(terrain)) {
+    const w = W, csz = POLLUTION_CHUNK_SIZE;
+    for (let y = 0; y < H; y++) {
+      const cy = Math.floor(y / csz);
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const t = terrain[i] || 0;
+        let a = TILE_POLLUTION_ABSORB[t] || 0;
+        if (Array.isArray(ore) && ore[i] === 7) a += 0.001; // 树木按原版满叶状态吸收
+        rates[cy * POLLUTION_CHUNKS_X + Math.floor(x / csz)] += a;
+      }
     }
   }
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost || !BUILDINGS[e.type]?.radar) continue;
-    if ((e.sat ?? 0) <= 0.05) continue; // 断电的雷达停止扫描，计时器也暂停
-    e.fogTimer = (e.fogTimer ?? 0) - dt;
-    if (e.fogTimer <= 0) {
-      revealSquare(e.x, e.y, RADAR_REVEAL_RADIUS);
-      e.fogTimer = RADAR_SCAN_INTERVAL;
-    }
+  for (let i = 0; i < grid.length; i++) if (grid[i] > 0) grid[i] = Math.max(0, grid[i] - (rates[i] || 0) * stepDt);
+}
+function spreadPollutionChunks(state, grid, dtStep) {
+  absorbPollutionChunks(state, grid, dtStep);
+  const deltas = new Array(grid.length).fill(0);
+  const cw = POLLUTION_CHUNKS_X, ch = POLLUTION_CHUNKS_Y;
+  const move = 0.02; // 每 64 tick，每个相邻区块按源区块 2% 扩散
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+    const i = cy * cw + cx, v = grid[i];
+    if (v <= 15) continue;
+    const out = v * move;
+    let sent = 0;
+    if (cx > 0) { deltas[i - 1] += out; sent += out; }
+    if (cx < cw - 1) { deltas[i + 1] += out; sent += out; }
+    if (cy > 0) { deltas[i - cw] += out; sent += out; }
+    if (cy < ch - 1) { deltas[i + cw] += out; sent += out; }
+    deltas[i] -= sent;
   }
-  if (changed && changed.length) events?.push({ type: 'fog', tiles: changed });
+  for (let i = 0; i < grid.length; i++) grid[i] = Math.max(0, grid[i] + deltas[i]);
 }
 
 function makeRuinLoot(type, rng) {
@@ -357,10 +391,12 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     enemies: [], worms: [], acidShots: [], acidPuddles: [], nextShotId: 1, spitterAcc: 0, bots: [], circuits: [], blueprints: {},
     signals: {}, effects: [], deathMarkers: [], groundItems: [], chat: [],
     tasks: { tracked: null, entries: {}, stats: { manualHarvest: {} } },
-    fog: new Array(W * H).fill(0),
+    fog: new Array(W * H).fill(1),
     victory: false, rocketsLaunched: 0, rocketPartsMax: 100,
     pollution: 0, evolution: 0,
-    attackTimer: noEnemies ? 1e9 : 150 * (preset.attackInterval ?? 1), nestTimer: noEnemies ? 1e9 : 8, botTimer: 0, circuitTimer: 0,
+    pollutionGrid: new Array(POLLUTION_CHUNKS_X * POLLUTION_CHUNKS_Y).fill(0),
+    pollTimer: 0, pollutionRate: 0,
+    attackTimer: noEnemies ? 1e9 : 60, nestTimer: noEnemies ? 1e9 : 8, botTimer: 0, circuitTimer: 0,
     stats: { itemsProduced: 0, enemiesKilled: 0, buildingsBuilt: 0, researchDone: 0 },
     _tileMap: new Map()
   };
@@ -731,7 +767,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
       }
     }
     if (!placed) continue;
-    state.nests.push({ id: state.nextId++, x: px, y: py, hp: nestHp, maxHp: nestHp, cooldown: 2.5 + rng() * 3.5 });
+    state.nests.push({ id: state.nextId++, x: px, y: py, hp: nestHp, maxHp: nestHp, cooldown: 2.5 + rng() * 3.5, absorbed: 0 });
     const homeNest = state.nests[state.nests.length - 1];
     // 原版沙虫：作为敌方基地的固定防御炮台生成在虫巢附近，不占虫巢 7 只产兵上限。
     // 越靠近地图外围、预设越危险，沙虫等级越高；死亡世界有更高概率多生成 1 条。
@@ -823,7 +859,6 @@ export function migrateLegacySave(data) {
       fresh.map.terrain[ni] = data.map.terrain[oi];
       fresh.map.ore[ni] = data.map.ore[oi];
       fresh.map.oreAmt[ni] = data.map.oreAmt[oi];
-      if (oldFogOk) fresh.fog[ni] = data.fog[oi];
     }
   }
   const extRuins = Object.values(fresh.entities).filter(e => !insideOld(e.x, e.y)).map(e => ({ ...e }));
@@ -831,7 +866,7 @@ export function migrateLegacySave(data) {
   fresh.entities = {};
   fresh.nests = [];
   const oldPlayers = data.players || {};
-  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'worms', 'acidShots', 'acidPuddles', 'followers', 'deathMarkers', 'groundItems', 'nextId']);
+  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'worms', 'acidShots', 'acidPuddles', 'followers', 'deathMarkers', 'groundItems', 'nextId', 'pollutionGrid', 'pollTimer', 'pollutionRate']);
   for (const key of Object.keys(data)) {
     if (!skip.has(key)) fresh[key] = data[key];
   }
@@ -4907,15 +4942,34 @@ const ENEMY_TIERS = {
     { name: '巨型沙虫', phase: '终局', hp: 3000, damage: 96, speed: 0, cooldown: 1 / 0.65, range: 48, radius: 2.0, puddleDps: 691, slow: 0.3, regen: 0, scale: 1.45, resist: { physical: { decrease: 0, percent: 15 }, explosion: { decrease: 5, percent: 15 }, fire: { decrease: 3, percent: 60 }, laser: { decrease: 0, percent: 70 } } }
   ]
 };
-// 原版进化因子——按虫巢生成权重插值（0% 小型 → 20% 出现中型撕咬虫 → 50% 大型 → 90% 巨型）
+// 原版进化因子——按虫巢生成权重插值（小型到 60% 停止，中型 20% 起、大型 50% 起、巨型 90% 起）
 const BITER_TIER_WEIGHTS = [
   [0.00, [1, 0, 0, 0]],
-  [0.20, [0.65, 0.35, 0, 0]],
-  [0.40, [0.20, 0.45, 0.35, 0]],
-  [0.60, [0, 0.20, 0.65, 0.15]],
-  [0.80, [0, 0, 0.55, 0.45]],
-  [1.00, [0, 0, 0.10, 0.90]]
+  [0.20, [1, 0, 0, 0]],
+  [0.50, [0.18, 0.82, 0, 0]],
+  [0.60, [0, 0.65, 0.35, 0]],
+  [0.70, [0, 0.385, 0.615, 0]],
+  [0.90, [0, 0, 1, 0]],
+  [1.00, [0, 0, 0.571, 0.429]]
 ];
+// 原版进攻队兵种污染成本（小/中/大/巨型）
+const ATTACK_POLLUTION_COST = {
+  biter: [4, 20, 80, 400],
+  spitter: [4, 12, 30, 200]
+};
+function attackCostFor(kind, tier) {
+  const list = ATTACK_POLLUTION_COST[kind] || ATTACK_POLLUTION_COST.biter;
+  return list[clamp(Math.round(Number(tier) || 0), 0, list.length - 1)];
+}
+// 当前进化度下虫巢能产出的最贵兵种成本（原版每巢最多积攒 3 倍该成本）
+function maxSpawnableCost(evo) {
+  let cost = 4;
+  for (const kind of ['biter', 'spitter']) {
+    const weights = tierWeightsAt(kind === 'spitter' ? SPITTER_TIER_WEIGHTS : BITER_TIER_WEIGHTS, evo);
+    for (let t = 0; t < weights.length; t++) if (weights[t] > 1e-6) cost = Math.max(cost, attackCostFor(kind, t));
+  }
+  return cost;
+}
 const SPITTER_TIER_WEIGHTS = [
   [0.00, [1, 0, 0, 0]],
   [0.25, [1, 0, 0, 0]],
@@ -5458,16 +5512,17 @@ function updateSpitter(state, en, players, dt, events) {
   const spitRange = en.range || spec.range;
   const spitCd = en.attackCd || spec.cooldown;
   const minKeep = en.minKeep || spec.minKeep;
+  if (en.muster && !en.agg) {
+    const rx = Number.isFinite(en.rallyX) ? en.rallyX : en.nestX, ry = Number.isFinite(en.rallyY) ? en.rallyY : en.nestY;
+    if (dist(en.x, en.y, rx, ry) > 0.45) moveEnemyToward(state, en, rx, ry, dt, null);
+    return;
+  }
   let targetP = null, bd = 1e9;
   for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
   let targetE = null, ed = 40;
-  if (!targetP || (bd >= AGGRO_RADIUS && en.agg !== targetP.id)) {
-    for (const id in state.entities) {
-      const e = state.entities[id];
-      if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
-      const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
-      if (d < ed) { ed = d; targetE = e; }
-    }
+  if ((!targetP || (bd >= AGGRO_RADIUS && en.agg !== targetP.id)) && pollutionAt(state, en.x, en.y) > 0) {
+    const pe = nearestPolluterFor(state, en.x, en.y, 40);
+    if (pe) { targetE = pe; ed = dist(pe.x + 0.5, pe.y + 0.5, en.x, en.y); }
   }
   let moveX = null, moveY = null, fire = false, hitX = 0, hitY = 0, targetPId = null, targetEId = null;
   if (targetP && (bd < AGGRO_RADIUS || en.agg === targetP.id)) {
@@ -5618,6 +5673,66 @@ function updateFollowers(state, dt, events) {
     hurtEnemy(state, best, dmg, f.ownerId, events, 'physical');
   }
 }
+function nearestPolluterFor(state, x, y, maxDist = 40) {
+  let best = null, bd = maxDist;
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || !e.working || pollutionPerMinute(e.type) <= 0) continue;
+    const d = dist(e.x + 0.5, e.y + 0.5, x, y);
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+// 虫巢按原版污染成本把虫子编入进攻队；污染吸收量满 3 倍最贵兵种成本后停止继续吸收
+function updateNestPollutionMustering(state, grid) {
+  if (!Array.isArray(state.nests) || !state.nests.length) return;
+  const alivePlayers = Object.values(state.players || {}).filter(p => p && !p.dead && p.online !== false);
+  const targetP = alivePlayers[0] || null;
+  if (!targetP) return;
+  const evo = state.evolution || 0;
+  const threshold = 3 * maxSpawnableCost(evo);
+  const presetChance = MAP_PRESETS[state.preset]?.spitter ?? 0.18;
+  for (const nest of state.nests) {
+    if (!nest || nest.hp <= 0) continue;
+    nest.absorbed = Math.max(0, Number(nest.absorbed) || 0);
+    const idx = pollutionChunkIndexAt(nest.x, nest.y);
+    let chunkV = grid[idx] || 0;
+    if (chunkV > 0 && nest.absorbed < threshold) {
+      const want = chunkV > 20 ? 20 + 0.01 * chunkV : threshold;
+      const take = Math.min(chunkV, want, Math.max(0, threshold - nest.absorbed));
+      if (take > 0) { grid[idx] = Math.max(0, chunkV - take); nest.absorbed += take; }
+    }
+    let guard = 0;
+    while (nest.absorbed >= 4 && guard < 4) {
+      guard++;
+      const chance = clamp(presetChance + evo * 0.35, 0.1, 0.75);
+      const kind = Math.random() < chance ? 'spitter' : 'biter';
+      const tier = chooseEnemyTier(kind, evo);
+      const cost = attackCostFor(kind, tier);
+      if (nest.absorbed < cost) break;
+      let pick = null, pd = 1e9;
+      for (const en of state.enemies || []) {
+        if (!en || en.hp <= 0 || en.kind !== kind || en.agg || en.muster) continue;
+        const d = dist(en.x, en.y, nest.x + 0.5, nest.y + 0.5);
+        if (d <= 12 && d < pd) { pd = d; pick = en; }
+      }
+      if (!pick) {
+        if ((state.enemies?.length || 0) >= MAX_ENEMIES) break;
+        const sx = nest.x + 0.5 + (Math.random() - 0.5), sy = nest.y + 0.5 + (Math.random() - 0.5);
+        pick = kind === 'spitter' ? spawnSpitter(state, sx, sy, null, tier) : spawnBiter(state, sx, sy, null, tier);
+        if (!state.enemies.includes(pick)) state.enemies.push(pick);
+      }
+      nest.absorbed -= cost;
+      pick.muster = true;
+      pick.musterSince = state.time;
+      pick.musterNest = nest.id;
+      pick.nestX = nest.x; pick.nestY = nest.y;
+      pick.rallyX = nest.x + 0.5 + (((pick.id || 0) % 5) - 2) * 0.55;
+      pick.rallyY = nest.y + 0.5 + ((Math.floor((pick.id || 0) / 5) % 5) - 2) * 0.55;
+      pick.agg = null; pick.aggro = null;
+    }
+  }
+}
 function updateCombat(state, dt, events) {
   // 地雷：有虫子靠近就引爆
   for (const id in state.entities) {
@@ -5636,23 +5751,33 @@ function updateCombat(state, dt, events) {
   if (!Array.isArray(state.acidPuddles)) state.acidPuddles = [];
   if (!state.nextShotId) state.nextShotId = 1;
   if (state.spitterAcc === undefined) state.spitterAcc = 0;
-  // 污染与进化
-  let pollRate = 0;
+  // 污染与进化：按原版 32×32 区块污染云计算
+  const pollGrid = ensurePollutionGrid(state);
+  let pollRate = 0; // 每秒“产生”的污染总量（用于进化度，不受扩散/吸收影响）
   for (const id in state.entities) {
     const e = state.entities[id];
     if (!e || e.ghost || !e.working) continue;
-    if (e.type === 'burner-mining-drill' || e.type === 'electric-mining-drill') pollRate += 9;
-    else if (e.type === 'pumpjack') pollRate += 5;
-    else if (e.type === 'boiler') pollRate += 18;
-    else if (e.type === 'stone-furnace') pollRate += 4;
-    else if (e.type === 'steel-furnace') pollRate += 7;
-    else if (e.type === 'oil-refinery') pollRate += 14;
-    else if (e.type === 'chemical-plant') pollRate += 5;
-    else if (BUILDINGS[e.type]?.machine) pollRate += 2;
+    const perMin = pollutionPerMinute(e.type);
+    if (perMin <= 0) continue;
+    const pps = perMin / 60;
+    pollRate += pps;
+    pollGrid[pollutionChunkIndexAt(e.x + 0.5, e.y + 0.5)] += pps * dt;
   }
-  state.pollution = Math.max(0, state.pollution + pollRate * dt - state.pollution * 0.0025 * dt);
+  state.pollutionRate = pollRate;
+  state.pollTimer = (state.pollTimer || 0) + dt;
+  const pollStepSec = 64 / 60;
+  let pollSteps = 0;
+  while (state.pollTimer >= pollStepSec && pollSteps < 12) {
+    state.pollTimer -= pollStepSec; pollSteps++;
+    spreadPollutionChunks(state, pollGrid, pollStepSec);
+    if (!state.noEnemies) updateNestPollutionMustering(state, pollGrid);
+  }
+  if (pollSteps >= 12) state.pollTimer = 0;
+  let totalPollution = 0;
+  for (let i = 0; i < pollGrid.length; i++) totalPollution += pollGrid[i];
+  state.pollution = totalPollution;
   const presetCfg = MAP_PRESETS[state.preset] || MAP_PRESETS.standard;
-  // 原版默认进化来源：时间 0.000004/秒、污染 0.0000009/单位、摧毁虫巢 0.002/座；
+  // 原版默认进化来源：时间 0.000004/秒、污染 0.0000009/单位（仅按产生量）、摧毁虫巢 0.002/座；
   // 总进化按 total/(1+total) 压缩，因此边际增量乘以 (1 - 当前进化度)²。
   const evoTime = 0.000004 * (presetCfg.evoMult ?? 1);
   const evoPoll = pollRate * 0.0000009 * (presetCfg.pollutionEvoMult ?? 1);
@@ -5683,37 +5808,23 @@ function updateCombat(state, dt, events) {
       en.nestX = nest.x; en.nestY = nest.y;
     }
   }
-  // 污染达到阈值时发动有组织的进攻（污染只用于触发进攻波）
+  // 原版有组织进攻：已编入进攻队的虫子在 1～10 分钟随机周期后出发
   state.attackTimer -= dt;
   if (state.attackTimer <= 0) {
     const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
     const targetP = alivePlayers[0] || null;
-    if (state.pollution > MIN_ATTACK_POLLUTION && state.nests.length && targetP) {
-      // 原版有组织进攻：5–20 只（随进化度），由离目标最近的 1–3 座虫巢共同出兵，单巢仍受 7 只上限约束
-      const nearestNests = state.nests.slice().sort((a, b) => dist(a.x, a.y, targetP.x, targetP.y) - dist(b.x, b.y, targetP.x, targetP.y)).slice(0, 3);
-      const desired = Math.min(20, 5 + Math.floor((state.evolution || 0) * 15));
-      let count = 0;
-      for (const nest of nearestNests) {
-        if (count >= desired) break;
-        const room = nestSpawnRoom(state, nest.x, nest.y);
-        const take = Math.min(room, desired - count);
-        for (let k = 0; k < take; k++) {
-          const en = spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 2, nest.y + (Math.random() - 0.5) * 2, targetP.id);
-          en.nestX = nest.x; en.nestY = nest.y;
-          count++;
-        }
+    const mustered = (state.enemies || []).filter(en => en && en.hp > 0 && en.muster && !en.agg);
+    let count = 0, spitterCount = 0;
+    if (targetP && mustered.length) {
+      for (const en of mustered) {
+        en.muster = false; en.agg = targetP.id; en.aggro = targetP.id; en.alert = true;
+        count++; if (en.kind === 'spitter') spitterCount++;
       }
-      const spitterCount = state.enemies.filter(e => e.kind === 'spitter' && e.agg === targetP.id).length;
-      const iv = MAP_PRESETS[state.preset]?.attackInterval ?? 1;
-      // 拉长进攻间隔：低进化度约 180 秒一次，高进化度约 100 秒一次，减少前期被连续骚扰
-      state.attackTimer = Math.max(90 * iv, (180 - state.evolution * 80) * iv);
-      if (count > 0) {
-        events.push({ type: 'toast-all', text: `虫族从巢穴出动，${count} 只虫子正在逼近${spitterCount ? `（含 ${spitterCount} 只喷吐虫）` : ''}！` });
-        events.push({ type: 'sfx', name: 'alert' });
-      }
-    } else {
-      state.attackTimer = 25;
+      events.push({ type: 'toast-all', text: `虫族从巢穴出动，${count} 只虫子正在逼近${spitterCount ? `（含 ${spitterCount} 只喷吐虫）` : ''}！` });
+      events.push({ type: 'sfx', name: 'alert' });
     }
+    const iv = presetCfg.attackInterval ?? 1;
+    state.attackTimer = (60 + Math.random() * 540) * iv;
   }
 
   }
@@ -5845,6 +5956,11 @@ function updateCombat(state, dt, events) {
     const biteDamage = Number.isFinite(en.damage) ? en.damage : spec.damage;
     const biteCd = Number.isFinite(en.attackCd) ? en.attackCd : spec.cooldown;
     const biteReach = Number.isFinite(en.range) ? en.range : spec.range;
+    if (en.muster && !en.agg) {
+      const rx = Number.isFinite(en.rallyX) ? en.rallyX : en.nestX, ry = Number.isFinite(en.rallyY) ? en.rallyY : en.nestY;
+      if (dist(en.x, en.y, rx, ry) > 0.45) moveEnemyToward(state, en, rx, ry, dt, null);
+      continue;
+    }
     let targetP = null, bd = 1e9;
     for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
     // 贴到建筑旁时优先啃建筑（墙/炮塔等）
@@ -5868,12 +5984,10 @@ function updateCombat(state, dt, events) {
     let tx = null, ty = null, chaseEntity = null, chasingPlayer = false;
     if (targetP && (bd < AGGRO_RADIUS || en.agg === targetP.id)) { chasingPlayer = true; tx = targetP.x; ty = targetP.y; }
     else {
-      let ed = 40;
-      for (const id in state.entities) {
-        const e = state.entities[id];
-        if (!e || e.ghost || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
-        const d = dist(e.x + 0.5, e.y + 0.5, en.x, en.y);
-        if (d < ed) { ed = d; chaseEntity = e; tx = e.x + 0.5; ty = e.y + 0.5; }
+      // 原版：不在污染区内的空闲虫子不会主动拆远处的工厂，只在巢穴附近游荡
+      if (pollutionAt(state, en.x, en.y) > 0) {
+        const pe = nearestPolluterFor(state, en.x, en.y, 40);
+        if (pe) { chaseEntity = pe; tx = pe.x + 0.5; ty = pe.y + 0.5; }
       }
       if (tx == null) { tx = en.nestX + Math.sin(state.time * 0.5 + en.id) * 2.5; ty = en.nestY + Math.cos(state.time * 0.4 + en.id) * 2.5; }
     }
@@ -5952,7 +6066,7 @@ export function exportLightState(state) {
     circuits: state.circuits, blueprints: state.blueprints, signals: state.signals,
     tasks,
     victory: state.victory, rocketsLaunched: state.rocketsLaunched,
-    pollution: state.pollution, evolution: state.evolution, attackTimer: state.attackTimer,
+    pollution: state.pollution, pollutionGrid: Array.isArray(state.pollutionGrid) ? state.pollutionGrid.slice() : [], pollutionRate: state.pollutionRate || 0, evolution: state.evolution, attackTimer: state.attackTimer,
     stats: state.stats, chat: state.chat
   };
 }

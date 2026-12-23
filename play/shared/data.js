@@ -115,7 +115,7 @@ export const TASKS = {
   },
   'radar-cover': {
     id: 'radar-cover', order: 11, name: '架设雷达', prereq: ['fortify'],
-    desc: '完成「军事学」研究后放置 1 座雷达，它会每隔一段时间自动揭开周围迷雾。',
+    desc: '完成「军事学」研究后放置 1 座雷达，它会持续扫描周围区域并统计矿产储量。',
     goal: { type: 'building-count', building: 'radar', count: 1 },
     goalText: '放置 1 座雷达',
     reward: { 'electronic-circuit': 12, 'copper-plate': 40 }
