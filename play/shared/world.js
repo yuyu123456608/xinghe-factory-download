@@ -10,6 +10,7 @@ import {
 const W = WORLD_W, H = WORLD_H;
 const MAP_SCALE = W / 192; // 地图由 192×192 扩展到更大尺寸时，外围资源/虫巢/遗址半径按比例外扩
 const SPACING = 0.125; // 官方 2.0.77 传送带每格最多 8 件（黄带 15/秒、红带 30/秒、蓝带 45/秒）
+const LANE_SPACING = SPACING * 2; // 双轨：每条轨道每格 4 件，整格 2×4=8 件
 const IDX = (x, y) => y * W + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -353,7 +354,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     craftCounts: {}, minedEntities: {}, rngState: (seed ^ 0x9e3779b9) >>> 0, compatVersion: 3,
     followers: [], lastUtility: 0,
     nests: [], nextEnemyId: 1,
-    enemies: [], acidShots: [], nextShotId: 1, spitterAcc: 0, bots: [], circuits: [], blueprints: {},
+    enemies: [], worms: [], acidShots: [], acidPuddles: [], nextShotId: 1, spitterAcc: 0, bots: [], circuits: [], blueprints: {},
     signals: {}, effects: [], deathMarkers: [], groundItems: [], chat: [],
     tasks: { tracked: null, entries: {}, stats: { manualHarvest: {} } },
     fog: new Array(W * H).fill(0),
@@ -731,6 +732,29 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     }
     if (!placed) continue;
     state.nests.push({ id: state.nextId++, x: px, y: py, hp: nestHp, maxHp: nestHp, cooldown: 2.5 + rng() * 3.5 });
+    const homeNest = state.nests[state.nests.length - 1];
+    // 原版沙虫：作为敌方基地的固定防御炮台生成在虫巢附近，不占虫巢 7 只产兵上限。
+    // 越靠近地图外围、预设越危险，沙虫等级越高；死亡世界有更高概率多生成 1 条。
+    const distRatio = clamp((dist(px, py, S.x, S.y) - nestSafe) / Math.max(1, nestMaxR - nestSafe), 0, 1);
+    const wormRoll = layoutRng() * 0.75 + distRatio * 0.35 + (preset.id === 'warlike' ? 0.12 : 0);
+    const wormTier = wormRoll < 0.45 ? 0 : wormRoll < 0.72 ? 1 : wormRoll < 0.90 ? 2 : 3;
+    const wormCount = 1 + (layoutRng() < (preset.id === 'warlike' ? 0.65 : 0.35) ? 1 : 0);
+    for (let wi = 0; wi < wormCount; wi++) {
+      let wx = 0, wy = 0, wPlaced = false;
+      for (let tries = 0; tries < 80 && !wPlaced; tries++) {
+        const wa = layoutRng() * TAU, wd = 3.5 + layoutRng() * 5.5;
+        const tx = Math.round(px + Math.cos(wa) * wd), ty = Math.round(py + Math.sin(wa) * wd);
+        if (tx < 4 || ty < 4 || tx >= W - 4 || ty >= H - 4) continue;
+        const ti = IDX(tx, ty);
+        if (terrain[ti] === 1 || terrain[ti] === 4 || ore[ti] !== 0) continue;
+        if (entityAt(state, tx, ty)) continue;
+        if (state.nests.some(nt => nt !== homeNest && dist(nt.x, nt.y, tx, ty) < 5)) continue;
+        if (state.worms.some(w => dist(w.x, w.y, tx + 0.5, ty + 0.5) < 3)) continue;
+        if (dist(tx, ty, S.x, S.y) < 36) continue;
+        wx = tx; wy = ty; wPlaced = true;
+      }
+      if (wPlaced) spawnWorm(state, wx + 0.5, wy + 0.5, wormTier);
+    }
   }
   // 遗址：分散在出生点 16–52 格的中近距离陆地上（半径随地图尺寸比例外扩），共 10 处，拆除后回收里面的物资
   const ruinTypes = ['ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-lab', 'ruin-lab'];
@@ -807,7 +831,7 @@ export function migrateLegacySave(data) {
   fresh.entities = {};
   fresh.nests = [];
   const oldPlayers = data.players || {};
-  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'acidShots', 'followers', 'deathMarkers', 'groundItems', 'nextId']);
+  const skip = new Set(['version', 'w', 'h', 'map', 'entities', 'nests', 'fog', 'spawn', '_tileMap', 'bots', 'effects', 'signals', 'players', 'enemies', 'worms', 'acidShots', 'acidPuddles', 'followers', 'deathMarkers', 'groundItems', 'nextId']);
   for (const key of Object.keys(data)) {
     if (!skip.has(key)) fresh[key] = data[key];
   }
@@ -848,6 +872,16 @@ export function migrateLegacySave(data) {
   fresh.acidShots = fresh.noEnemies ? [] : (Array.isArray(data.acidShots) ? data.acidShots : []);
   for (const s of fresh.acidShots) {
     for (const k of ['x', 'y', 'sx', 'sy', 'tx', 'ty']) if (Number.isFinite(s[k])) s[k] += k[0] === 'x' || k === 'sx' || k === 'tx' ? dx : dy;
+  }
+  fresh.worms = fresh.noEnemies ? [] : (Array.isArray(data.worms) ? data.worms : []);
+  for (const w of fresh.worms) {
+    if (Number.isFinite(w.x)) w.x += dx;
+    if (Number.isFinite(w.y)) w.y += dy;
+  }
+  fresh.acidPuddles = fresh.noEnemies ? [] : (Array.isArray(data.acidPuddles) ? data.acidPuddles : []);
+  for (const p of fresh.acidPuddles) {
+    if (Number.isFinite(p.x)) p.x += dx;
+    if (Number.isFinite(p.y)) p.y += dy;
   }
   fresh.followers = Array.isArray(data.followers) ? data.followers : [];
   for (const f of fresh.followers) {
@@ -1362,11 +1396,40 @@ export function burnFuel(e, dt) {
 }
 
 // ── 传送带 ──────────────────────────────────────────────────
-function beltMinP(b) { return b.items.length ? b.items[0].p : 99; }
-function beltSpace(b) { return b.items.length === 0 || b.items[0].p >= SPACING - 1e-6; }
-export function beltInsert(b, item, n = 1, p = 0) {
-  if (!b || !b.items || !beltSpace(b)) return 0;
-  b.items.unshift({ it: item, n, p });
+// 传送带分为左右两条独立轨道（玩家视角：上轨/下轨），每轨每格最多 4 件，整格仍为 8 件
+function laneOf(it) { return it && it.l === 1 ? 1 : 0; }
+function laneSpace(b, lane) {
+  if (!b || !b.items) return false;
+  for (let i = 0; i < b.items.length; i++) {
+    const it = b.items[i];
+    if (laneOf(it) === lane && it.p < LANE_SPACING - 1e-6) return false;
+  }
+  return true;
+}
+function beltSpace(b, lane) {
+  if (lane === 0 || lane === 1) return laneSpace(b, lane);
+  return laneSpace(b, 0) || laneSpace(b, 1);
+}
+function insertBeltLane(b, item, n, lane, p = 0) {
+  const l = lane === 1 ? 1 : 0;
+  if (!laneSpace(b, l)) return false;
+  b.items.unshift({ it: item, n, p, l });
+  return true;
+}
+export function beltInsert(b, item, n = 1, p = 0, lane) {
+  if (!b || !b.items) return 0;
+  let l;
+  if (lane === 0 || lane === 1) {
+    l = lane;
+    if (!laneSpace(b, l)) return 0;
+  } else {
+    const free0 = laneSpace(b, 0), free1 = laneSpace(b, 1);
+    if (!free0 && !free1) return 0;
+    const next = b.nextLane === 1 ? 1 : 0;
+    l = (next === 0 ? free0 : free1) ? next : (free0 ? 0 : 1);
+    b.nextLane = l === 0 ? 1 : 0;
+  }
+  b.items.unshift({ it: item, n, p, l });
   return n;
 }
 function targetOfBelt(e) {
@@ -1382,21 +1445,70 @@ function canAcceptFromBelt(state, type, tx, ty, item) {
   }
   return null;
 }
-function tryPushBelt(state, b, item, n) {
+// 转弯时两轨相对方向会交换：右转保持左右轨，左转交换
+function mapLaneForTurn(fromDir, toDir, lane) {
+  if (toDir === fromDir) return lane;
+  if (toDir === (fromDir + 1) % 4) return lane;
+  if (toDir === (fromDir + 3) % 4) return lane ^ 1;
+  return lane;
+}
+// 分流器：相对方向 0=前、1=左、2=右；e.splitterOutputs 为 3 位掩码（默认 1|4=前方+右侧）
+const SPLITTER_REL_OFFSETS = [0, 3, 1];
+function splitterMask(e) {
+  const m = Number(e?.splitterOutputs);
+  return (Number.isInteger(m) && m >= 1 && m <= 7) ? m : 5;
+}
+function splitterEnabledRels(mask) {
+  const out = [];
+  for (let i = 0; i < 3; i++) if (mask & (1 << i)) out.push(i);
+  return out.length ? out : [0];
+}
+function splitterFilterItem(e) {
+  const f = e?.splitterFilter;
+  return f && ITEMS[f] && !ITEMS[f].fluid ? f : '';
+}
+function splitterFilterRel(e, mask) {
+  const rels = splitterEnabledRels(mask);
+  const n = Number(e?.splitterFilterOut);
+  if ((n === 0 || n === 1 || n === 2) && rels.includes(n)) return n;
+  return rels[0];
+}
+function splitterPriorityRel(e, mask) {
+  const n = Number(e?.splitterPriority);
+  if ((n === 0 || n === 1 || n === 2) && (mask & (1 << n))) return n;
+  return -1;
+}
+function splitterOrderedRels(e, item) {
+  const mask = splitterMask(e);
+  let rels = splitterEnabledRels(mask);
+  const filter = splitterFilterItem(e);
+  const filterRel = splitterFilterRel(e, mask);
+  if (filter && item === filter) return [filterRel];
+  if (filter) {
+    const others = rels.filter(r => r !== filterRel);
+    if (others.length) rels = others;
+  }
+  const pri = splitterPriorityRel(e, mask);
+  if (pri >= 0 && rels.includes(pri)) rels = [pri, ...rels.filter(r => r !== pri)];
+  const n = rels.length;
+  const start = (((Math.floor(Number(e.rr) || 0) % n) + n) % n);
+  return rels.slice(start).concat(rels.slice(0, start));
+}
+function tryPushBelt(state, b, item, n, lane) {
+  const l = lane === 1 ? 1 : 0;
   const def = BUILDINGS[b.type];
   if (def.underground && b.role === 'entry') {
     if (!b.pairId) return false;
     const exit = state.entities[b.pairId];
     if (!exit || exit.ghost || !exit.items || exit.role !== 'exit') return false;
-    if (exit.items.length && exit.items[0].p < SPACING) return false;
-    exit.items.unshift({ it: item.it, n, p: 0 });
-    return true;
+    return insertBeltLane(exit, item.it, n, mapLaneForTurn(b.dir, exit.dir, l));
   }
   let targets;
   if (def.splitter) {
-    const f = DIRS[b.dir], r = DIRS[rightOf(b.dir)];
-    const front = { x: b.x + f.dx, y: b.y + f.dy }, side = { x: b.x + r.dx, y: b.y + r.dy };
-    targets = b.rr ? [side, front] : [front, side];
+    targets = splitterOrderedRels(b, item.it).map(rel => {
+      const d = DIRS[(b.dir + SPLITTER_REL_OFFSETS[rel]) % 4];
+      return { x: b.x + d.dx, y: b.y + d.dy };
+    });
   } else {
     const t = targetOfBelt(b);
     targets = [t];
@@ -1404,9 +1516,9 @@ function tryPushBelt(state, b, item, n) {
   for (const t of targets) {
     const next = canAcceptFromBelt(state, b.type, t.x, t.y, item.it);
     if (!next) continue;
-    if (next.items.length && next.items[0].p < SPACING) continue;
-    next.items.unshift({ it: item.it, n, p: 0 });
-    if (def.splitter) b.rr = b.rr ? 0 : 1;
+    const outLane = mapLaneForTurn(b.dir, next.dir, l);
+    if (!insertBeltLane(next, item.it, n, outLane)) continue;
+    if (def.splitter) b.rr = ((Math.floor(Number(b.rr) || 0) + 1) % 12);
     return true;
   }
   return false;
@@ -1416,17 +1528,26 @@ function updateBelt(state, e, dt) {
   const def = BUILDINGS[e.type];
   const speed = def.speed || 1.875;
   const move = speed * dt;
-  // 先处理最前面的物品
-  for (let i = e.items.length - 1; i >= 0; i--) {
-    const it = e.items[i];
-    const aheadLimit = (i === e.items.length - 1) ? 1 : (e.items[i + 1].p - SPACING);
-    let np = Math.min(it.p + move, aheadLimit, 1);
-    if (i === e.items.length - 1 && it.p + move >= 1) {
-      if (tryPushBelt(state, e, it, it.n)) { e.items.pop(); continue; }
-      np = 1;
+  for (let lane = 0; lane < 2; lane++) {
+    const arr = e.items.filter(it => laneOf(it) === lane).sort((a, b) => a.p - b.p);
+    if (!arr.length) continue;
+    let ahead = 1;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const it = arr[i];
+      let np = Math.min(it.p + move, ahead, 1);
+      if (i === arr.length - 1 && it.p + move >= 1) {
+        if (tryPushBelt(state, e, it, it.n, lane)) {
+          const idx = e.items.indexOf(it);
+          if (idx >= 0) e.items.splice(idx, 1);
+          continue;
+        }
+        np = 1;
+      }
+      it.p = Math.max(it.p, np);
+      ahead = it.p - LANE_SPACING;
     }
-    it.p = Math.max(it.p, np);
   }
+  e.items.sort((a, b) => a.p - b.p || laneOf(a) - laneOf(b));
 }
 
 // 地下传送带出入口配对
@@ -1553,8 +1674,10 @@ export function shoot(state, player, tx, ty, events) {
   const isAtomic = ammoKind === 'atomic-bomb' || cat === 'atomic-bomb';
   const heavy = isAtomic || cat === 'rocket' || cat === 'cannon-shell' || cat === 'artillery-shell';
   const color = isFlame ? '#ff8a3a' : (isShotgun ? '#ffd08a' : (splash ? '#ffb06a' : '#ffe28a'));
+  const shotType = isFlame ? 'fire' : (isAtomic || heavy) ? 'explosion' : 'physical';
+  const targets = allCombatTargets(state);
   let best = null, bestD = 1.15;
-  for (const en of state.enemies) {
+  for (const en of targets) {
     const d = dist(en.x, en.y, tx, ty);
     const pd = dist(en.x, en.y, player.x, player.y);
     if (d < bestD && pd <= range) { bestD = d; best = en; }
@@ -1566,19 +1689,19 @@ export function shoot(state, player, tx, ty, events) {
   }
   const cx = best ? best.x : ix, cy = best ? best.y : iy;
   let hitSomething = false;
-  const hurtEnemy = (en, amount) => {
+  const hitEnemy = (en, amount) => {
     if (!en || amount <= 0) return;
-    en.hp -= amount; en.alert = true; en.aggro = player.id; hitSomething = true;
-    if (en.hp <= 0) killEnemy(state, en, player.id, events);
+    hurtEnemy(state, en, amount, player.id, events, shotType); hitSomething = true;
   };
   const hurtNest = (nest, amount) => {
     if (!nest || amount <= 0) return;
     nest.hp -= amount; hitSomething = true;
+    alertNestGuards(state, nest, player.id);
   };
   const areaEnemies = (x, y, radius, amountFn) => {
-    for (const en of [...state.enemies]) {
+    for (const en of allCombatTargets(state)) {
       const d = dist(en.x, en.y, x, y);
-      if (d <= radius) hurtEnemy(en, typeof amountFn === 'function' ? amountFn(d) : amountFn);
+      if (d <= radius) hitEnemy(en, typeof amountFn === 'function' ? amountFn(d) : amountFn);
     }
   };
   const areaNests = (x, y, radius, amountFn) => {
@@ -1618,8 +1741,8 @@ export function shoot(state, player, tx, ty, events) {
   } else if (isShotgun) {
     // 霰弹：12 或 16 颗弹丸，每颗 8 物理伤害；战斗霰弹枪再乘 1.2 伤害倍率
     const total = dmg * (ammoDef.pellets || 1);
-    for (const en of [...state.enemies]) {
-      if (dist(en.x, en.y, cx, cy) <= 2.1 && dist(en.x, en.y, player.x, player.y) <= range) hurtEnemy(en, total);
+    for (const en of allCombatTargets(state)) {
+      if (dist(en.x, en.y, cx, cy) <= 2.1 && dist(en.x, en.y, player.x, player.y) <= range) hitEnemy(en, total);
     }
     for (const nest of [...state.nests]) {
       if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= 1.8 && dist(nest.x + 0.5, nest.y + 0.5, player.x, player.y) <= range) hurtNest(nest, total);
@@ -1639,7 +1762,7 @@ export function shoot(state, player, tx, ty, events) {
     if (directTarget) {
       const tx2 = bestNest && !best ? bestNest.x + 0.5 : best.x;
       const ty2 = bestNest && !best ? bestNest.y + 0.5 : best.y;
-      if (best && directTarget === best) hurtEnemy(best, dmg);
+      if (best && directTarget === best) hitEnemy(best, dmg);
       else if (bestNest) hurtNest(bestNest, dmg);
       events.push({ type: 'shot', x1: player.x, y1: player.y, x2: tx2, y2: ty2, color });
     } else {
@@ -1657,12 +1780,12 @@ export function shoot(state, player, tx, ty, events) {
       const px0 = bestNest && !best ? bestNest.x + 0.5 : best.x;
       const py0 = bestNest && !best ? bestNest.y + 0.5 : best.y;
       const primaryT = (px0 - player.x) * ux + (py0 - player.y) * uy;
-      for (const en of [...state.enemies]) {
+      for (const en of allCombatTargets(state)) {
         if (en === best) continue;
         const relx = en.x - player.x, rely = en.y - player.y;
         const t = relx * ux + rely * uy;
         const perp = Math.abs(relx * uy - rely * ux);
-        if (t > primaryT + 0.3 && t <= range && perp <= 0.8) hurtEnemy(en, ammoDef.pierce * dmgMult);
+        if (t > primaryT + 0.3 && t <= range && perp <= 0.8) hitEnemy(en, ammoDef.pierce * dmgMult);
       }
     }
     if (heavy && !(splash > 0 && splashDmg > 0)) events.push({ type: 'explosion', x: cx, y: cy, color: '#ffb04a', ttl: 0.35 });
@@ -1963,11 +2086,15 @@ function destinationAcceptsItem(state, dst, item) {
 function sourceTakeableItems(src) {
   if (!src) return [];
   if (src.items) {
-    for (let i = src.items.length - 1; i >= 0; i--) {
-      const it = src.items[i];
-      if (it.p >= 0.55) return [{ it: it.it, n: it.n }];
+    const front = src.items.filter(it => it.p >= 0.55).sort((a, b) => b.p - a.p || laneOf(b) - laneOf(a));
+    const out = [], seen = new Set();
+    for (const it of front) {
+      if (seen.has(it.it)) continue;
+      seen.add(it.it);
+      out.push({ it: it.it, n: it.n });
+      if (out.length >= 2) break;
     }
-    return [];
+    return out;
   }
   const def = BUILDINGS[src.type];
   if (!def) return [];
@@ -2103,7 +2230,7 @@ export function entityWantsPower(state, e) {
   if (def.radar || def.roboport || def.beacon) return true;
   if (def.turret) {
     if (def.turret.laser) {
-      for (const en of state.enemies) if (dist(en.x, en.y, e.x + 0.5, e.y + 0.5) <= def.turret.range) return true;
+      for (const en of allCombatTargets(state)) if (dist(en.x, en.y, e.x + 0.5, e.y + 0.5) <= def.turret.range) return true;
       return false;
     }
     return false;
@@ -3031,6 +3158,19 @@ export function applyAction(state, playerId, a, events) {
       } else if (def.display) {
         if (a.field === 'displayItem') e.displayItem = ITEMS[a.value] ? a.value : '';
         else if (a.field === 'note') e.note = String(a.value || '').slice(0, 24);
+      } else if (def.splitter) {
+        if (a.field === 'splitterOutputs') {
+          const m = Math.round(Number(a.value));
+          if (Number.isInteger(m) && m >= 1 && m <= 7) e.splitterOutputs = m;
+        } else if (a.field === 'splitterFilter') {
+          e.splitterFilter = (a.value && ITEMS[a.value] && !ITEMS[a.value].fluid) ? a.value : '';
+        } else if (a.field === 'splitterFilterOut') {
+          const n = Math.round(Number(a.value));
+          if (n >= 0 && n <= 2) e.splitterFilterOut = n;
+        } else if (a.field === 'splitterPriority') {
+          const n = Math.round(Number(a.value));
+          if (n >= -1 && n <= 2) e.splitterPriority = n;
+        }
       }
       break;
     }
@@ -3747,7 +3887,7 @@ export function applyAction(state, playerId, a, events) {
         grid.energy -= 2e6;
         p.dischargeCdTill = state.time + 2.5;
         const radius = 8, dmg = 200;
-        for (const en of [...state.enemies]) if (dist(en.x, en.y, tx, ty) <= radius) { en.hp -= dmg; if (en.hp <= 0) killEnemy(state, en, playerId, events); }
+        for (const en of allCombatTargets(state)) if (dist(en.x, en.y, tx, ty) <= radius) hurtEnemy(state, en, dmg, playerId, events, 'explosion');
         for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= radius) nest.hp -= dmg;
         events.push({ type: 'explosion', x: tx, y: ty, color: '#8fd0ff', ttl: 0.55 });
         events.push({ type: 'ring', x: tx, y: ty, ttl: 0.4, color: '#8fd0ff' });
@@ -3779,7 +3919,7 @@ export function applyAction(state, playerId, a, events) {
       if (!(item in specs) || !specs[item]) return;
       const sp = specs[item];
       if (!sp.reusable) invRemove(p.inv, item, 1);
-      for (const en of [...state.enemies]) if (dist(en.x, en.y, tx, ty) <= sp.radius) { en.hp -= sp.dmg; if (en.hp <= 0) killEnemy(state, en, playerId, events); }
+      for (const en of allCombatTargets(state)) if (dist(en.x, en.y, tx, ty) <= sp.radius) hurtEnemy(state, en, sp.dmg, playerId, events, 'explosion');
       for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= sp.radius) nest.hp -= sp.dmg;
       events.push({ type: 'explosion', x: tx, y: ty, color: sp.color, ttl: 0.55 });
       events.push({ type: 'sfx', name: 'explosion' });
@@ -3932,7 +4072,7 @@ function updateEquipmentGrid(state, holder, dt, dayF, events, isPlayer) {
     if (it.cd > 0) continue;
     const def = EQUIPMENT[it.item];
     let best = null, bd = def.range;
-    for (const en of state.enemies || []) {
+    for (const en of allCombatTargets(state)) {
       const d = dist(en.x, en.y, hx, hy);
       if (d <= bd) { bd = d; best = en; }
     }
@@ -3940,10 +4080,9 @@ function updateEquipmentGrid(state, holder, dt, dayF, events, isPlayer) {
     spend -= def.energyPerShot;
     it.cd = def.cooldown / (1 + (tm.gunSpeed.laser || 0));
     const dmg = def.damage * (1 + (tm.ammoDamage.laser || 0));
-    best.hp -= dmg;
     events.push({ type: 'shot', x1: hx, y1: hy, x2: best.x, y2: best.y, color: '#66c8ff' });
     events.push({ type: 'sfx', name: 'laser' });
-    if (best.hp <= 0) killEnemy(state, best, isPlayer ? holder.id : null, events);
+    hurtEnemy(state, best, dmg, isPlayer ? holder.id : null, events, 'laser');
   }
   grid.energy = capacity > 0 ? Math.min(capacity, Math.max(0, spend)) : 0;
   if (isPlayer) {
@@ -4037,8 +4176,9 @@ function shootVehicle(state, player, veh, tx, ty, events) {
   const angle = Math.atan2(ty - vy, tx - vx);
   const reach = Math.min(prof.range, Math.max(prof.minRange || 0, dAim));
   const ix = vx + Math.cos(angle) * reach, iy = vy + Math.sin(angle) * reach;
+  const vehTargetType = flame ? 'fire' : (splashR > 0 || prof.cat === 'cannon-shell' || prof.cat === 'rocket' || prof.cat === 'artillery-shell') ? 'explosion' : 'physical';
   let best = null, bestD = flame ? 2.5 : 1.3;
-  for (const en of state.enemies) {
+  for (const en of allCombatTargets(state)) {
     const d = dist(en.x, en.y, tx, ty);
     if (d < bestD && dist(en.x, en.y, vx, vy) <= prof.range) { bestD = d; best = en; }
   }
@@ -4048,15 +4188,15 @@ function shootVehicle(state, player, veh, tx, ty, events) {
     if (d < nestD && dist(n.x + 0.5, n.y + 0.5, vx, vy) <= prof.range) { nestD = d; bestNest = n; }
   }
   const cx = best ? best.x : (bestNest ? bestNest.x + 0.5 : ix), cy = best ? best.y : (bestNest ? bestNest.y + 0.5 : iy);
-  const hurt = (en, amount) => { if (amount <= 0) return; en.hp -= amount; en.alert = true; en.aggro = player.id; if (en.hp <= 0) killEnemy(state, en, player.id, events); };
+  const hurt = (en, amount) => { if (amount > 0) hurtEnemy(state, en, amount, player.id, events, vehTargetType); };
   if (flame) {
-    for (const en of [...state.enemies]) if (dist(en.x, en.y, cx, cy) <= 2.5) hurt(en, totalDirect);
+    for (const en of allCombatTargets(state)) if (dist(en.x, en.y, cx, cy) <= 2.5) hurt(en, totalDirect);
     for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, cx, cy) <= 3.1) nest.hp -= totalDirect;
     events.push({ type: 'shot', x1: vx, y1: vy, x2: ix, y2: iy, color: '#ff8a3a' });
     events.push({ type: 'explosion', x: cx, y: cy, color: '#ff7a2a', ttl: 0.2 });
   } else {
     if (splashR > 0) {
-      for (const en of [...state.enemies]) if (dist(en.x, en.y, cx, cy) <= splashR) hurt(en, totalSplash);
+      for (const en of allCombatTargets(state)) if (dist(en.x, en.y, cx, cy) <= splashR) hurt(en, totalSplash);
       for (const nest of [...state.nests]) if (dist(nest.x + 0.5, nest.y + 0.5, cx, cy) <= splashR + 0.6) nest.hp -= totalSplash;
     }
     if (best) hurt(best, totalDirect);
@@ -4731,6 +4871,127 @@ const AGGRO_RADIUS = 42;          // 虫子在 42 格内会主动接近玩家（
 const RESPAWN_GUARD_SECONDS = 8;  // 重生保护时间，避免在出生点被连续击杀
 const EARLY_GRACE_SECONDS = 0;    // 原版没有开局免战计时：起始区不生成虫巢，玩家扩张到虫巢附近才会接触敌人
 const MIN_HATCH_POLLUTION = 0;    // 原版虫巢不依赖污染也会自然产兵（污染只决定进攻波次）
+// 原版 Nauvis 敌人：撕咬虫 4 级、喷吐虫 4 级、沙虫 4 级。
+// 移速按本作玩家 5.6 格/秒与 Factorio 玩家 9 格/秒的比例折算，保留原版相对快慢关系；
+// 生命、伤害、射程、攻击间隔、酸液滩 DPS、抗性直接采用 Factorio 2.0.77 原版数值。
+const ENEMY_TIERS = {
+  biter: [
+    { name: '小型撕咬虫', phase: '前期', hp: 15, damage: 7, speed: 1.45, cooldown: 35 / 60, range: 0.85, regen: 0, scale: 0.78, resist: {} },
+    { name: '中型撕咬虫', phase: '中期', hp: 75, damage: 15, speed: 1.74, cooldown: 35 / 60, range: 1.05, regen: 0, scale: 0.95, resist: { physical: { decrease: 4, percent: 10 }, explosion: { decrease: 0, percent: 10 } } },
+    { name: '大型撕咬虫', phase: '后期', hp: 375, damage: 30, speed: 1.67, cooldown: 35 / 60, range: 1.25, regen: 0, scale: 1.12, resist: { physical: { decrease: 8, percent: 10 }, explosion: { decrease: 0, percent: 10 } } },
+    { name: '巨型撕咬虫', phase: '终局', hp: 3000, damage: 90, speed: 2.17, cooldown: 50 / 60, range: 1.45, regen: 0, scale: 1.35, resist: { physical: { decrease: 12, percent: 10 }, explosion: { decrease: 12, percent: 10 } } }
+  ],
+  spitter: [
+    { name: '小型喷吐虫', phase: '前期', hp: 10, damage: 12, puddleDps: 7.2, slow: 0.6, speed: 1.0, cooldown: 1.667, range: 13, radius: 1.0, minKeep: 4.0, scale: 0.78, resist: {} },
+    { name: '中型喷吐虫', phase: '中期', hp: 50, damage: 24, puddleDps: 28.8, slow: 0.5, speed: 0.89, cooldown: 1.667, range: 14, radius: 1.25, minKeep: 4.5, scale: 0.92, resist: { explosion: { decrease: 0, percent: 10 } } },
+    { name: '大型喷吐虫', phase: '后期', hp: 200, damage: 36, puddleDps: 130, slow: 0.4, speed: 0.81, cooldown: 1.667, range: 15, radius: 1.35, minKeep: 5.0, scale: 1.08, resist: { explosion: { decrease: 0, percent: 30 } } },
+    { name: '巨型喷吐虫', phase: '终局', hp: 1500, damage: 60, puddleDps: 360, slow: 0.3, speed: 0.81, cooldown: 1.667, range: 16, radius: 1.75, minKeep: 5.5, scale: 1.28, resist: { explosion: { decrease: 0, percent: 30 } } }
+  ],
+  worm: [
+    { name: '小型沙虫', phase: '前期', hp: 200, damage: 36, speed: 0, cooldown: 1 / 0.65, range: 25, radius: 1.4, puddleDps: 21.6, slow: 0.6, regen: 0, scale: 0.78, resist: { physical: { decrease: 0, percent: 15 }, explosion: { decrease: 5, percent: 15 }, fire: { decrease: 3, percent: 60 } } },
+    { name: '中型沙虫', phase: '中期', hp: 500, damage: 48, speed: 0, cooldown: 1 / 0.65, range: 30, radius: 1.55, puddleDps: 57.6, slow: 0.5, regen: 0, scale: 0.95, resist: { physical: { decrease: 0, percent: 15 }, explosion: { decrease: 5, percent: 15 }, fire: { decrease: 3, percent: 60 } } },
+    { name: '大型沙虫', phase: '后期', hp: 1500, damage: 72, speed: 0, cooldown: 1 / 0.65, range: 38, radius: 1.75, puddleDps: 259, slow: 0.4, regen: 0, scale: 1.18, resist: { physical: { decrease: 0, percent: 15 }, explosion: { decrease: 5, percent: 15 }, fire: { decrease: 3, percent: 60 }, laser: { decrease: 0, percent: 40 } } },
+    { name: '巨型沙虫', phase: '终局', hp: 3000, damage: 96, speed: 0, cooldown: 1 / 0.65, range: 48, radius: 2.0, puddleDps: 691, slow: 0.3, regen: 0, scale: 1.45, resist: { physical: { decrease: 0, percent: 15 }, explosion: { decrease: 5, percent: 15 }, fire: { decrease: 3, percent: 60 }, laser: { decrease: 0, percent: 70 } } }
+  ]
+};
+// 原版进化因子——按虫巢生成权重插值（0% 小型 → 20% 出现中型撕咬虫 → 50% 大型 → 90% 巨型）
+const BITER_TIER_WEIGHTS = [
+  [0.00, [1, 0, 0, 0]],
+  [0.20, [0.65, 0.35, 0, 0]],
+  [0.40, [0.20, 0.45, 0.35, 0]],
+  [0.60, [0, 0.20, 0.65, 0.15]],
+  [0.80, [0, 0, 0.55, 0.45]],
+  [1.00, [0, 0, 0.10, 0.90]]
+];
+const SPITTER_TIER_WEIGHTS = [
+  [0.00, [1, 0, 0, 0]],
+  [0.25, [1, 0, 0, 0]],
+  [0.40, [0.45, 0.55, 0, 0]],
+  [0.55, [0, 0.60, 0.40, 0]],
+  [0.70, [0, 0.20, 0.80, 0]],
+  [0.90, [0, 0, 0.65, 0.35]],
+  [1.00, [0, 0, 0.15, 0.85]]
+];
+function tierWeightsAt(table, evo) {
+  const e = clamp(evo || 0, 0, 1);
+  for (let i = 0; i < table.length - 1; i++) {
+    const [e0, w0] = table[i], [e1, w1] = table[i + 1];
+    if (e <= e1 || i === table.length - 2) {
+      const f = e1 <= e0 ? 0 : clamp((e - e0) / (e1 - e0), 0, 1);
+      return w0.map((v, k) => v + (w1[k] - v) * f);
+    }
+  }
+  return table[table.length - 1][1];
+}
+function chooseEnemyTier(kind, evo) {
+  const table = kind === 'spitter' ? SPITTER_TIER_WEIGHTS : BITER_TIER_WEIGHTS;
+  const weights = tierWeightsAt(table, evo);
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  let roll = Math.random() * total;
+  for (let i = 0; i < weights.length; i++) { roll -= weights[i]; if (roll <= 0) return i; }
+  return weights.length - 1;
+}
+function enemySpec(kind, tier) {
+  const list = ENEMY_TIERS[kind] || ENEMY_TIERS.biter;
+  return list[clamp(Math.round(Number(tier) || 0), 0, list.length - 1)];
+}
+function ensureEnemyFields(en) {
+  if (!en) return;
+  if (!en.kind) en.kind = 'biter';
+  if (!Number.isInteger(en.tier)) en.tier = 0;
+  const spec = enemySpec(en.kind, en.tier);
+  if (!en.tierName) en.tierName = spec.name;
+  if (!Number.isFinite(en.damage)) en.damage = spec.damage;
+  if (!Number.isFinite(en.attackCd)) en.attackCd = spec.cooldown;
+  if (!Number.isFinite(en.range)) en.range = spec.range;
+  if (!Number.isFinite(en.regen)) en.regen = spec.regen || 0;
+  if (!Number.isFinite(en.scale)) en.scale = spec.scale || 1;
+  if (!Number.isFinite(en.cd)) en.cd = 0.5;
+  if (!Number.isFinite(en.speed)) en.speed = spec.speed || 0;
+  if (!Number.isFinite(en.dir)) en.dir = 0;
+  if (en.kind === 'spitter') {
+    if (!Number.isFinite(en.radius)) en.radius = spec.radius;
+    if (!Number.isFinite(en.puddleDps)) en.puddleDps = spec.puddleDps;
+    if (!Number.isFinite(en.slow)) en.slow = spec.slow;
+    if (!Number.isFinite(en.minKeep)) en.minKeep = spec.minKeep;
+  }
+  if (!Number.isFinite(en.hp)) en.hp = Math.max(0, en.hp || 0);
+  if (!Number.isFinite(en.maxHp)) en.maxHp = Math.max(0, en.hp || 0);
+  return en;
+}
+function enemyResistAmount(en, amount, kind = 'physical') {
+  if (!(amount > 0) || !en) return 0;
+  const spec = enemySpec(en.kind || 'biter', en.tier || 0);
+  const r = spec?.resist?.[kind];
+  if (!r) return amount;
+  return Math.max(0, (amount - (r.decrease || 0)) * (1 - (r.percent || 0) / 100));
+}
+function alertEnemyAllies(state, source, playerId) {
+  if (!source || !playerId) return;
+  for (const other of state.enemies || []) {
+    if (!other || other === source || other.kind === 'worm' || other.hp <= 0 || other.agg) continue;
+    if (dist(other.x, other.y, source.x, source.y) <= 18) { other.alert = true; other.aggro = playerId; other.agg = playerId; }
+  }
+}
+function alertNestGuards(state, nest, playerId) {
+  if (!nest || !playerId) return;
+  for (const en of state.enemies || []) {
+    if (!en || en.hp <= 0 || en.kind === 'worm' || en.agg) continue;
+    if (dist(en.x, en.y, nest.x + 0.5, nest.y + 0.5) <= 24) { en.alert = true; en.aggro = playerId; en.agg = playerId; }
+  }
+}
+function hurtEnemy(state, en, amount, byPlayerId, events, damageType = 'physical') {
+  if (!en || en.hp <= 0 || !(amount > 0)) return;
+  const dmg = enemyResistAmount(en, amount, damageType);
+  en.hp = Math.max(0, en.hp - dmg);
+  if (byPlayerId) {
+    en.alert = true; en.aggro = byPlayerId;
+    if (state.players?.[byPlayerId] && !state.players[byPlayerId].dead) en.agg = byPlayerId;
+    if (en.kind !== 'worm') alertEnemyAllies(state, en, byPlayerId);
+    else alertNestGuards(state, { x: Math.floor(en.x), y: Math.floor(en.y) }, byPlayerId);
+  }
+  if (en.hp <= 0) killEnemy(state, en, byPlayerId, events);
+}
 const MIN_ATTACK_POLLUTION = 180; // 污染达到该阈值后组织进攻波次
 const MAX_ENEMIES = 60;           // 全图同时存在的虫子上限，防止长时间游玩后无限累积（性能保护）
 const MAX_ENEMIES_PER_NEST = 7;   // 原版 biter-spawner：max_count_of_owned_units = 7
@@ -4738,7 +4999,7 @@ const MAX_IDLE_PER_NEST = 7;      // 原版每座虫巢最多保留 7 只待机�
 const NEST_CROWD_RADIUS = 10;     // 原版 biter-spawner：spawning_radius = 10
 function countEnemiesNearNest(state, x, y, radius = NEST_CROWD_RADIUS) {
   let n = 0;
-  for (const en of state.enemies || []) if (en && en.hp > 0 && dist(en.x, en.y, x, y) <= radius) n++;
+  for (const en of state.enemies || []) if (en && en.kind !== 'worm' && en.hp > 0 && dist(en.x, en.y, x, y) <= radius) n++;
   return n;
 }
 function nestSpawnRoom(state, x, y) {
@@ -4779,26 +5040,51 @@ function pruneIdleEnemyPiles(state) {
   }
   if (remove.size) state.enemies = state.enemies.filter(en => !remove.has(en));
 }
-export function spawnBiter(state, x, y, targetPlayerId = null) {
+export function spawnBiter(state, x, y, targetPlayerId = null, forcedTier = null) {
   const evo = state.evolution || 0;
-  const maxHp = Math.round(28 + evo * 34);
-  const b = {
-    id: state.nextEnemyId++, kind: 'biter', x, y, hp: maxHp, maxHp, speed: 1.45 + evo * 0.45,
-    cd: 0.4, agg: targetPlayerId, nestX: x, nestY: y, dir: Math.random() * 6.28
-  };
+  const tier = Number.isInteger(forcedTier) ? clamp(forcedTier, 0, 3) : chooseEnemyTier('biter', evo);
+  const spec = ENEMY_TIERS.biter[tier];
+  const b = ensureEnemyFields({
+    id: state.nextEnemyId++, kind: 'biter', tier, tierName: spec.name, phase: spec.phase, x, y,
+    hp: spec.hp, maxHp: spec.hp, speed: spec.speed, damage: spec.damage, attackCd: spec.cooldown,
+    range: spec.range, regen: spec.regen, scale: spec.scale, cd: 0.4, agg: targetPlayerId,
+    nestX: x, nestY: y, dir: Math.random() * 6.28
+  });
   state.enemies.push(b);
   return b;
 }
-// 远程喷吐虫：移动较慢、血量较低，在 7.2 格内喷出可躲避的酸液弹
-export function spawnSpitter(state, x, y, targetPlayerId = null) {
+// 远程喷吐虫：4 个等级，14% 基础混编比例；13–16 格射程内喷出可躲避的酸液弹并留下酸液滩
+export function spawnSpitter(state, x, y, targetPlayerId = null, forcedTier = null) {
   const evo = state.evolution || 0;
-  const maxHp = Math.round(22 + evo * 26);
-  const b = {
-    id: state.nextEnemyId++, kind: 'spitter', x, y, hp: maxHp, maxHp, speed: 0.9 + evo * 0.25,
-    cd: 1.0, range: 7.2, agg: targetPlayerId, nestX: x, nestY: y, dir: Math.random() * 6.28
-  };
+  const tier = Number.isInteger(forcedTier) ? clamp(forcedTier, 0, 3) : chooseEnemyTier('spitter', evo);
+  const spec = ENEMY_TIERS.spitter[tier];
+  const b = ensureEnemyFields({
+    id: state.nextEnemyId++, kind: 'spitter', tier, tierName: spec.name, phase: spec.phase, x, y,
+    hp: spec.hp, maxHp: spec.hp, speed: spec.speed, damage: spec.damage, attackCd: spec.cooldown,
+    range: spec.range, radius: spec.radius, puddleDps: spec.puddleDps, slow: spec.slow, minKeep: spec.minKeep,
+    regen: spec.regen || 0, scale: spec.scale, cd: 1.0, agg: targetPlayerId,
+    nestX: x, nestY: y, dir: Math.random() * 6.28
+  });
   state.enemies.push(b);
   return b;
+}
+// 沙虫：固定不动的原版防御炮台，25–48 格超远射程，酸液弹带范围伤害和酸液滩
+export function spawnWorm(state, x, y, forcedTier = null) {
+  if (!Array.isArray(state.worms)) state.worms = [];
+  const evo = state.evolution || 0;
+  const tier = Number.isInteger(forcedTier) ? clamp(forcedTier, 0, 3) : chooseEnemyTier('biter', evo);
+  const spec = ENEMY_TIERS.worm[tier];
+  const w = ensureEnemyFields({
+    id: state.nextEnemyId++, kind: 'worm', tier, tierName: spec.name, phase: spec.phase, x, y,
+    hp: spec.hp, maxHp: spec.hp, speed: 0, damage: spec.damage, attackCd: spec.cooldown,
+    range: spec.range, radius: spec.radius, puddleDps: spec.puddleDps, slow: spec.slow,
+    regen: spec.regen, scale: spec.scale, cd: 0.6 + Math.random() * 1.2, agg: null, dir: 0
+  });
+  state.worms.push(w);
+  return w;
+}
+function allCombatTargets(state) {
+  return (state.worms && state.worms.length) ? state.enemies.concat(state.worms) : state.enemies;
 }
 function spawnWaveEnemy(state, x, y, targetPlayerId = null) {
   const presetChance = MAP_PRESETS[state.preset]?.spitter ?? 0.18;
@@ -4812,10 +5098,16 @@ function spawnWaveEnemy(state, x, y, targetPlayerId = null) {
 }
 function killEnemy(state, en, byPlayerId, events) {
   const i = state.enemies.indexOf(en);
-  if (i >= 0) state.enemies.splice(i, 1);
+  let removed = false;
+  if (i >= 0) { state.enemies.splice(i, 1); removed = true; }
+  else if (Array.isArray(state.worms)) {
+    const wi = state.worms.indexOf(en);
+    if (wi >= 0) { state.worms.splice(wi, 1); removed = true; }
+  }
+  if (!removed) return;
   state.stats.enemiesKilled++;
   if (byPlayerId && state.players[byPlayerId]) state.players[byPlayerId].kills++;
-  events.push({ type: 'explosion', x: en.x, y: en.y, color: '#9fe86b', ttl: 0.35 });
+  events.push({ type: 'explosion', x: en.x, y: en.y, color: en.kind === 'worm' ? '#d9b96a' : '#9fe86b', ttl: 0.35 });
   events.push({ type: 'sfx', name: 'kill' });
 }
 function mergeInvInto(dst, src) {
@@ -5131,11 +5423,28 @@ function moveEnemyToward(state, en, tx, ty, dt, allowEntityId = null) {
     c.stuck = Math.max(0, c.stuck - dt * 0.5);
   }
 }
+function fireAcidShot(state, en, hitX, hitY, targetPId, targetEId, events) {
+  if (!Array.isArray(state.acidShots)) state.acidShots = [];
+  if (!state.nextShotId) state.nextShotId = 1;
+  const spec = enemySpec(en.kind, en.tier || 0);
+  const isWorm = en.kind === 'worm';
+  const dmg = Number.isFinite(en.damage) ? en.damage : spec.damage;
+  const radius = Number.isFinite(en.radius) ? en.radius : spec.radius;
+  const puddleDps = Number.isFinite(en.puddleDps) ? en.puddleDps : spec.puddleDps;
+  const slow = Number.isFinite(en.slow) ? en.slow : spec.slow;
+  state.acidShots.push({
+    id: state.nextShotId++, x: en.x, y: en.y, sx: en.x, sy: en.y, tx: hitX, ty: hitY,
+    speed: isWorm ? 7.5 : 5.2, ttl: isWorm ? 8 : 3.2, dmg, targetP: targetPId, targetE: targetEId,
+    radius, puddleDps, slow, sourceKind: en.kind, tier: en.tier || 0
+  });
+  events.push({ type: 'spit', x: en.x, y: en.y, tx: hitX, ty: hitY });
+  events.push({ type: 'sfx', name: 'spit', x: en.x, y: en.y });
+}
 function updateSpitter(state, en, players, dt, events) {
-  const evo = state.evolution || 0;
-  const spitRange = en.range || 7.2;
-  const spitCd = Math.max(1.4, 2.7 - evo * 0.8);
-  const dmg = Math.round(9 + evo * 7);
+  const spec = enemySpec('spitter', en.tier || 0);
+  const spitRange = en.range || spec.range;
+  const spitCd = en.attackCd || spec.cooldown;
+  const minKeep = en.minKeep || spec.minKeep;
   let targetP = null, bd = 1e9;
   for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
   let targetE = null, ed = 40;
@@ -5152,13 +5461,13 @@ function updateSpitter(state, en, players, dt, events) {
     targetPId = targetP.id; hitX = targetP.x; hitY = targetP.y;
     if (bd <= spitRange) fire = true;
     if (bd > spitRange) { moveX = targetP.x; moveY = targetP.y; }
-    else if (bd < 3.0) { moveX = en.x - (targetP.x - en.x) * 2; moveY = en.y - (targetP.y - en.y) * 2; }
+    else if (bd < minKeep) { moveX = en.x - (targetP.x - en.x) * 2; moveY = en.y - (targetP.y - en.y) * 2; }
     else { en.dir = Math.atan2(targetP.y - en.y, targetP.x - en.x); }
   } else if (targetE) {
     targetEId = targetE.id; hitX = targetE.x + 0.5; hitY = targetE.y + 0.5;
     if (ed <= spitRange) fire = true;
     if (ed > spitRange) { moveX = targetE.x + 0.5; moveY = targetE.y + 0.5; }
-    else if (ed < 2.6) { moveX = en.x - (targetE.x + 0.5 - en.x) * 2; moveY = en.y - (targetE.y + 0.5 - en.y) * 2; }
+    else if (ed < Math.max(2.6, minKeep - 0.8)) { moveX = en.x - (targetE.x + 0.5 - en.x) * 2; moveY = en.y - (targetE.y + 0.5 - en.y) * 2; }
     else { en.dir = Math.atan2(targetE.y + 0.5 - en.y, targetE.x + 0.5 - en.x); }
   } else {
     moveX = en.nestX + Math.sin(state.time * 0.5 + en.id) * 2.5;
@@ -5166,40 +5475,98 @@ function updateSpitter(state, en, players, dt, events) {
   }
   if (fire && en.cd <= 0) {
     en.cd = spitCd;
-    if (!Array.isArray(state.acidShots)) state.acidShots = [];
-    if (!state.nextShotId) state.nextShotId = 1;
-    state.acidShots.push({
-      id: state.nextShotId++, x: en.x, y: en.y, sx: en.x, sy: en.y, tx: hitX, ty: hitY,
-      speed: 5.2, ttl: 3.2, dmg, targetP: targetPId, targetE: targetEId
-    });
-    events.push({ type: 'spit', x: en.x, y: en.y, tx: hitX, ty: hitY });
-    events.push({ type: 'sfx', name: 'spit', x: en.x, y: en.y });
+    fireAcidShot(state, en, hitX, hitY, targetPId, targetEId, events);
   }
   if (moveX != null) {
     moveEnemyToward(state, en, moveX, moveY, dt, targetEId || null);
   }
 }
+function updateWorm(state, w, players, dt, events) {
+  const spec = enemySpec('worm', w.tier || 0);
+  const range = w.range || spec.range;
+  let targetP = null, bd = range;
+  for (const p of players) {
+    if (p.dead) continue;
+    const d = dist(p.x, p.y, w.x, w.y);
+    if (d <= bd) { bd = d; targetP = p; }
+  }
+  let targetE = null, ed = range;
+  if (!targetP) {
+    for (const id in state.entities) {
+      const e = state.entities[id];
+      if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
+      const d = dist(e.x + 0.5, e.y + 0.5, w.x, w.y);
+      if (d <= ed) { ed = d; targetE = e; }
+    }
+  }
+  let hitX = 0, hitY = 0, targetPId = null, targetEId = null;
+  if (targetP) { hitX = targetP.x; hitY = targetP.y; targetPId = targetP.id; }
+  else if (targetE) { hitX = targetE.x + 0.5; hitY = targetE.y + 0.5; targetEId = targetE.id; }
+  else return;
+  w.dir = Math.atan2(hitY - w.y, hitX - w.x);
+  if (w.cd <= 0) {
+    w.cd = w.attackCd || spec.cooldown;
+    fireAcidShot(state, w, hitX, hitY, targetPId, targetEId, events);
+  }
+}
 function impactAcid(state, s, events) {
   events.push({ type: 'acid-splash', x: s.tx, y: s.ty });
   events.push({ type: 'sfx', name: 'splat', x: s.tx, y: s.ty });
+  const radius = Math.max(0.85, Number.isFinite(s.radius) ? s.radius : 0.95);
   const hits = new Set();
-  if (s.targetP && state.players[s.targetP]) {
-    const p = state.players[s.targetP];
-    if (!p.dead && dist(p.x, p.y, s.tx, s.ty) <= 0.95) { damagePlayer(state, p, s.dmg, events, 'acid'); hits.add(p.id); }
-  }
-  if (s.targetE) {
-    const e = state.entities[s.targetE];
-    if (e && !e.ghost && !e._removed && !BUILDINGS[e.type]?.tombstone) {
-      e.hp -= s.dmg;
-      events.push({ type: 'acid-hit', x: s.tx, y: s.ty, id: e.id });
-      if (e.hp <= 0) destroyStructure(state, e, events);
-    }
-  }
-  // 酸液溅射：落点附近的其他玩家受到少量伤害
+  // 原版酸液弹：落点范围内所有玩家/载具结算酸液伤害（可走出预警圈躲避）
   for (const pid in state.players) {
     const p = state.players[pid];
     if (!p || p.dead || p.online === false || hits.has(pid)) continue;
-    if (dist(p.x, p.y, s.tx, s.ty) <= 0.8) damagePlayer(state, p, Math.max(1, Math.round(s.dmg * 0.6)), events, 'acid');
+    if (dist(p.x, p.y, s.tx, s.ty) <= radius) {
+      damagePlayer(state, p, s.dmg, events, 'acid'); hits.add(pid);
+    }
+  }
+  // 落点范围内的建筑受到酸液伤害；建筑不会留下酸液滩
+  const hitStruct = new Set();
+  const hitOne = e => {
+    if (!e || e.ghost || e._removed || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.tombstone || hitStruct.has(e.id)) return;
+    const d = dist(e.x + 0.5, e.y + 0.5, s.tx, s.ty);
+    if (d > radius + 0.55) return;
+    e.hp -= s.dmg; hitStruct.add(e.id);
+    events.push({ type: 'acid-hit', x: s.tx, y: s.ty, id: e.id });
+    if (e.hp <= 0) destroyStructure(state, e, events);
+  };
+  if (s.targetE) hitOne(state.entities[s.targetE]);
+  const x0 = Math.max(0, Math.floor(s.tx - radius - 1)), x1 = Math.min(W - 1, Math.ceil(s.tx + radius + 1));
+  const y0 = Math.max(0, Math.floor(s.ty - radius - 1)), y1 = Math.min(H - 1, Math.ceil(s.ty + radius + 1));
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) hitOne(entityAt(state, tx, ty));
+  // 原版酸液弹会在地面留下持续伤害并减速的酸液滩
+  if ((s.puddleDps || 0) > 0) {
+    if (!Array.isArray(state.acidPuddles)) state.acidPuddles = [];
+    if (!state.nextShotId) state.nextShotId = 1;
+    state.acidPuddles.push({
+      id: state.nextShotId++, x: s.tx, y: s.ty, radius: Math.max(0.7, radius * 0.72),
+      dps: s.puddleDps, slow: Number.isFinite(s.slow) ? s.slow : 0.6,
+      ttl: 32, nextHit: 1.0, sourceKind: s.sourceKind || 'spitter', tier: s.tier || 0
+    });
+    if (state.acidPuddles.length > 48) state.acidPuddles.splice(0, state.acidPuddles.length - 48);
+  }
+}
+function updateAcidPuddles(state, dt, events) {
+  if (!Array.isArray(state.acidPuddles)) { state.acidPuddles = []; return; }
+  for (let i = state.acidPuddles.length - 1; i >= 0; i--) {
+    const p = state.acidPuddles[i];
+    p.ttl -= dt; p.nextHit = (p.nextHit ?? 0.5) - dt;
+    if (p.ttl <= 0) { state.acidPuddles.splice(i, 1); continue; }
+    if (p.nextHit > 0) continue;
+    p.nextHit = 0.5;
+    const hit = Math.max(1, Math.round((p.dps || 1) * 0.5));
+    for (const pid in state.players) {
+      const pl = state.players[pid];
+      if (!pl || pl.dead || pl.online === false) continue;
+      if (dist(pl.x, pl.y, p.x, p.y) <= p.radius) {
+        damagePlayer(state, pl, hit, events, 'acid');
+        const prevSlow = pl.slowUntil && state.time < pl.slowUntil ? (pl.slowFactor || 1) : 1;
+        pl.slowFactor = Math.min(prevSlow, p.slow || 0.6);
+        pl.slowUntil = state.time + 0.7;
+      }
+    }
   }
 }
 function updateAcidShots(state, dt, events) {
@@ -5230,13 +5597,12 @@ function updateFollowers(state, dt, events) {
     f.x += (tx - f.x) * Math.min(1, dt * 5); f.y += (ty - f.y) * Math.min(1, dt * 5);
     if (f.cd > 0) continue;
     let best = null, bd = 9;
-    for (const en of state.enemies) { const d = dist(en.x, en.y, f.x, f.y); if (d < bd) { bd = d; best = en; } }
+    for (const en of allCombatTargets(state)) { const d = dist(en.x, en.y, f.x, f.y); if (d < bd) { bd = d; best = en; } }
     if (!best) continue;
     f.cd = 0.5;
-    let dmg = f.kind === 'destroyer' ? 28 : (f.kind === 'distractor' ? 8 : 12);
-    best.hp -= dmg;
+    const dmg = f.kind === 'destroyer' ? 28 : (f.kind === 'distractor' ? 8 : 12);
     events.push({ type: 'shot', x1: f.x, y1: f.y, x2: best.x, y2: best.y, color: f.kind === 'distractor' ? '#7fd0ff' : '#ffe28a' });
-    if (best.hp <= 0) killEnemy(state, best, f.ownerId, events);
+    hurtEnemy(state, best, dmg, f.ownerId, events, 'physical');
   }
 }
 function updateCombat(state, dt, events) {
@@ -5245,16 +5611,16 @@ function updateCombat(state, dt, events) {
     const m = state.entities[id];
     if (!m || m.ghost || !BUILDINGS[m.type]?.mine || m._removed) continue;
     const spec = BUILDINGS[m.type].mine;
-    const near = state.enemies.find(en => dist(en.x, en.y, m.x + 0.5, m.y + 0.5) <= 1.25);
+    const near = allCombatTargets(state).find(en => dist(en.x, en.y, m.x + 0.5, m.y + 0.5) <= 1.25);
     if (!near) continue;
-    for (const en of [...state.enemies]) if (dist(en.x, en.y, m.x + 0.5, m.y + 0.5) <= spec.splash) {
-      en.hp -= spec.damage; if (en.hp <= 0) killEnemy(state, en, null, events);
-    }
+    for (const en of allCombatTargets(state)) if (dist(en.x, en.y, m.x + 0.5, m.y + 0.5) <= spec.splash) hurtEnemy(state, en, spec.damage, null, events, 'explosion');
     events.push({ type: 'explosion', x: m.x + 0.5, y: m.y + 0.5, color: '#ffb04a', ttl: 0.45 });
     events.push({ type: 'sfx', name: 'explosion' });
     removeEntityById(state, m.id);
   }
   if (!Array.isArray(state.acidShots)) state.acidShots = [];
+  if (!Array.isArray(state.worms)) state.worms = [];
+  if (!Array.isArray(state.acidPuddles)) state.acidPuddles = [];
   if (!state.nextShotId) state.nextShotId = 1;
   if (state.spitterAcc === undefined) state.spitterAcc = 0;
   // 污染与进化
@@ -5273,16 +5639,21 @@ function updateCombat(state, dt, events) {
   }
   state.pollution = Math.max(0, state.pollution + pollRate * dt - state.pollution * 0.0025 * dt);
   const presetCfg = MAP_PRESETS[state.preset] || MAP_PRESETS.standard;
-  // 原版默认进化：时间因子 40 折算为 0.00035/秒；死亡世界时间因子 200%（×2）、污染因子 12（默认 9，×1.3333）
-  const evoTime = 0.00035 * (presetCfg.evoMult ?? 1);
-  const evoPoll = state.pollution * 1e-7 * (presetCfg.pollutionEvoMult ?? 1);
-  state.evolution = clamp((state.evolution || 0) + dt * (evoTime + evoPoll), 0, 1);
+  // 原版默认进化来源：时间 0.000004/秒、污染 0.0000009/单位、摧毁虫巢 0.002/座；
+  // 总进化按 total/(1+total) 压缩，因此边际增量乘以 (1 - 当前进化度)²。
+  const evoTime = 0.000004 * (presetCfg.evoMult ?? 1);
+  const evoPoll = pollRate * 0.0000009 * (presetCfg.pollutionEvoMult ?? 1);
+  const evoDelta = dt * evoTime + dt * evoPoll;
+  const evoLeft = 1 - (state.evolution || 0);
+  state.evolution = clamp((state.evolution || 0) + evoDelta * evoLeft * evoLeft, 0, 1);
 
   // 无怪模式：不保留虫巢、虫族和酸液弹，也不进行孵化/进攻判定
   if (state.noEnemies) {
     if (state.nests?.length) state.nests = [];
     if (state.enemies?.length) state.enemies = [];
+    if (state.worms?.length) state.worms = [];
     if (state.acidShots?.length) state.acidShots = [];
+    if (state.acidPuddles?.length) state.acidPuddles = [];
   } else {
   // 虫巢孵化（按原版 biter-spawner：冷却 360→150 tick，即 6→2.5 秒，无污染/开局免战限制，每巢最多 7 只）
   state.nestTimer -= dt;
@@ -5305,15 +5676,19 @@ function updateCombat(state, dt, events) {
     const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
     const targetP = alivePlayers[0] || null;
     if (state.pollution > MIN_ATTACK_POLLUTION && state.nests.length && targetP) {
-      // 从离目标最近的虫巢出兵
-      let nest = state.nests[0], bd = 1e9;
-      for (const n of state.nests) { const d = dist(n.x, n.y, targetP.x, targetP.y); if (d < bd) { bd = d; nest = n; } }
-      const desired = 3 + Math.floor(state.evolution * 6);
-      const room = nestSpawnRoom(state, nest.x, nest.y);
-      const count = Math.min(desired, room);
-      for (let k = 0; k < count; k++) {
-        const en = spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 2, nest.y + (Math.random() - 0.5) * 2, targetP.id);
-        en.nestX = nest.x; en.nestY = nest.y;
+      // 原版有组织进攻：5–20 只（随进化度），由离目标最近的 1–3 座虫巢共同出兵，单巢仍受 7 只上限约束
+      const nearestNests = state.nests.slice().sort((a, b) => dist(a.x, a.y, targetP.x, targetP.y) - dist(b.x, b.y, targetP.x, targetP.y)).slice(0, 3);
+      const desired = Math.min(20, 5 + Math.floor((state.evolution || 0) * 15));
+      let count = 0;
+      for (const nest of nearestNests) {
+        if (count >= desired) break;
+        const room = nestSpawnRoom(state, nest.x, nest.y);
+        const take = Math.min(room, desired - count);
+        for (let k = 0; k < take; k++) {
+          const en = spawnWaveEnemy(state, nest.x + (Math.random() - 0.5) * 2, nest.y + (Math.random() - 0.5) * 2, targetP.id);
+          en.nestX = nest.x; en.nestY = nest.y;
+          count++;
+        }
       }
       const spitterCount = state.enemies.filter(e => e.kind === 'spitter' && e.agg === targetP.id).length;
       const iv = MAP_PRESETS[state.preset]?.attackInterval ?? 1;
@@ -5344,7 +5719,7 @@ function updateCombat(state, dt, events) {
     const range = t.range * (isArtillery ? (1 + (turretTech.artilleryRange || 0)) : 1);
     const minR = t.minRange || 0;
     let target = null, bd = range;
-    for (const en of state.enemies) {
+    for (const en of allCombatTargets(state)) {
       const d = dist(en.x, en.y, e.x + 0.5, e.y + 0.5);
       if (d >= minR && d <= bd) { bd = d; target = en; }
     }
@@ -5370,10 +5745,9 @@ function updateCombat(state, dt, events) {
       if (!target || (e.sat ?? 0) <= 0.05) continue;
       e.cd = t.cooldown / (1 + (turretTech.gunSpeed.laser || 0));
       const laserDmg = t.damage * (1 + (turretTech.ammoDamage.laser || 0));
-      target.hp -= laserDmg;
       events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#66c8ff' });
       events.push({ type: 'sfx', name: 'laser' });
-      if (target.hp <= 0) killEnemy(state, target, null, events);
+      hurtEnemy(state, target, laserDmg, null, events, 'laser');
     } else if (t.flame) {
       // 喷火炮塔：从流体网络抽取轻油/重油/原油，轻油 1.1 倍、重油 1.05 倍、原油 1 倍伤害
       const fluidOpts = [['light-oil', 1.1], ['heavy-oil', 1.05], ['crude-oil', 1]];
@@ -5387,11 +5761,8 @@ function updateCombat(state, dt, events) {
       const tx = target ? target.x : targetNest.x + 0.5, ty = target ? target.y : targetNest.y + 0.5;
       const dmg = (t.damage || 3) * picked.mult
         * (1 + (turretTech.ammoDamage.flamethrower || 0) + (turretTech.turretAttack['flamethrower-turret'] || 0));
-      for (const en of [...state.enemies]) {
-        if (dist(en.x, en.y, tx, ty) <= (t.splash || 2.5)) {
-          en.hp -= dmg;
-          if (en.hp <= 0) killEnemy(state, en, null, events);
-        }
+      for (const en of allCombatTargets(state)) {
+        if (dist(en.x, en.y, tx, ty) <= (t.splash || 2.5)) hurtEnemy(state, en, dmg, null, events, 'fire');
       }
       for (const nest of [...state.nests]) {
         if (dist(nest.x + 0.5, nest.y + 0.5, tx, ty) <= (t.splash || 2.5) + 0.6) nest.hp -= dmg;
@@ -5422,10 +5793,9 @@ function updateCombat(state, dt, events) {
       const splashD = ad.splashDamage || 0;
       if (isArtillery) {
         // 火炮弹药：落点半径 4 格内结算 1000 物理 + 1000 爆炸伤害
-        for (const en of [...state.enemies]) {
+        for (const en of allCombatTargets(state)) {
           if (dist(en.x, en.y, tx, ty) <= splashR || dist(en.x, en.y, tx, ty) <= 4) {
-            en.hp -= direct;
-            if (en.hp <= 0) killEnemy(state, en, null, events);
+            hurtEnemy(state, en, direct, null, events, 'explosion');
           }
         }
         for (const nest of [...state.nests]) {
@@ -5438,9 +5808,8 @@ function updateCombat(state, dt, events) {
       } else {
         // 机枪炮塔：按弹匣的每发伤害结算（普通 5、穿甲 8、铀弹 24），射程 18 格，每秒 10 发
         if (target) {
-          target.hp -= direct;
           events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: target.x, y2: target.y, color: '#ffe28a' });
-          if (target.hp <= 0) killEnemy(state, target, null, events);
+          hurtEnemy(state, target, direct, null, events, 'physical');
         } else if (targetNest) {
           targetNest.hp -= direct;
           events.push({ type: 'shot', x1: e.x + 0.5, y1: e.y + 0.5, x2: tx, y2: ty, color: '#ffe28a' });
@@ -5450,14 +5819,22 @@ function updateCombat(state, dt, events) {
     }
   }
 
-  // 虫子移动与攻击
+  // 虫子移动与攻击（按原版等级结算伤害、攻击速度与攻击距离）
   const players = Object.values(state.players).filter(p => !p.dead && p.online !== false);
   for (const en of [...state.enemies]) {
+    ensureEnemyFields(en);
+    if (en.hp <= 0) { killEnemy(state, en, null, events); continue; }
     en.cd = Math.max(0, en.cd - dt);
+    if (en.regen > 0 && en.hp < en.maxHp) en.hp = Math.min(en.maxHp, en.hp + en.regen * dt);
     if (en.kind === 'spitter') { updateSpitter(state, en, players, dt, events); continue; }
+    if (en.kind === 'worm') { continue; }
+    const spec = enemySpec('biter', en.tier || 0);
+    const biteDamage = Number.isFinite(en.damage) ? en.damage : spec.damage;
+    const biteCd = Number.isFinite(en.attackCd) ? en.attackCd : spec.cooldown;
+    const biteReach = Number.isFinite(en.range) ? en.range : spec.range;
     let targetP = null, bd = 1e9;
     for (const p of players) { if (p.dead) continue; const d = dist(p.x, p.y, en.x, en.y); if (d < bd) { bd = d; targetP = p; } }
-    // 附近的建筑（墙/炮塔优先）会吸引火力
+    // 贴到建筑旁时优先啃建筑（墙/炮塔等）
     let nearE = null, nd = 1.25;
     for (const id in state.entities) {
       const e = state.entities[id];
@@ -5467,14 +5844,14 @@ function updateCombat(state, dt, events) {
     }
     if (nearE) {
       if (en.cd <= 0) {
-        en.cd = 1.0;
-        nearE.hp -= 9 + state.evolution * 6;
+        en.cd = biteCd;
+        nearE.hp -= biteDamage;
         events.push({ type: 'bite', x: en.x, y: en.y, tx: nearE.x + 0.5, ty: nearE.y + 0.5 });
         if (nearE.hp <= 0) destroyStructure(state, nearE, events);
       }
       continue;
     }
-    // 追击目标：优先玩家；没有近处玩家时转向最近的建筑
+    // 追击目标：优先玩家；没有近处玩家时转向最近的建筑；都没有时绕着虫巢游荡
     let tx = null, ty = null, chaseEntity = null, chasingPlayer = false;
     if (targetP && (bd < AGGRO_RADIUS || en.agg === targetP.id)) { chasingPlayer = true; tx = targetP.x; ty = targetP.y; }
     else {
@@ -5490,29 +5867,35 @@ function updateCombat(state, dt, events) {
     const dx = tx - en.x, dy = ty - en.y;
     const dd = Math.hypot(dx, dy) || 1;
     en.dir = Math.atan2(dy, dx);
-    if (dd > 0.85) {
+    if (dd > biteReach) {
       // 绕开湖水、悬崖和建筑，不再直线撞墙卡住
       moveEnemyToward(state, en, tx, ty, dt, chaseEntity ? chaseEntity.id : null);
     } else if (chaseEntity) {
       if (en.cd <= 0) {
-        en.cd = 1.0;
-        if (dist(en.x, en.y, tx, ty) <= 1.5) {
-          chaseEntity.hp -= 9 + state.evolution * 6;
+        en.cd = biteCd;
+        if (dist(en.x, en.y, tx, ty) <= biteReach + 0.3) {
+          chaseEntity.hp -= biteDamage;
           events.push({ type: 'bite', x: en.x, y: en.y, tx, ty });
           if (chaseEntity.hp <= 0) destroyStructure(state, chaseEntity, events);
         }
       }
-    } else if (chasingPlayer && targetP && !targetP.dead && dd <= 0.95) {
-      // 只有真正以玩家为追击目标时才造成近战伤害：此前用 dd 判断却未检查目标类型，
-      // 导致虫子走到自己的巢穴待机点时也会按“贴脸”判定，在全地图任意位置持续扣玩家血。
+    } else if (chasingPlayer && targetP && !targetP.dead && dd <= biteReach + 0.15) {
       if (en.cd <= 0) {
-        en.cd = 1.0;
+        en.cd = biteCd;
         if ((targetP.spawnGuard || 0) > 0) continue;
-        damagePlayer(state, targetP, 8 + state.evolution * 6, events);
+        damagePlayer(state, targetP, biteDamage, events);
         events.push({ type: 'bite', x: en.x, y: en.y, tx: targetP.x, ty: targetP.y });
         events.push({ type: 'sfx', name: 'hurt' });
       }
     }
+  }
+  // 沙虫：固定炮台，不追人；射程内先打玩家，否则攻击玩家建筑
+  for (const w of [...(state.worms || [])]) {
+    ensureEnemyFields(w);
+    if (w.hp <= 0) { killEnemy(state, w, null, events); continue; }
+    w.cd = Math.max(0, (w.cd || 0) - dt);
+    if (w.regen > 0 && w.hp < w.maxHp) w.hp = Math.min(w.maxHp, w.hp + w.regen * dt);
+    updateWorm(state, w, players, dt, events);
   }
   // 定期清理远离玩家与建筑的待机虫群，避免长时间游玩后旧存档在虫巢旁无限堆积
   state.enemyPruneTimer = (state.enemyPruneTimer ?? 1) - dt;
@@ -5520,13 +5903,16 @@ function updateCombat(state, dt, events) {
     state.enemyPruneTimer = 1;
     pruneIdleEnemyPiles(state);
   }
-  // 酸液弹飞行与命中
+  // 酸液弹飞行与命中、酸液滩持续伤害
   updateAcidShots(state, dt, events);
+  updateAcidPuddles(state, dt, events);
   // 清理血量归零的虫巢（由玩家射击造成）
   for (let i = state.nests.length - 1; i >= 0; i--) {
     const n = state.nests[i];
     if (n.hp <= 0) {
       state.nests.splice(i, 1);
+      const evoLeft = 1 - (state.evolution || 0);
+      state.evolution = clamp((state.evolution || 0) + 0.002 * evoLeft * evoLeft, 0, 1);
       events.push({ type: 'explosion', x: n.x + 0.5, y: n.y + 0.5, color: '#ff7a45', ttl: 0.7 });
       events.push({ type: 'toast-all', text: '一座虫巢被摧毁了！' });
     }
@@ -5548,7 +5934,7 @@ export function exportLightState(state) {
     time: state.time, dayTime: state.dayTime, w: state.w, h: state.h, spawn: state.spawn,
     entities: state.entities, nextId: state.nextId, players: state.players,
     research: state.research, unlockedRecipes: state.unlockedRecipes,
-    nests: state.nests, nextEnemyId: state.nextEnemyId, enemies: state.enemies, acidShots: state.acidShots || [], bots: state.bots, followers: state.followers || [],
+    nests: state.nests, nextEnemyId: state.nextEnemyId, enemies: state.enemies, worms: state.worms || [], acidShots: state.acidShots || [], acidPuddles: state.acidPuddles || [], bots: state.bots, followers: state.followers || [],
     deathMarkers: state.deathMarkers || [], groundItems: state.groundItems || [],
     circuits: state.circuits, blueprints: state.blueprints, signals: state.signals,
     tasks,
@@ -5567,7 +5953,7 @@ export function packBeltItemsString(items) {
     const idx = PACK_ITEM_INDEX.get(it.it);
     const n = Math.max(1, Math.round(Number(it.n) || 1));
     const p = Math.round((Number(it.p) || 0) * 1000) / 1000;
-    parts[i] = (idx === undefined ? it.it : idx) + ',' + n + ',' + p;
+    parts[i] = (idx === undefined ? it.it : idx) + ',' + n + ',' + p + ',' + laneOf(it);
   }
   return parts.join(';');
 }
@@ -5579,7 +5965,7 @@ export function decodePackedBeltItems(str) {
     const a = part.split(',');
     const idx = Number(a[0]);
     const it = Number.isInteger(idx) && PACK_ITEM_IDS[idx] !== undefined ? PACK_ITEM_IDS[idx] : a[0];
-    out.push({ it, n: Math.max(1, Number(a[1]) || 1), p: Number(a[2]) || 0 });
+    out.push({ it, n: Math.max(1, Number(a[1]) || 1), p: Number(a[2]) || 0, l: a[3] === '1' ? 1 : 0 });
   }
   return out;
 }

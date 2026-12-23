@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261223-fix48">
+  <meta name="app-version" content="20261223-fix50">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261223-fix48">
+  <link rel="stylesheet" href="style.css?v=20261223-fix50">
 </head>
 <body>
 <div id="app">
@@ -113,6 +113,7 @@
       <div class="minimap-legend" aria-label="小地图图例">
         <span><i style="background:#ff9a5c"></i>近战虫</span>
         <span><i style="background:#b6e85c"></i>喷吐虫</span>
+        <span><i style="background:#d8a15f"></i>沙虫</span>
         <span><i style="background:#c8b678"></i>遗址</span>
         <span><i style="background:#746856"></i>悬崖</span>
       </div>
@@ -193,6 +194,7 @@
               </select>
               <button class="btn primary" id="btnNewSave">新建并开房</button>
             </div>
+            <div id="presetDesc" class="muted small"></div>
             <div class="peaceful-row">
               <label class="peaceful-toggle"><input type="checkbox" id="newSaveNoEnemies"><span>无怪模式</span></label>
               <label class="peaceful-toggle"><input type="checkbox" id="newSaveCreative"><span>创造模式</span></label>
@@ -204,7 +206,7 @@
                 <button class="btn accent" id="btnImportSaveCode">导入存档</button>
               </div>
             </div>
-            <p class="muted small">新建后会生成 640×640 星球地表（按 Factorio 2.0.77 原版地图规则校准）：出生点附近保底铁矿、铜矿、煤田、石料与一处小湖，外围随机分布同类矿脉、铀矿与成片油田（每片多个油井）；地形为草地、泥地、沙地、红沙漠、黄沙荒漠与成片森林，湖泊和悬崖呈连续自然带；虫巢只在远离起始区的外围生成，会自然产兵（每巢最多 7 只），污染累积到一定程度后发动进攻。勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
+            <p class="muted small">新建后会生成 640×640 星球地表（按 Factorio 2.0.77 原版地图规则校准）：出生点附近保底铁矿、铜矿、煤田、石料与一处小湖，外围随机分布同类矿脉、铀矿与成片油田（每片多个油井）；地形为草地、泥地、沙地、红沙漠、黄沙荒漠与成片森林，湖泊和悬崖呈连续自然带；虫巢只在远离起始区的外围生成，会自然产兵（每巢最多 7 只），按进化度分为小型至巨型四级的近战咬咬虫、喷吐虫和固定沙虫，喷吐虫与沙虫会留下造成持续伤害和减速的酸液滩；污染累积到一定程度后会发动 5～20 只规模的有组织进攻。勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
           </div>
           <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
         </section>
@@ -340,6 +342,7 @@
         <span><i style="background:#ff5d7a"></i>虫巢</span>
         <span><i style="background:#ff9a5c"></i>近战虫</span>
         <span><i style="background:#b6e85c"></i>喷吐虫</span>
+        <span><i style="background:#d8a15f"></i>沙虫</span>
         <span><i style="background:#c8b678"></i>遗址</span>
         <span><i style="background:#6f6555"></i>悬崖</span>
         <span><i style="background:#ff2d2d"></i>死亡地点</span>
@@ -356,7 +359,7 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261223-fix48"></script>
+<script type="module" src="js/main.js?v=20261223-fix50"></script>
 </body>
 </html>
 

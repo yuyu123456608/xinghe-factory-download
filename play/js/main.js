@@ -1833,7 +1833,8 @@ function update(dt, now, rawDt) {
       if (mag > 1) { vx /= mag; vy /= mag; mag = 1; }
       const veh = p.vehicleId ? G.state.entities?.[p.vehicleId] : null;
       const vdef = veh ? BUILDINGS[veh.type]?.vehicle : null;
-      const speed = (vdef ? Math.min(5.6, vdef.speed * 2.7) : 5.6) * mag * (p.speedBonus || 1);
+      const slow = p.slowUntil && G.state.time < p.slowUntil ? (p.slowFactor || 0.6) : 1;
+      const speed = (vdef ? Math.min(5.6, vdef.speed * 2.7) : 5.6) * mag * (p.speedBonus || 1) * slow;
       const canStep = (cx, cy) => vdef?.kind === 'spidertron' ? (cx >= 0 && cy >= 0 && cx < W && cy < H) : walkableTile(cx, cy);
       // 移动按真实经过时间积分（帧率低时不再因为 dt 被截断而慢于 5.6 格/秒），并拆成 <=25ms 的子步避免穿墙
       const moveDt = Math.min(0.25, Math.max(dt, Number.isFinite(rawDt) ? rawDt : dt));
@@ -2450,8 +2451,30 @@ function renderInspector() {
   }
   // 传送带/地下带/分流器
   else if (def.belt || def.underground || def.splitter) {
-    const cap = def.splitter ? 4 : 4;
-    html += `<div class="insp-section"><div class="insp-row"><span>速度</span><b>1.875 格/秒</b></div><div class="insp-row"><span>物品</span><b>${e.items?.length || 0} 件</b></div>${def.underground ? `<div class="insp-row"><span>地下连接</span><b>${e.pairId ? (e.role === 'entry' ? '入口 → 已配对出口' : '出口 ← 已配对入口') : '尚未配对（同方向再放一个，距离 1–4 格）'}</b></div>` : ''}${def.splitter ? '<div class="muted small">身后进料，身前与右侧交替出料。</div>' : ''}<div class="inv-chips">${(e.items || []).map(it => `<span class="inv-chip">${itemIconHTML(it.it, 22)}<b>×${it.n}</b></span>`).join('') || '<span class="muted small">传送带上没有物品</span>'}</div></div>`;
+    const laneUp = (e.items || []).filter(it => it.l !== 1).length;
+    const laneDown = (e.items || []).length - laneUp;
+    let splitterHTML = "";
+    if (def.splitter) {
+      const mask = (Number.isInteger(e.splitterOutputs) && e.splitterOutputs >= 1 && e.splitterOutputs <= 7) ? e.splitterOutputs : 5;
+      const relNames = ['前方', '左侧', '右侧'];
+      const enRels = [0, 1, 2].filter(i => mask & (1 << i));
+      const filter = e.splitterFilter && ITEMS[e.splitterFilter] && !ITEMS[e.splitterFilter].fluid ? e.splitterFilter : '';
+      const filterOut = enRels.includes(Number(e.splitterFilterOut)) ? Number(e.splitterFilterOut) : enRels[0];
+      const priority = enRels.includes(Number(e.splitterPriority)) ? Number(e.splitterPriority) : -1;
+      const filterOpts = Object.values(ITEMS).filter(i => !i.fluid && i.stack > 0 && i.cat !== 'building')
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh')).map(i => `<option value="${escapeHTML(i.id)}" ${filter === i.id ? 'selected' : ''}>${escapeHTML(i.name)}</option>`).join('');
+      splitterHTML = `<div class="insp-section"><div class="insp-section-title">分流设置</div>
+        <div class="muted small">输出方向（相对分流器朝向，可多选，至少保留一个）</div>
+        <div class="insp-btn-row">${relNames.map((n, i) => `<button class="btn sm ${(mask & (1 << i)) ? 'primary' : ''}" data-act="splitter-output" data-out="${i}">${n}</button>`).join('')}</div>
+        <div class="cond-row" style="grid-template-columns:96px 1fr"><span class="muted small">优先出口</span><select data-field="splitterPriority"><option value="-1" ${priority === -1 ? 'selected' : ''}>无优先（轮流分配）</option>${relNames.map((n, i) => `<option value="${i}" ${priority === i ? 'selected' : ''} ${(mask & (1 << i)) ? '' : 'disabled'}>${n}</option>`).join('')}</select></div>
+        <div class="cond-row" style="grid-template-columns:96px 1fr"><span class="muted small">过滤物品</span><select data-field="splitterFilter"><option value="" ${filter ? '' : 'selected'}>不过滤（全部物品）</option>${filterOpts}</select></div>
+        <div class="cond-row" style="grid-template-columns:96px 1fr"><span class="muted small">过滤物品去向</span><select data-field="splitterFilterOut" ${filter ? '' : 'disabled'}>${enRels.map(i => `<option value="${i}" ${filterOut === i ? 'selected' : ''}>${relNames[i]}</option>`).join('')}</select></div>
+        <div class="muted small">设置过滤后，被选中的物品只从「过滤物品去向」输出，其他物品从其余出口轮流分配；优先出口会先尝试，满了再尝试其他出口。</div>
+      </div>`;
+    } else {
+      splitterHTML = `<div class="muted small">上下两条独立轨道，每轨每格最多 4 件。</div>`;
+    }
+    html += `<div class="insp-section"><div class="insp-row"><span>速度</span><b>1.875 格/秒</b></div><div class="insp-row"><span>物品</span><b>${e.items?.length || 0} 件</b></div><div class="insp-row"><span>轨道</span><b>上轨 ${laneUp} 件 · 下轨 ${laneDown} 件</b></div>${def.underground ? `<div class="insp-row"><span>地下连接</span><b>${e.pairId ? (e.role === 'entry' ? '入口 → 已配对出口' : '出口 ← 已配对入口') : '尚未配对（同方向再放一个，距离 1–4 格）'}</b></div>` : ''}${splitterHTML}<div class="inv-chips">${(e.items || []).map(it => `<span class="inv-chip">${itemIconHTML(it.it, 22)}<b>×${it.n}</b></span>`).join('') || '<span class="muted small">传送带上没有物品</span>'}</div></div>`;
     html += storageTransferHTML(e, '在右下背包里搜索物品并存入即可放上传送带；传送带上的物品可点「取出」或拖回背包。');
   }
   // 采矿机与抽油机
@@ -2742,6 +2765,14 @@ function initInspectorEvents() {
       const mode = $('presetModeSelect')?.value;
       const value = Number($('presetValueInput')?.value);
       action({ type: 'apply-circuit-preset', x: ent.x, y: ent.y, preset, item, mode, value });
+      G.lastInspector = 0; setTimeout(renderInspector, 180);
+    }
+    else if (act === 'splitter-output') {
+      const cur = (Number.isInteger(ent.splitterOutputs) && ent.splitterOutputs >= 1 && ent.splitterOutputs <= 7) ? ent.splitterOutputs : 5;
+      const bit = 1 << (Number(btn.dataset.out) || 0);
+      const next = cur ^ bit;
+      if (next < 1 || next > 7) { toast('分流器至少保留一个输出方向', 'warn'); return; }
+      action({ type: 'patch', x: ent.x, y: ent.y, field: 'splitterOutputs', value: next });
       G.lastInspector = 0; setTimeout(renderInspector, 180);
     }
     else if (act === 'toggle-auto-resupply') { action({ type: 'patch', x: ent.x, y: ent.y, field: 'autoResupply', value: !(ent.autoResupply !== false) }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
@@ -3832,6 +3863,7 @@ function renderHelpModal(body) {
     </ul></div>
     <div class="help-card"><h4>自动化核心流程</h4><ul>
       <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子，它会自动吐出矿石；也可以让机械臂直接抓走。</li>
+      <li><b>传送带：</b>每条传送带分为上、下两条独立轨道，每轨每格最多 4 件、整格最多 8 件；机械臂和采矿机会自动交替投放到两轨，转弯时内外轨自动对应，地下带进出口保持原轨道。点击分流器可设置输出方向（前方/左侧/右侧，可多选）、优先出口、过滤物品及过滤物品去向。</li>
       <li><b>熔炼：</b>石炉默认配方是铁板，可在右侧面板改配方。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
       <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。</li>
       <li><b>电力：</b>抽水机（紧邻湖水）→ 管道 → 锅炉（烧燃料）→ 管道 → 蒸汽机 → 电线杆覆盖用电建筑。太阳能板白天发电，蓄电池组储电。</li>
@@ -3842,13 +3874,15 @@ function renderHelpModal(body) {
       <li><b>铁路：</b>铺连续铁轨 → 铁轨旁放火车站 → 用“列车”物品点到铁轨上。列车加燃料后在所有车站间循环，停站 6 秒；机械臂可对准车头/货厢装卸。</li>
       <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
       <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
-      <li><b>战斗：</b>手枪必须携带弹匣才能射击。普通弹匣容量 10 发、每发 5 物理伤害；穿甲弹匣容量 10 发、每发 8 物理伤害；铀弹匣每发 24。霰弹容量 10 发，每次发射 12 颗弹丸（穿甲霰弹 16 颗），每颗 8 伤害。加农炮、火箭、原子弹、火炮弹药容量均为 1。每个弹匣的剩余子弹独立显示，按 <kbd>E</kbd> 打开背包可点击切换当前弹匣。机枪炮塔射程 18 格、每秒 10 发并逐发消耗弹匣；激光炮塔射程 24 格、单发 20 伤害；喷火炮塔射程 30 格、使用管道供油；火炮炮塔射程 224 格。污染积累到 120 后会引来虫族进攻，石墙可以阻挡虫子，虫潮会混编红褐色近战虫和黄绿色喷吐虫。</li>
+      <li><b>战斗：</b>手枪必须携带弹匣才能射击。普通弹匣容量 10 发、每发 5 物理伤害；穿甲弹匣容量 10 发、每发 8 物理伤害；铀弹匣每发 24。霰弹容量 10 发，每次发射 12 颗弹丸（穿甲霰弹 16 颗），每颗 8 伤害。加农炮、火箭、原子弹、火炮弹药容量均为 1。每个弹匣的剩余子弹独立显示，按 <kbd>E</kbd> 打开背包可点击切换当前弹匣。机枪炮塔射程 18 格、每秒 10 发并逐发消耗弹匣；激光炮塔射程 24 格、单发 20 伤害；喷火炮塔射程 30 格、使用管道供油；火炮炮塔射程 224 格。污染积累到 120 后会引来虫族进攻，石墙可以阻挡虫子，虫潮会混编红褐色近战虫（咬咬虫）、黄绿色喷吐虫和破土而出的沙虫。怪物按原版分为小型（前期）、中型（中期）、大型（后期）、巨型（终局）四级：随着时间、污染产量和摧毁虫巢提高进化度，高级虫族血量、伤害、攻击速度和体型都会提升，孵化与进攻波次规模也会从 5 只逐步扩大到 20 只；喷吐虫和沙虫的酸液会在地面留下持续伤害并减速的酸液滩。</li>
       <li><b>通关：</b>科技树一路研究到“火箭发射井”，在发射井里生产 100 个火箭部件即可发射火箭。</li>
     </ul></div>
     <div class="help-card"><h4>地形、敌人与遗址</h4><ul>
       <li><b>山崖与湖面：</b>暖灰褐色山崖和湖水都无法通行，也不能在悬崖上建造；小地图中悬崖为灰褐色。</li>
-      <li><b>近战虫：</b>红褐色虫族，靠近玩家或建筑后会啃咬；小地图为橙色方块。</li>
-      <li><b>喷吐虫：</b>背着黄绿色酸液囊，血量较低、移动较慢，会在约 7 格距离喷出酸液弹；玩家贴近时它会后退。酸液弹飞行时地面会出现黄绿色虚线落点预警圈，离开圈内即可躲开；小地图为黄绿色方块。</li>
+      <li><b>近战虫（咬咬虫）：</b>红褐色虫族，靠近玩家或建筑后会啃咬；受击会呼叫附近同类，打虫巢会惊动周围守卫。分为小型、中型、大型、巨型四级，颜色和体型随等级变化（小型棕褐、中型红褐、大型蓝灰、巨型墨绿），小地图为橙色方块。</li>
+      <li><b>喷吐虫：</b>背着黄绿色酸液囊，血量较低、移动较慢，会在 13～16 格距离喷出酸液弹，命中后留下持续伤害并减速的酸液滩；玩家贴近时它会后退。酸液弹飞行时地面会出现与爆炸范围一致的黄绿色虚线落点预警圈，离开圈内即可躲开；小地图为黄绿色方块。</li>
+      <li><b>沙虫：</b>固定栖在虫巢 3.5～9 格附近的破土巨虫，不会移动，射程 25～48 格，会朝玩家或建筑吐出酸液弹并留下大范围酸液滩。等级越高体型越大、射程越远、酸液伤害越高；小地图为土黄色圆点。</li>
+      <li><b>酸液滩：</b>喷吐虫和沙虫命中后地面留下的黄绿色酸液区域，持续约 32 秒，站在里面会持续掉血并降低移动速度，等级越高的怪物留下的酸液滩越致命。</li>
       <li><b>遗址：</b>地图中分布 10 处废弃营地、废弃工坊与废弃实验室，里面存有物资。左键点击遗址可查看内部物资；右键或点检视面板“拆除并回收全部物资”按钮即可拆除，物资会全部进入拆除者的背包。小地图中遗址为土黄色方块。</li>
     </ul></div>
     <div class="help-card"><h4>任务面板</h4><ul>
