@@ -1,5 +1,5 @@
 // 星核工厂 —— Canvas 2D 渲染器（地形离屏缓存 + 程序化实体绘制）
-import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf } from '../shared/data.js';
+import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf, buildingFluidPorts, fluidPortsConnect } from '../shared/data.js';
 import { drawItemIcon, roundRect, shade } from './icons.js';
 import { drawHdBoiler, drawHdEngine } from './hd-boiler-engine.js';
 
@@ -13,7 +13,7 @@ const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: 
 const ITEM_COLORS = new Proxy({}, { get: (_, k) => ITEMS[k]?.color || '#aab4bd' });
 const OPP = d => (d + 2) % 4;
 const SIDE_DIR_OFFSET = { front: 0, right: 1, back: 2, left: 3 };
-const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab']);
+const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack']);
 function drawPortArrow(ctx, x, y, dx, dy, size) {
   const px = -dy, py = dx;
   const tip = size * 0.55, base = size * 0.45, half = size * 0.28;
@@ -940,16 +940,31 @@ export class Renderer {
     ctx.restore();
   }
   fluidColorFor(e) {
-    if (!e.fluids) return null;
     let best = null, amt = 0;
-    for (const k in e.fluids) if (e.fluids[k] > amt) { amt = e.fluids[k]; best = k; }
+    const scan = obj => {
+      if (!obj) return;
+      for (const k in obj) if (obj[k] > amt) { amt = obj[k]; best = k; }
+    };
+    scan(e.fluids);
+    if (e.fluidBoxes) for (const box of Object.values(e.fluidBoxes)) scan(box);
     return best ? (FLUID_COLORS[best] || '#6aa7d8') : null;
   }
   fluidNeighbors(ctx, e, o) {
     const st = o.st; const conns = [];
-    for (const d of DIRS) {
-      const n = st.entities?.[this.game.tileMap?.get((e.y + d.dy) * W + (e.x + d.dx))];
-      if (n && !n.ghost && BUILDINGS[n.type]?.fluid) conns.push(d);
+    if (!st) return conns;
+    const myPorts = buildingFluidPorts(e, st);
+    const seen = new Set();
+    for (const p of myPorts) {
+      const d = DIRS[p.side];
+      const nx = p.x + d.dx, ny = p.y + d.dy;
+      const nid = this.game.tileMap?.get(ny * W + nx);
+      const n = nid != null ? st.entities?.[nid] : null;
+      if (!n || n.ghost || n.id === e.id) continue;
+      const linked = buildingFluidPorts(n, st).some(np => fluidPortsConnect(p, np));
+      if (!linked) continue;
+      const k = `${d.dx},${d.dy}`;
+      if (seen.has(k)) continue;
+      seen.add(k); conns.push(d);
     }
     return conns;
   }
@@ -972,7 +987,14 @@ export class Renderer {
     }
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx, cy, 0.15, 0, 6.28); ctx.fill();
     ctx.fillStyle = '#98a6b2'; ctx.beginPath(); ctx.arc(cx, cy, 0.07, 0, 6.28); ctx.fill();
-    if (e.type === 'pump') { ctx.strokeStyle = e.working ? '#72e08a' : '#72614a'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.arc(cx, cy, 0.37, 0, 6.28); ctx.stroke(); }
+    if (e.type === 'pump') {
+      ctx.strokeStyle = e.working ? '#72e08a' : '#72614a'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.arc(cx, cy, 0.37, 0, 6.28); ctx.stroke();
+      // 泵的单向流动箭头（基础朝向：西进东出，随 e.dir 旋转）
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate((Number(e.dir) || 0) * Math.PI / 2);
+      ctx.strokeStyle = e.working ? '#b8f3c5' : '#aab7c2'; ctx.lineWidth = 0.055; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(-0.2, 0); ctx.lineTo(0.17, 0); ctx.moveTo(0.05, -0.1); ctx.lineTo(0.19, 0); ctx.lineTo(0.05, 0.1); ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
   drawTank(ctx, e, o) {

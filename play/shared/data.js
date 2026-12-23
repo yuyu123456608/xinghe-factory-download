@@ -389,6 +389,230 @@ for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
   if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
 }
 
+// ── 固定流体接口（参照 Factorio 2.0.77 原型，适配本作现有占格与美术朝向）──────
+// tile 为建筑占格内的局部格子坐标（左上角为 0,0），side 为该格朝外的边：
+// 0=东(右) 1=南(下) 2=西(左) 3=北(上)。rotate=true 时随 e.dir 顺时针旋转（仅方形占格）。
+// 固定朝向的建筑（锅炉/换热器/蒸汽机/储液罐/喷火炮塔等）保持基础朝向，避免旋转后与现有绘制不一致。
+export const FLUID_PORT_CONFIG = {
+  pipe: {
+    boxes: ['main'],
+    ports: [
+      { tile: [0, 0], side: 0, mode: 'both', box: 'main' },
+      { tile: [0, 0], side: 1, mode: 'both', box: 'main' },
+      { tile: [0, 0], side: 2, mode: 'both', box: 'main' },
+      { tile: [0, 0], side: 3, mode: 'both', box: 'main' }
+    ]
+  },
+  'pipe-to-ground': { boxes: ['main'], dynamic: 'pipe-ground', ports: [] },
+  'storage-tank': {
+    boxes: ['main'],
+    ports: [
+      { tile: [0, 0], side: 3, mode: 'both', box: 'main' },
+      { tile: [0, 0], side: 2, mode: 'both', box: 'main' },
+      { tile: [2, 2], side: 0, mode: 'both', box: 'main' },
+      { tile: [2, 2], side: 1, mode: 'both', box: 'main' }
+    ]
+  },
+  pump: {
+    boxes: ['in', 'out'], rotate: true,
+    ports: [
+      { tile: [0, 0], side: 2, mode: 'in', box: 'in' },
+      { tile: [0, 0], side: 0, mode: 'out', box: 'out' }
+    ]
+  },
+  boiler: {
+    boxes: ['in', 'out'],
+    // 原版 3×2：左右两侧进水，顶部出蒸汽；本作 2×3 占格下取两侧中间行和顶部右列
+    ports: [
+      { tile: [0, 1], side: 2, mode: 'in', box: 'in' },
+      { tile: [1, 1], side: 0, mode: 'in', box: 'in' },
+      { tile: [1, 0], side: 3, mode: 'out', box: 'out' }
+    ]
+  },
+  'heat-exchanger': {
+    boxes: ['in', 'out'],
+    // 原版 3×2：左右两侧进水，顶部出蒸汽；热接口只在下边中心
+    ports: [
+      { tile: [0, 1], side: 2, mode: 'in', box: 'in' },
+      { tile: [2, 1], side: 0, mode: 'in', box: 'in' },
+      { tile: [1, 0], side: 3, mode: 'out', box: 'out' }
+    ]
+  },
+  'steam-engine': {
+    boxes: ['in'],
+    // 3×5：上下两端中心各 1 个蒸汽口，只能进不能出
+    ports: [
+      { tile: [1, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [1, 4], side: 1, mode: 'in', box: 'in' }
+    ]
+  },
+  'steam-turbine': {
+    boxes: ['in'],
+    ports: [
+      { tile: [1, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [1, 4], side: 1, mode: 'in', box: 'in' }
+    ]
+  },
+  pumpjack: {
+    boxes: ['out'], rotate: true,
+    // 3×3：只有正前方 1 个原油出口，随朝向旋转（出口格在占格边界上）
+    ports: [{ tile: [2, 1], side: 0, mode: 'out', box: 'out' }]
+  },
+  'offshore-pump': {
+    boxes: ['out'], rotate: true,
+    // 1×1：基础朝向的出水口在美术出水嘴方向（北），随朝向旋转
+    ports: [{ tile: [0, 0], side: 3, mode: 'out', box: 'out' }]
+  },
+  'electric-mining-drill': {
+    boxes: ['in'], rotate: true,
+    // 3×3：正前方（基础朝东）没有硫酸口，西/北/南三面边界中心格各 1 个
+    ports: [
+      { tile: [0, 1], side: 2, mode: 'in', box: 'in' },
+      { tile: [1, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [1, 2], side: 1, mode: 'in', box: 'in' }
+    ]
+  },
+  'oil-refinery': {
+    boxes: ['in', 'out'], rotate: true,
+    // 5×5：底边 2 个进料口（第 2、4 列），顶边 3 个出料口（第 1、3、5 列）
+    ports: [
+      { tile: [1, 4], side: 1, mode: 'in', box: 'in' },
+      { tile: [3, 4], side: 1, mode: 'in', box: 'in' },
+      { tile: [0, 0], side: 3, mode: 'out', box: 'out' },
+      { tile: [2, 0], side: 3, mode: 'out', box: 'out' },
+      { tile: [4, 0], side: 3, mode: 'out', box: 'out' }
+    ]
+  },
+  'chemical-plant': {
+    boxes: ['in', 'out'], rotate: true,
+    // 3×3：顶边左右两角进料，底边左右两角出料
+    ports: [
+      { tile: [0, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [2, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [0, 2], side: 1, mode: 'out', box: 'out' },
+      { tile: [2, 2], side: 1, mode: 'out', box: 'out' }
+    ]
+  },
+  'assembling-machine-2': {
+    boxes: ['in', 'out'], rotate: true, fluidRecipeOnly: true,
+    // 3×3：顶边中心进液、底边中心出液，仅流体配方启用
+    ports: [
+      { tile: [1, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [1, 2], side: 1, mode: 'out', box: 'out' }
+    ]
+  },
+  'assembling-machine-3': {
+    boxes: ['in', 'out'], rotate: true, fluidRecipeOnly: true,
+    ports: [
+      { tile: [1, 0], side: 3, mode: 'in', box: 'in' },
+      { tile: [1, 2], side: 1, mode: 'out', box: 'out' }
+    ]
+  },
+  'flamethrower-turret': {
+    boxes: ['in'],
+    // 2×2 适配占格：背侧（南边）两格各 1 个燃料入口
+    ports: [
+      { tile: [0, 1], side: 1, mode: 'in', box: 'in' },
+      { tile: [1, 1], side: 1, mode: 'in', box: 'in' }
+    ]
+  }
+};
+for (const [id, cfg] of Object.entries(FLUID_PORT_CONFIG)) {
+  if (BUILDINGS[id]) BUILDINGS[id].fluidBoxes = cfg.boxes;
+}
+
+function recipeHasFluid(e) {
+  const r = e?.recipe ? RECIPES[e.recipe] : null;
+  if (!r) return false;
+  return [...(r.ingredients || []), ...(r.results || [])].some(g => g && ITEMS[g.item]?.fluid);
+}
+
+function rotateGridTile(x, y, side, n, rot) {
+  let tx = x, ty = y, sd = side;
+  for (let k = 0; k < rot; k++) {
+    const nx = n - 1 - ty, ny = tx;
+    tx = nx; ty = ny; sd = (sd + 1) % 4;
+  }
+  return { tx, ty, side: sd };
+}
+
+export function buildingFluidPorts(e, state = null) {
+  const type = typeof e === 'string' ? e : e?.type;
+  const cfg = FLUID_PORT_CONFIG[type];
+  if (!cfg || !e || typeof e === 'string') return [];
+  if (e.ghost) return [];
+  if (cfg.fluidRecipeOnly && !recipeHasFluid(e)) return [];
+  if (cfg.dynamic === 'pipe-ground') {
+    const dir = ((Number(e.dir) || 0) % 4 + 4) % 4;
+    const pair = e.pairId && state?.entities ? state.entities[e.pairId] : null;
+    let openSide = opposite(dir);
+    if (pair && !pair.ghost) {
+      const dx = pair.x - e.x, dy = pair.y - e.y;
+      const tunnelDir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+      openSide = opposite(tunnelDir); // 无论入口还是出口，开口都背向地下隧道段
+    }
+    return [{ x: e.x, y: e.y, side: openSide, mode: 'both', box: 'main' }];
+  }
+  const def = BUILDINGS[type];
+  const w = Math.max(1, Number(def?.w) || 1), h = Math.max(1, Number(def?.h) || 1);
+  const canRotate = !!cfg.rotate && w === h;
+  const rot = canRotate ? (((Number(e.dir) || 0) % 4 + 4) % 4) : 0;
+  return cfg.ports.map(p => {
+    let tx = p.tile[0], ty = p.tile[1], side = p.side;
+    if (rot) ({ tx, ty, side } = rotateGridTile(tx, ty, side, w, rot));
+    return { x: e.x + tx, y: e.y + ty, side, mode: p.mode, box: p.box };
+  });
+}
+
+// 热接口：热管四向、核反应堆四边各 3 个、换热器只认底部中心 1 个
+export const HEAT_PORT_CONFIG = {
+  'heat-pipe': {
+    ports: [
+      { tile: [0, 0], side: 0, mode: 'both' }, { tile: [0, 0], side: 1, mode: 'both' },
+      { tile: [0, 0], side: 2, mode: 'both' }, { tile: [0, 0], side: 3, mode: 'both' }
+    ]
+  },
+  'nuclear-reactor': {
+    ports: [
+      ...[1, 2, 3].map(x => ({ tile: [x, 0], side: 3, mode: 'both' })),
+      ...[1, 2, 3].map(x => ({ tile: [x, 4], side: 1, mode: 'both' })),
+      ...[1, 2, 3].map(y => ({ tile: [0, y], side: 2, mode: 'both' })),
+      ...[1, 2, 3].map(y => ({ tile: [4, y], side: 0, mode: 'both' }))
+    ]
+  },
+  'heat-exchanger': {
+    ports: [{ tile: [1, 1], side: 1, mode: 'in' }]
+  }
+};
+
+export function buildingHeatPorts(e) {
+  if (!e || e.ghost) return [];
+  const cfg = HEAT_PORT_CONFIG[e.type];
+  if (!cfg) return [];
+  return cfg.ports.map(p => ({ x: e.x + p.tile[0], y: e.y + p.tile[1], side: p.side, mode: p.mode }));
+}
+
+export function portModesConnect(a, b) {
+  if (!a || !b) return false;
+  const aOut = a.mode === 'out' || a.mode === 'both', aIn = a.mode === 'in' || a.mode === 'both';
+  const bOut = b.mode === 'out' || b.mode === 'both', bIn = b.mode === 'in' || b.mode === 'both';
+  return (aOut && bIn) || (bOut && aIn);
+}
+
+// 两个网格端口是否在同一条公共边上相对（a 朝外跨一格正好到 b 所在格，且 b 朝回 a）
+export function portsFaceEachOther(pa, pb) {
+  if (!pa || !pb) return false;
+  const d = DIRS[pa.side];
+  return pa.x + d.dx === pb.x && pa.y + d.dy === pb.y && pb.side === opposite(pa.side);
+}
+
+export function fluidPortsConnect(pa, pb) {
+  return portsFaceEachOther(pa, pb) && portModesConnect(pa, pb);
+}
+export function heatPortsConnect(pa, pb) {
+  return portsFaceEachOther(pa, pb) && portModesConnect(pa, pb);
+}
+
 // 原版 Alt 模式风格的输入/输出口提示：只给真正有物品/流体端口的工作方块配置，
 // 传送带、机械臂、电线杆、墙、箱子、炮塔等不给箭头。方向以建筑自身朝向为基准：
 // front=正前方输出口，back/left/right=其余输入面。

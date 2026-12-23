@@ -1,7 +1,8 @@
 // 星核工厂 —— 共享模拟核心（服务端权威运行，浏览器只渲染与发指令）
 import {
   TILE, WORLD_W, WORLD_H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS,
-  START_RECIPES, MAP_PRESETS, TASKS, opposite, rightOf, leftOf, FLUID_COLORS, MODULES
+  START_RECIPES, MAP_PRESETS, TASKS, opposite, rightOf, leftOf, FLUID_COLORS, MODULES,
+  FLUID_PORT_CONFIG, buildingFluidPorts, buildingHeatPorts, fluidPortsConnect, heatPortsConnect
 } from './data.js';
 import {
   EQUIPMENT, EQUIPMENT_IDS, ARMOR_GRID, VEHICLE_GRID, ensureEquipGrid, equipFindSpot, equipAdd, equipRemove, equipmentStats
@@ -1410,7 +1411,7 @@ export function initEntityState(state, e, opts = {}) {
     e.progress = e.progress || 0; e.out = e.out || {}; e.working = false; e.sat = 1;
     if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
   }
-  if (def.fluid) e.fluids = e.fluids || {};
+  if (def.fluid) { e.fluids = e.fluids || {}; ensureFluidBoxes(e); }
   if (def.burner && !def.machine && !def.miner) { e.fuel = e.fuel || 0; e.fuelMax = e.fuelMax || def.burner.usage * 20; }
   if (def.boiler) { e.working = false; e.sat = 1; }
   if (def.steamEngine) { e.produced = 0; e.sat = 1; }
@@ -2013,56 +2014,161 @@ function updateCraftQueue(state, p, dt, events) {
   }
 }
 
-// ── 流体网络 ────────────────────────────────────────────────
-export function fluidCap(e) { return BUILDINGS[e.type]?.fluid?.cap ?? 0; }
+// ── 流体网络（固定接口 + 分箱存储）────────────────────────────
+// 参照原版：管道/储液罐是一个连通箱体；锅炉、换热器、泵、炼油厂、化工厂、
+// 流体组装机等把输入箱和输出箱分开，不会让水侧和蒸汽侧穿过设备连成一张网。
+export function fluidCap(e) { return BUILDINGS[e?.type]?.fluid?.cap ?? 0; }
 export function fluidAmountOf(e, type) { return e.fluids?.[type] || 0; }
-export function fluidNetwork(state, start) {
-  const list = [], seen = new Set();
-  if (!start || start.ghost || !BUILDINGS[start.type]?.fluid || !fluidCap(start)) return list;
-  const q = [start]; seen.add(start.id);
+export function fluidBoxIds(e) {
+  const cfg = FLUID_PORT_CONFIG[e?.type];
+  return cfg?.boxes?.length ? cfg.boxes : ['main'];
+}
+export function fluidBoxStore(e, box = 'main', create = false) {
+  if (!e) return null;
+  if (fluidBoxIds(e).length <= 1) {
+    if (!e.fluids && create) e.fluids = {};
+    return e.fluids || null;
+  }
+  if (!e.fluidBoxes && create) e.fluidBoxes = {};
+  if (create && e.fluidBoxes && !e.fluidBoxes[box]) e.fluidBoxes[box] = {};
+  return e.fluidBoxes?.[box] || null;
+}
+function recipeFluidRole(e, type) {
+  const r = e?.recipe ? RECIPES[e.recipe] : null;
+  if (!r) return null;
+  if ((r.ingredients || []).some(g => g.item === type)) return 'in';
+  if ((r.results || []).some(g => g.item === type)) return 'out';
+  return null;
+}
+function defaultFluidBox(e, type, op = 'query') {
+  const cfg = FLUID_PORT_CONFIG[e?.type];
+  if (!cfg) return 'main';
+  const boxes = cfg.boxes || ['main'];
+  if (boxes.length <= 1) return boxes[0] || 'main';
+  if (e.type === 'boiler' || e.type === 'heat-exchanger') {
+    if (type === 'steam') return 'out';
+    if (type === 'water') return 'in';
+    return op === 'add' || op === 'room' ? 'out' : 'in';
+  }
+  if (e.type === 'steam-engine' || e.type === 'steam-turbine') return 'in';
+  if (e.type === 'pump') return op === 'add' || op === 'room' ? 'out' : 'in';
+  if (e.type === 'pumpjack' || e.type === 'offshore-pump') return 'out';
+  if (e.type === 'electric-mining-drill' || e.type === 'flamethrower-turret') return 'in';
+  const role = type ? recipeFluidRole(e, type) : null;
+  if (role) return role;
+  return op === 'add' || op === 'room' ? 'out' : 'in';
+}
+export function ensureFluidBoxes(e) {
+  if (!e || !BUILDINGS[e.type]?.fluid) return;
+  const cfg = FLUID_PORT_CONFIG[e.type];
+  if (!cfg) { e.fluids = e.fluids || {}; return; }
+  const boxes = cfg.boxes || ['main'];
+  if (boxes.length <= 1) { e.fluids = e.fluids || {}; return; }
+  if (!e.fluidBoxes) e.fluidBoxes = {};
+  for (const b of boxes) if (!e.fluidBoxes[b]) e.fluidBoxes[b] = {};
+  if (e.fluids && Object.keys(e.fluids).length) {
+    // 旧存档迁移：按建筑当前配方或设备性质，把旧单箱流体分到输入/输出箱
+    for (const [k, v] of Object.entries(e.fluids)) {
+      if (!(v > 0)) continue;
+      let b = defaultFluidBox(e, k, 'query');
+      if (!boxes.includes(b)) b = boxes[0];
+      e.fluidBoxes[b][k] = (e.fluidBoxes[b][k] || 0) + v;
+    }
+    e.fluids = {};
+  }
+}
+function fluidNodeKey(id, box) { return id + ':' + box; }
+export function fluidNetworkNodes(state, start, boxId = null) {
+  const nodes = [], seen = new Set();
+  if (!start || start.ghost || !BUILDINGS[start.type]?.fluid || !fluidCap(start)) return nodes;
+  ensureFluidBoxes(start);
+  const boxes = fluidBoxIds(start);
+  let startBox = boxId || (boxes.length > 1 ? defaultFluidBox(start, null, 'query') : boxes[0]);
+  if (!boxes.includes(startBox)) startBox = boxes[0];
+  const q = [{ e: start, box: startBox }];
+  seen.add(fluidNodeKey(start.id, startBox));
   while (q.length) {
-    const cur = q.shift(); list.push(cur);
-    const edges = entityAdjacentTiles(cur).map(t => entityAt(state, t.x, t.y));
-    if (BUILDINGS[cur.type]?.pipeGround && cur.pairId) edges.push(state.entities[cur.pairId]);
-    for (const n of edges) {
-      if (n && !n.ghost && n.id !== start.id && !seen.has(n.id) && fluidCap(n) > 0 && BUILDINGS[n.type]?.fluid && (n.role !== 'exit' || BUILDINGS[cur.type]?.pipeGround || true)) {
-        // 地下管道对的另一端可以跳过中间距离；普通管道只连相邻流体设备
-        seen.add(n.id); q.push(n);
+    const cur = q.shift(); nodes.push(cur);
+    const ports = buildingFluidPorts(cur.e, state).filter(p => p.box === cur.box);
+    for (const p of ports) {
+      const d = DIRS[p.side];
+      const nx = p.x + d.dx, ny = p.y + d.dy;
+      if (!inMap(nx, ny)) continue;
+      const nb = entityAt(state, nx, ny);
+      if (!nb || nb.ghost || nb.id === cur.e.id || !BUILDINGS[nb.type]?.fluid || !fluidCap(nb)) continue;
+      ensureFluidBoxes(nb);
+      for (const np of buildingFluidPorts(nb, state)) {
+        if (!fluidPortsConnect(p, np)) continue;
+        const key = fluidNodeKey(nb.id, np.box);
+        if (seen.has(key)) continue;
+        seen.add(key); q.push({ e: nb, box: np.box });
+      }
+    }
+    // 地下管道两端内部直接连通，可跨越中间距离
+    if (cur.box === 'main' && BUILDINGS[cur.e.type]?.pipeGround && cur.e.pairId) {
+      const pair = state.entities?.[cur.e.pairId];
+      if (pair && !pair.ghost && BUILDINGS[pair.type]?.fluid && fluidCap(pair)) {
+        ensureFluidBoxes(pair);
+        const key = fluidNodeKey(pair.id, 'main');
+        if (!seen.has(key)) { seen.add(key); q.push({ e: pair, box: 'main' }); }
       }
     }
   }
-  return list;
+  return nodes;
 }
-export function fluidNetworkAmount(state, start, type) {
+export function fluidNetwork(state, start, boxId = null) {
+  const out = [], seen = new Set();
+  for (const n of fluidNetworkNodes(state, start, boxId)) {
+    if (seen.has(n.e.id)) continue;
+    seen.add(n.e.id); out.push(n.e);
+  }
+  return out;
+}
+export function fluidNetworkAmount(state, start, type, boxId = null) {
+  const boxes = fluidBoxIds(start);
+  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'query') : boxes[0]);
   let s = 0;
-  for (const e of fluidNetwork(state, start)) s += e.fluids?.[type] || 0;
+  for (const n of fluidNetworkNodes(state, start, box)) s += fluidBoxStore(n.e, n.box)?.[type] || 0;
   return s;
 }
-export function fluidNetworkRoom(state, start, type) {
+export function fluidNetworkRoom(state, start, type, boxId = null) {
+  const boxes = fluidBoxIds(start);
+  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'room') : boxes[0]);
   let s = 0;
-  for (const e of fluidNetwork(state, start)) s += Math.max(0, fluidCap(e) - (e.fluids?.[type] || 0));
+  for (const n of fluidNetworkNodes(state, start, box)) {
+    const store = fluidBoxStore(n.e, n.box) || {};
+    let total = 0; for (const v of Object.values(store)) total += v;
+    s += Math.max(0, fluidCap(n.e) - total);
+  }
   return s;
 }
-export function fluidNetworkAdd(state, start, type, amount) {
+export function fluidNetworkAdd(state, start, type, amount, boxId = null) {
+  const boxes = fluidBoxIds(start);
+  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'add') : boxes[0]);
   let left = amount;
-  const net = fluidNetwork(state, start);
-  for (const e of net) {
-    const cap = fluidCap(e), cur = e.fluids?.[type] || 0, room = cap - cur;
+  const net = fluidNetworkNodes(state, start, box);
+  for (const n of net) {
+    const store = fluidBoxStore(n.e, n.box, true); if (!store) continue;
+    let total = 0; for (const v of Object.values(store)) total += v;
+    const cap = fluidCap(n.e), room = cap - total;
     if (room <= 0) continue;
-    const take = Math.min(room, left);
-    e.fluids = e.fluids || {}; e.fluids[type] = cur + take; left -= take;
+    const take = Math.min(room, left), cur = store[type] || 0;
+    store[type] = cur + take; left -= take;
     if (left <= 1e-9) break;
   }
   return amount - left;
 }
-export function fluidNetworkTake(state, start, type, amount) {
+export function fluidNetworkTake(state, start, type, amount, boxId = null) {
+  const boxes = fluidBoxIds(start);
+  const box = boxId || (boxes.length > 1 ? defaultFluidBox(start, type, 'query') : boxes[0]);
   let left = amount;
-  const net = fluidNetwork(state, start);
-  for (const e of net) {
-    const cur = e.fluids?.[type] || 0;
+  const net = fluidNetworkNodes(state, start, box);
+  for (const n of net) {
+    const store = fluidBoxStore(n.e, n.box); if (!store) continue;
+    const cur = store[type] || 0;
     if (cur <= 0) continue;
     const take = Math.min(cur, left);
-    e.fluids[type] = cur - take; if (e.fluids[type] <= 1e-9) delete e.fluids[type];
+    store[type] = cur - take; if (store[type] <= 1e-9) delete store[type];
     left -= take;
     if (left <= 1e-9) break;
   }
@@ -2522,7 +2628,7 @@ function updatePower(state, dt, events) {
       const se = BUILDINGS[e.type].steamEngine || {};
       e.powerCap = se.power || 900000;
       e.steamRate = se.steam || 30;
-      e.cap = fluidNetworkAmount(state, e, 'steam') > 0.05 ? e.powerCap : 0;
+      e.cap = fluidNetworkAmount(state, e, 'steam', 'in') > 0.05 ? e.powerCap : 0;
       e.produced = 0;
     }
     let demand = 0;
@@ -2561,12 +2667,54 @@ function updatePower(state, dt, events) {
     for (const a of net.acc) if (a.charge === undefined) a.charge = 0;
     // 蒸汽机消耗蒸汽
     for (const e of net.steam) {
-      if (e.produced > 0) fluidNetworkTake(state, e, 'steam', (e.produced / (e.powerCap || 900000)) * (e.steamRate || 30) * dt);
+      if (e.produced > 0) fluidNetworkTake(state, e, 'steam', (e.produced / (e.powerCap || 900000)) * (e.steamRate || 30) * dt, 'in');
     }
   }
   // 不在任何电网里的设备
   for (const e of consumers) if (e._net == null) e.sat = 0;
   for (const p of poles) p.sat = 1;
+}
+// 泵：把输入口一侧管网里的流体泵到输出口一侧管网（官方 1200 流体/秒），单向运送
+function updatePumps(state, dt) {
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || e.type !== 'pump') continue;
+    if ((e.sat ?? 0) <= 0.02) { e.working = false; continue; }
+    const inNodes = fluidNetworkNodes(state, e, 'in');
+    const outNodes = fluidNetworkNodes(state, e, 'out');
+    // 输出侧已有流体时，只允许继续输送同一种流体，避免不同液体混在一起
+    const outTypes = new Set();
+    for (const n of outNodes) {
+      const st = fluidBoxStore(n.e, n.box);
+      if (!st) continue;
+      for (const [k, v] of Object.entries(st)) if (v > 0.0001) outTypes.add(k);
+    }
+    if (outTypes.size > 1) { e.working = false; continue; }
+    const onlyType = outTypes.size === 1 ? [...outTypes][0] : null;
+    const totals = new Map();
+    for (const n of inNodes) {
+      const st = fluidBoxStore(n.e, n.box);
+      if (!st) continue;
+      for (const [k, v] of Object.entries(st)) if (v > 1e-9) totals.set(k, (totals.get(k) || 0) + v);
+    }
+    let pick = null, best = 0;
+    for (const [k, v] of totals) {
+      if (onlyType && k !== onlyType) continue;
+      if (v > best) { best = v; pick = k; }
+    }
+    if (!pick) { e.working = false; continue; }
+    let room = 0;
+    for (const n of outNodes) {
+      const st = fluidBoxStore(n.e, n.box) || {};
+      let total = 0; for (const v of Object.values(st)) total += v;
+      room += Math.max(0, fluidCap(n.e) - total);
+    }
+    const move = Math.min(best, room, 1200 * dt);
+    if (move <= 1e-9) { e.working = false; continue; }
+    const taken = fluidNetworkTake(state, e, pick, move, 'in');
+    const added = fluidNetworkAdd(state, e, pick, taken, 'out');
+    e.working = added > 0;
+  }
 }
 function BUILDDINGS_usage(e) {
   const def = BUILDINGS[e.type];
@@ -2635,21 +2783,21 @@ const entityWantsPowerCache = new Map();
 function hasCraftIngredients(state, e, r) {
   for (const g of r.ingredients) {
     if (ITEMS[g.item]?.fluid) {
-      if (fluidNetworkAmount(state, e, g.item) < g.count - 1e-6) return false;
+      if (fluidNetworkAmount(state, e, g.item, 'in') < g.count - 1e-6) return false;
     } else if ((e.inv[g.item] || 0) < g.count) return false;
   }
   return true;
 }
 function consumeCraftIngredients(state, e, r) {
   for (const g of r.ingredients) {
-    if (ITEMS[g.item]?.fluid) fluidNetworkTake(state, e, g.item, g.count);
+    if (ITEMS[g.item]?.fluid) fluidNetworkTake(state, e, g.item, g.count, 'in');
     else invRemove(e.inv, g.item, g.count);
   }
 }
 function canOutputRecipe(state, e, r) {
   for (const g of r.results) {
     if (ITEMS[g.item]?.fluid) {
-      if (fluidNetworkRoom(state, e, g.item) < g.count - 1e-6) return false;
+      if (fluidNetworkRoom(state, e, g.item, 'out') < g.count - 1e-6) return false;
     }
   }
   return true;
@@ -2658,7 +2806,7 @@ function produceRecipeResults(state, e, r, events, player, prodBonus = 0) {
   for (const g of r.results) {
     if (g.chance !== undefined && g.chance < 1 && nextRand(state) > g.chance) continue;
     if (ITEMS[g.item]?.fluid) {
-      fluidNetworkAdd(state, e, g.item, g.count);
+      fluidNetworkAdd(state, e, g.item, g.count, 'out');
       recordCraft(state, g.item, g.count, events);
     } else if (BUILDINGS[e.type]?.rocketSilo && g.item === 'rocket-part') {
       e.parts = (e.parts || 0) + g.count;
@@ -2725,23 +2873,31 @@ function updateBoiler(state, e, dt, events) {
   if (!def.boiler) return;
   // 官方 2.0.77：1.8MW 锅炉把 60 水/秒加热成 60 蒸汽/秒，可供 2 台 30 蒸汽/秒的蒸汽机
   const waterNeed = 60 * dt, steamOut = 60 * dt;
-  if (fluidNetworkAmount(state, e, 'water') < waterNeed) { e.working = false; return; }
-  if (fluidNetworkRoom(state, e, 'steam') < steamOut) { e.working = false; return; }
+  if (fluidNetworkAmount(state, e, 'water', 'in') < waterNeed) { e.working = false; return; }
+  if (fluidNetworkRoom(state, e, 'steam', 'out') < steamOut) { e.working = false; return; }
   if ((e.fuel || 0) <= 0) { e.working = false; return; }
   if (!burnFuel(e, dt)) { e.working = false; return; }
-  fluidNetworkTake(state, e, 'water', waterNeed);
-  fluidNetworkAdd(state, e, 'steam', steamOut);
+  fluidNetworkTake(state, e, 'water', waterNeed, 'in');
+  fluidNetworkAdd(state, e, 'steam', steamOut, 'out');
   e.working = true;
 }
 function reactorActive(r) {
   if (!r || r.ghost || !BUILDINGS[r.type]?.reactor) return false;
   return r.working === true || r.burnLeft > 0 || (r.inv?.['uranium-fuel-cell'] || 0) > 0;
 }
+function heatPortsLinked(a, b) {
+  const pa = buildingHeatPorts(a), pb = buildingHeatPorts(b);
+  if (!pa.length || !pb.length) return false;
+  for (const p of pa) for (const q of pb) if (heatPortsConnect(p, q)) return true;
+  return false;
+}
 function reactorNeighborCount(state, r) {
-  let n = 0;
-  for (const d of DIRS) {
-    const o = entityAt(state, r.x + d.dx, r.y + d.dy);
-    if (reactorActive(o)) n++;
+  let n = 0; const seen = new Set();
+  for (const p of buildingHeatPorts(r)) {
+    const d = DIRS[p.side];
+    const o = entityAt(state, p.x + d.dx, p.y + d.dy);
+    if (!o || o.ghost || o.id === r.id || seen.has(o.id) || !BUILDINGS[o.type]?.reactor || !reactorActive(o)) continue;
+    if (heatPortsLinked(r, o)) { seen.add(o.id); n++; }
   }
   return n;
 }
@@ -2784,14 +2940,16 @@ function updateHeatExchangers(state, dt, events) {
   const heatedExch = new Set();
   for (const start of nodes) {
     if (visited.has(start.id)) continue;
-    // 先找同一个热管/反应堆连通分量
+    // 先找同一个热网连通分量：只沿热接口（热管四向、反应堆四边、换热器底边中心）连通
     const comp = [], queue = [start];
     visited.add(start.id);
     while (queue.length) {
       const cur = queue.shift(); comp.push(cur);
-      for (const t of entityAdjacentTiles(cur)) {
-        const n = entityAt(state, t.x, t.y);
+      for (const p of buildingHeatPorts(cur)) {
+        const d = DIRS[p.side];
+        const n = entityAt(state, p.x + d.dx, p.y + d.dy);
         if (!n || !nodeIds.has(n.id) || visited.has(n.id)) continue;
+        if (!heatPortsLinked(cur, n)) continue;
         visited.add(n.id); queue.push(n);
       }
     }
@@ -2800,24 +2958,22 @@ function updateHeatExchangers(state, dt, events) {
     let totalMW = 0;
     for (const r of activeReactors) {
       const rd = BUILDINGS[r.type].reactor;
-      let adj = 0; const adjIds = new Set();
-      for (const t of entityAdjacentTiles(r)) {
-        const n = entityAt(state, t.x, t.y);
-        if (n && !n.ghost && n.id !== r.id && BUILDINGS[n.type]?.reactor && n.working && !adjIds.has(n.id)) { adjIds.add(n.id); adj++; }
-      }
+      const adj = reactorNeighborCount(state, r);
       r.neighborCount = adj;
       r.powerMW = (rd.powerMW || 40) * (1 + adj * (rd.neighborBonus ?? 1));
       totalMW += r.powerMW;
     }
     const slots = Math.floor(totalMW / 10 + 1e-6);
     if (slots <= 0) continue;
-    // 收集紧贴热网（反应堆或热管）的换热器，按总热量配额分配
+    // 收集热接口紧贴热网的换热器（只认换热器底边中心热口），按总热量配额分配
     const candidates = [];
     const seenEx = new Set();
     for (const cur of comp) {
-      for (const t of entityAdjacentTiles(cur)) {
-        const n = entityAt(state, t.x, t.y);
-        if (!n || n.ghost || !exchIds.has(n.id) || heatedExch.has(n.id) || seenEx.has(n.id)) continue;
+      for (const p of buildingHeatPorts(cur)) {
+        const d = DIRS[p.side];
+        const n = entityAt(state, p.x + d.dx, p.y + d.dy);
+        if (!n || !exchIds.has(n.id) || heatedExch.has(n.id) || seenEx.has(n.id)) continue;
+        if (!heatPortsLinked(n, cur)) continue;
         seenEx.add(n.id); candidates.push(n);
       }
     }
@@ -2832,10 +2988,10 @@ function updateHeatExchangers(state, dt, events) {
     if (!ex._heat) continue;
     const rate = BUILDINGS[ex.type]?.heatExchanger?.water || 103.09278;
     const waterNeed = rate * dt, steamOut = rate * dt;
-    if (fluidNetworkAmount(state, ex, 'water') < waterNeed - 1e-9) { ex.working = false; continue; }
-    if (fluidNetworkRoom(state, ex, 'steam') < steamOut - 1e-9) { ex.working = false; continue; }
-    fluidNetworkTake(state, ex, 'water', waterNeed);
-    fluidNetworkAdd(state, ex, 'steam', steamOut);
+    if (fluidNetworkAmount(state, ex, 'water', 'in') < waterNeed - 1e-9) { ex.working = false; continue; }
+    if (fluidNetworkRoom(state, ex, 'steam', 'out') < steamOut - 1e-9) { ex.working = false; continue; }
+    fluidNetworkTake(state, ex, 'water', waterNeed, 'in');
+    fluidNetworkAdd(state, ex, 'steam', steamOut, 'out');
     ex.working = true;
   }
 }
@@ -2862,7 +3018,7 @@ function updatePumpjack(state, e, dt, events) {
     // 官方：每开采 300 原油，丰度下降 1%，最低不低于 20%；100% 丰度对应 10 原油/秒。
     const yieldPct = Math.max(0.2, initial - 0.01 * Math.floor(extracted / 300));
     const rate = 10 * yieldPct * (e.sat ?? 1) * mods.speed;
-    const room = fluidNetworkRoom(state, e, 'crude-oil');
+    const room = fluidNetworkRoom(state, e, 'crude-oil', 'out');
     const baseAdd = Math.min(room, dt * rate);
     if (baseAdd > 0) {
       let out = baseAdd;
@@ -2872,7 +3028,7 @@ function updatePumpjack(state, e, dt, events) {
         out += Math.floor(bonus) + (nextRand(state) < (bonus - Math.floor(bonus)) ? 1 : 0);
         out = Math.min(out, room);
       }
-      fluidNetworkAdd(state, e, 'crude-oil', out);
+      fluidNetworkAdd(state, e, 'crude-oil', out, 'out');
       state.oilExtracted[key] = extracted + baseAdd;
       recordMined(state, 'crude-oil', out, events);
     }
@@ -2881,10 +3037,10 @@ function updatePumpjack(state, e, dt, events) {
     let adjWater = false;
     for (const t of entityAdjacentTiles(e)) if (inMap(t.x, t.y) && terrainAt(state, t.x, t.y) === 1) { adjWater = true; break; }
     if (!adjWater) { e.working = false; return; }
-    const room = fluidNetworkRoom(state, e, 'water');
+    const room = fluidNetworkRoom(state, e, 'water', 'out');
     // 官方 2.0.77：抽水速度 20 流体/tick = 1200 水/秒
     const add = Math.min(room, 1200 * dt);
-    if (add > 0) fluidNetworkAdd(state, e, 'water', add);
+    if (add > 0) fluidNetworkAdd(state, e, 'water', add, 'out');
     e.working = add > 0;
   }
 }
@@ -2910,7 +3066,7 @@ function minerOreTarget(state, e) {
     if (c.ore === 5) {
       if (def.burner || !def.electric) continue;
       if (!tech.flags['mining-with-fluid']) continue;
-      if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) continue;
+      if (fluidNetworkAmount(state, e, 'sulfuric-acid', 'in') < 1 - 1e-6) continue;
     }
     const key = y * W + x;
     if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && key < bestKey)) {
@@ -2958,8 +3114,8 @@ function updateMiner(state, e, dt, events, player) {
     const cur = minerOreTarget(state, e);
     if (!cur) break;
     if (cur.ore === 5) {
-      if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) break;
-      fluidNetworkTake(state, e, 'sulfuric-acid', 1);
+      if (fluidNetworkAmount(state, e, 'sulfuric-acid', 'in') < 1 - 1e-6) break;
+      fluidNetworkTake(state, e, 'sulfuric-acid', 1, 'in');
     }
     const item = oreItem(cur.ore);
     let extra = Math.floor(prodChance);
@@ -4532,6 +4688,7 @@ export function tickGame(state, dt, events) {
     if (BUILDINGS[e.type]?.boiler) updateBoiler(state, e, dt, events);
   }
   updatePower(state, dt, events);
+  updatePumps(state, dt);
   updateRepairStations(state, dt);
   for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost && BUILDINGS[e.type]?.reactor) updateReactor(state, e, dt, events); }
   updateHeatExchangers(state, dt, events);
@@ -6071,10 +6228,10 @@ function updateCombat(state, dt, events) {
       const fluidOpts = [['light-oil', 1.1], ['heavy-oil', 1.05], ['crude-oil', 1]];
       let picked = null;
       for (const [fl, mult] of fluidOpts) {
-        if (fluidNetworkAmount(state, e, fl) >= (t.fluidUse ?? 0.2) - 1e-9) { picked = { fl, mult }; break; }
+        if (fluidNetworkAmount(state, e, fl, 'in') >= (t.fluidUse ?? 0.2) - 1e-9) { picked = { fl, mult }; break; }
       }
       if (!picked) continue;
-      fluidNetworkTake(state, e, picked.fl, t.fluidUse ?? 0.2);
+      fluidNetworkTake(state, e, picked.fl, t.fluidUse ?? 0.2, 'in');
       e.cd = t.cooldown;
       const tx = target ? target.x : targetNest.x + 0.5, ty = target ? target.y : targetNest.y + 0.5;
       const dmg = (t.damage || 3) * picked.mult

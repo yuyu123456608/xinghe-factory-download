@@ -1,7 +1,8 @@
 // 星核工厂 —— 浏览器客户端入口：网络、输入、界面、检视面板与渲染循环
 import {
   TILE, WORLD_W as W, WORLD_H as H, DIRS, ITEMS, RECIPES, BUILDINGS, TECHS, START_RECIPES, MAP_PRESETS, TASKS,
-  opposite, rightOf, FLUID_COLORS, BUILD_TABS as DATA_BUILD_TABS, PLACE_ITEMS, MODULES
+  opposite, rightOf, FLUID_COLORS, BUILD_TABS as DATA_BUILD_TABS, PLACE_ITEMS, MODULES,
+  buildingFluidPorts
 } from '../shared/data.js';
 import { P2PTransport, readLocalSaveForShare, importSharedSaveData } from './p2p.js';
 import { sanitizeShareCode, isValidShareCode, uploadShareCode, downloadShareCode, describeShareError, validateSharePayload } from './share.js';
@@ -2010,14 +2011,38 @@ function fuelButtonsHTML(e, byId = false) {
   if (!fuels.length) return `<div class="muted small">背包里没有可燃燃料（煤炭、木材、固体燃料、火箭燃料）。</div>`;
   return `<div class="insp-btns fuel-btns">${fuels.map(([k, v]) => `<button class="btn sm" data-act="${byId ? 'refuel-id' : 'refuel'}" data-item="${k}">加${escapeHTML(ITEMS[k].name)} (${v})</button>`).join('')}</div>`;
 }
+const FLUID_SIDE_NAMES = ['东侧', '南侧', '西侧', '北侧'];
+function fluidPortsText(e) {
+  if (!BUILDINGS[e.type]?.fluid) return '';
+  const cfg = BUILDINGS[e.type].fluidBoxes;
+  const ports = buildingFluidPorts(e, G.state);
+  if (!ports.length) return cfg && cfg.length > 1 ? '当前配方不需要流体，接口已关闭' : '';
+  const groups = { in: {}, out: {}, both: {} };
+  for (const p of ports) {
+    const g = groups[p.mode === 'in' ? 'in' : p.mode === 'out' ? 'out' : 'both'];
+    const side = FLUID_SIDE_NAMES[p.side] || '';
+    g[side] = (g[side] || 0) + 1;
+  }
+  const fmt = obj => Object.entries(obj).map(([side, n]) => n > 1 ? `${side}${n}个` : side).join('、');
+  const parts = [];
+  if (Object.keys(groups.in).length) parts.push(`输入口：${fmt(groups.in)}`);
+  if (Object.keys(groups.out).length) parts.push(`输出口：${fmt(groups.out)}`);
+  if (Object.keys(groups.both).length) parts.push(`双向口：${fmt(groups.both)}`);
+  return parts.join('；');
+}
 function fluidHTML(e) {
   if (!BUILDINGS[e.type]?.fluid) return '';
-  const fs = Object.entries(e.fluids || {}).filter(([, v]) => v > 0.05);
-  if (!fs.length) return `<span class="muted small">无流体</span>`;
-  return fs.map(([k, v]) => {
+  const fs = {};
+  const add = obj => { for (const [k, v] of Object.entries(obj || {})) if (v > 0) fs[k] = (fs[k] || 0) + v; };
+  add(e.fluids);
+  if (e.fluidBoxes) for (const box of Object.values(e.fluidBoxes)) add(box);
+  const entries = Object.entries(fs).filter(([, v]) => v > 0.05);
+  const rows = entries.length ? entries.map(([k, v]) => {
     const col = FLUID_COLORS[k] || '#6aa7d8';
     return `<div class="insp-row"><span><span class="dot" style="background:${col};margin-right:5px"></span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>${v >= 100 ? fmtNum(v) : v.toFixed(1)}</b></div>`;
-  }).join('');
+  }).join('') : `<span class="muted small">无流体</span>`;
+  const portText = fluidPortsText(e);
+  return rows + (portText ? `<div class="muted small">固定接口：${escapeHTML(portText)}</div>` : '');
 }
 function progressHTML(val, color = '') {
   return `<div class="progress-line ${color}"><div style="width:${clamp(val, 0, 100)}%"></div></div>`;
@@ -2489,7 +2514,7 @@ function renderInspector() {
     html += circuitPresetHTML(e, def);
   } else if (def.pumpjack) {
     const ore = oreAtTile(e.x, e.y);
-    html += `<div class="insp-section"><div class="insp-row"><span>${e.type === 'offshore-pump' ? '湖水' : '油田'}</span><b>${e.type === 'offshore-pump' ? '紧邻湖水' : (ore.ore === 6 ? '原油油田' : '不在油田上')}</b></div>${def.electric ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : ''}<div class="insp-row"><span>产速</span><b>${e.type === 'offshore-pump' ? '1200 水/秒' : '1 原油/秒'}</b></div><div class="insp-section-title">管线存储</div>${fluidHTML(e)}<div class="muted small">把管道接到相邻的抽水机/抽油机、锅炉、炼油厂或化工厂，组成连通的流体网络。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>${e.type === 'offshore-pump' ? '湖水' : '油田'}</span><b>${e.type === 'offshore-pump' ? '紧邻湖水' : (ore.ore === 6 ? '原油油田' : '不在油田上')}</b></div>${def.electric ? `<div class="insp-row"><span>电力</span><b>${Math.round((e.sat ?? 0) * 100)}%</b></div>` : ''}<div class="insp-row"><span>产速</span><b>${e.type === 'offshore-pump' ? '1200 水/秒' : '1 原油/秒'}</b></div><div class="insp-section-title">管线存储</div>${fluidHTML(e)}<div class="muted small">抽水机/抽油机只在固定出口连通管道，各建筑的进液口、出液口位置固定，不会因为相邻就自动接通。</div></div>`;
   }
   // 核反应堆与换热器
   else if (def.reactor) {
@@ -2498,10 +2523,10 @@ function renderInspector() {
     const spent = e.out?.['depleted-uranium-fuel-cell'] || 0;
     const burnPct = clamp((e.burnLeft || 0) / (def.reactor.fuelBurn || 200) * 100, 0, 100);
     const remainText = e.burnLeft > 0 ? `燃烧中 · 余 ${Math.ceil(e.burnLeft)} 秒` : (fuel > 0 ? '待点火' : '缺少铀燃料棒');
-    html += `<div class="insp-section"><div class="insp-row"><span>燃料进度</span><b>${remainText}</b></div>${progressHTML(burnPct, 'blue')}<div class="insp-row"><span>输出热功率</span><b>${e.working ? `${e.powerMW || 40} 兆瓦（相邻运行反应堆 ${e.neighborCount || 0} 座）` : '0 兆瓦'}</b></div><div class="insp-row"><span>燃料槽</span><b>铀燃料棒 ×${fuel} · 乏燃料 ×${spent}</b></div><div class="muted small">单座反应堆 40 兆瓦，每个相邻的运行反应堆额外提供 +100% 热功率（最多可同时给 4 台换热器供热，邻接加成按每 10 兆瓦增加 1 台配额）。一根铀燃料棒在无邻接加成时燃烧 ${def.reactor.fuelBurn || 200} 秒，加成越高消耗越快。热管连接换热器，换热器消耗水产生蒸汽，再用管道连到蒸汽涡轮发电（单台 5.82 兆瓦，耗 60 蒸汽/秒）。</div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>燃料进度</span><b>${remainText}</b></div>${progressHTML(burnPct, 'blue')}<div class="insp-row"><span>输出热功率</span><b>${e.working ? `${e.powerMW || 40} 兆瓦（相邻运行反应堆 ${e.neighborCount || 0} 座）` : '0 兆瓦'}</b></div><div class="insp-row"><span>燃料槽</span><b>铀燃料棒 ×${fuel} · 乏燃料 ×${spent}</b></div><div class="muted small">单座反应堆 40 兆瓦，每个相邻的运行反应堆额外提供 +100% 热功率（最多可同时给 4 台换热器供热，邻接加成按每 10 兆瓦增加 1 台配额）。一根铀燃料棒在无邻接加成时燃烧 ${def.reactor.fuelBurn || 200} 秒，加成越高消耗越快。热管连接换热器（换热器只认底部中心热口），换热器消耗水产生蒸汽，再用管道连到蒸汽涡轮发电（单台 5.82 兆瓦，耗 60 蒸汽/秒）。</div>`;
     html += storageTransferHTML(e, '把铀燃料棒存入反应堆即可自动燃烧；乏燃料可取出。');
   } else if (def.heatExchanger) {
-    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>10 兆瓦 · 103.09 水/秒 → 103.09 蒸汽/秒（500°C）</b></div><div class="insp-row"><span>当前状态</span><b>${e.working ? '<span class="status-dot on"></span>正在换热' : '待机（需要相邻/热管连通的热反应堆并供给水）'}</b></div>${fluidHTML(e)}<div class="muted small">每台换热器消耗 10 兆瓦热功率；单座反应堆供 4 台，相邻反应堆每座再增加 4 台配额。换热器产生的蒸汽必须用管道送往蒸汽涡轮。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>效率</span><b>10 兆瓦 · 103.09 水/秒 → 103.09 蒸汽/秒（500°C）</b></div><div class="insp-row"><span>当前状态</span><b>${e.working ? '<span class="status-dot on"></span>正在换热' : '待机（需要相邻/热管连通的热反应堆并供给水）'}</b></div>${fluidHTML(e)}<div class="muted small">每台换热器消耗 10 兆瓦热功率；单座反应堆供 4 台，相邻反应堆每座再增加 4 台配额。换热器只从底部中心热口吸热，左右两侧进水、顶部出蒸汽，蒸汽必须用管道送往蒸汽涡轮。</div></div>`;
   } else if (def.vehicle) {
     const inThis = G.playerId && st.players?.[G.playerId]?.vehicleId === e.id;
     const vkind = def.vehicle.kind;
@@ -2514,17 +2539,17 @@ function renderInspector() {
   }
   // 流体与发电
   else if (def.boiler) {
-    html += `<div class="insp-section insp-boiler"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}</div>${storageTransferHTML(e)}${circuitPresetHTML(e, def)}`;
+    html += `<div class="insp-section insp-boiler"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}<div class="muted small">锅炉只从左右两侧进水口吸水、从顶部出汽口排出蒸汽；输入箱与输出箱彼此隔开，蒸汽不会倒灌回水管。</div></div>${storageTransferHTML(e)}${circuitPresetHTML(e, def)}`;
   } else if (def.steamEngine) {
     const se = def.steamEngine || { power: 900000, steam: 30 };
-    html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>${(se.power / 1e6).toFixed(2)} 兆瓦（耗蒸汽 ${se.steam}/秒）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">消耗蒸汽发电，必须通过电线杆并入电网。蒸汽来自锅炉（燃煤）或核反应堆经换热器产生的蒸汽。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>${(se.power / 1e6).toFixed(2)} 兆瓦（耗蒸汽 ${se.steam}/秒）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">蒸汽机只从南北两端的蒸汽口进汽（两端各 1 个，都可进汽），必须通过电线杆并入电网。蒸汽来自锅炉（燃煤）或核反应堆经换热器产生的蒸汽。</div></div>`;
   } else if (def.solar) {
     html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>60 千瓦（白天）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div><div class="muted small">夜晚出力降低；配合蓄电池组可以储存白天多余的电。</div></div>`;
   } else if (def.accumulator) {
     const pct = clamp((e.energy || 0) / (e.energyMax || 5e6) * 100, 0, 100);
     html += `<div class="insp-section"><div class="insp-row"><span>储电</span><b>${(e.energy / 1e6).toFixed(2)} / 5.00 兆焦</b></div>${progressHTML(pct, 'blue')}<div class="insp-row"><span>状态</span><b>${e.charge > 1 ? '充电 +' + Math.round(e.charge / 1000) + ' kW' : e.charge < -1 ? '放电 ' + Math.round(e.charge / 1000) + ' kW' : '待机'}</b></div></div>`;
   } else if (def.fluid && !def.turret) {
-    html += `<div class="insp-section">${fluidHTML(e)}<div class="muted small">相邻的流体设备自动连通。管道容量 200，储液罐容量 25000。</div></div>`;
+    html += `<div class="insp-section">${fluidHTML(e)}<div class="muted small">流体只在固定接口连通：管道与储液罐可双向进出，机器输入口与输出口彼此隔开。管道容量 200，储液罐容量 25000，抽水泵 1200 流体/秒。</div></div>`;
   }
   // 研究中心
   else if (def.lab) {
@@ -3863,11 +3888,11 @@ function renderHelpModal(body) {
       <li><b>传送带：</b>每条传送带分为上、下两条独立轨道，每轨每格最多 4 件、整格最多 8 件；采矿机和玩家手动投料会自动交替投放到两轨，机械臂固定投放到远离自身的一侧轨道（同向/反向时落在传送带右侧轨道），转弯时内外轨自动对应，地下带进出口保持原轨道。点击分流器可设置输出方向（前方/左侧/右侧，可多选）、优先出口、过滤物品及过滤物品去向。</li>
       <li><b>熔炼：</b>石炉默认配方是铁板，可在右侧面板改配方。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
       <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。向传送带投料时固定落在远离机械臂的一侧轨道；机械臂与传送带同向或反向时，落在传送带自身视角的右侧轨道。</li>
-      <li><b>电力：</b>抽水机（紧邻湖水）→ 管道 → 锅炉（烧燃料）→ 管道 → 蒸汽机 → 电线杆覆盖用电建筑。太阳能板白天发电，蓄电池组储电。</li>
+      <li><b>电力：</b>抽水机（紧邻湖水）→ 管道 → 锅炉（烧燃料）→ 蒸汽机 → 电线杆覆盖用电建筑。流体接口固定：抽水机/抽油机只从出口出液，锅炉左右两侧进水、顶部出汽，蒸汽机南北两端进汽，换热器只从底部中心热口吸热；相邻但接口没对准不会连通。太阳能板白天发电，蓄电池组储电。</li>
       <li><b>研究：</b>研究中心需要通电，机械臂把当前科技需要的科技包送进去。每 5 秒推进 5 秒进度。</li>
     </ul></div>
     <div class="help-card"><h4>高级系统</h4><ul>
-      <li><b>石油化工：</b>抽油机放在油田上，管道连到炼油厂；化工厂需要同时接入对应流体与原料。重油/轻油可裂化，石油气做塑料和硫磺。</li>
+      <li><b>石油化工：</b>抽油机放在油田上，只从正前方出口出原油；炼油厂底边 2 个口进料、顶边 3 个口出料，化工厂顶边 2 个口进料、底边 2 个口出料（组装机 2/3 型仅在流体配方时启用顶进底出接口）。重油/轻油可裂化，石油气做塑料和硫磺。</li>
       <li><b>铁路：</b>铺连续铁轨 → 铁轨旁放火车站 → 用“列车”物品点到铁轨上。列车加燃料后在所有车站间循环，停站 6 秒；机械臂可对准车头/货厢装卸。</li>
       <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
       <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
