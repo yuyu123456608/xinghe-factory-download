@@ -143,8 +143,16 @@ function noise(dur, gain = 0.08, when = 0, highpass = 800) {
   const g = ac.createGain(); g.gain.value = gain * G.soundVolume;
   src.connect(f); f.connect(g); g.connect(ac.destination); src.start(ac.currentTime + when);
 }
+const SOUND_THROTTLE = { insert: 70, click: 45, shoot: 40, laser: 45, flame: 55, splat: 45, spit: 45, explosion: 50 };
 function playSound(name) {
   if (!G.soundOn) return;
+  const lim = SOUND_THROTTLE[name] || 0;
+  if (lim) {
+    const now = performance.now();
+    G._sfxAt = G._sfxAt || {};
+    if (now - (G._sfxAt[name] || -1e9) < lim) return;
+    G._sfxAt[name] = now;
+  }
   switch (name) {
     case 'place': tone(260, 0.07, 'triangle', 0.1, 0, 170); noise(0.05, 0.04, 0.01, 1200); break;
     case 'remove': tone(190, 0.09, 'sawtooth', 0.07, 0, 90); noise(0.06, 0.04, 0, 500); break;
@@ -628,7 +636,12 @@ function rebuildTileMap() {
   if (G.state) for (const id in G.state.entities) {
     const e = G.state.entities[id];
     if (!e || e.type === 'train') continue;
-    m.set(e.y * W + e.x, e.id);
+    const def = BUILDINGS[e.type];
+    const w = def?.w || 1, h = def?.h || 1;
+    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+      const tx = e.x + dx, ty = e.y + dy;
+      if (tx >= 0 && ty >= 0 && tx < W && ty < H) m.set(ty * W + tx, e.id);
+    }
   }
   G.tileMap = m;
 }
@@ -2211,7 +2224,7 @@ function frame(nowMs) {
     if (!G.updateBlocked && G.joined && G.state) {
       update(dt, now, rawDt);
       if (G.mobileUi) layoutQuestTracker();
-      if (G.renderer) G.renderer.draw(now, dt);
+      if (G.renderer) { G.renderer.draw(now, dt); G.renderer.adaptResolution(rawDt); }
     }
   } catch (err) {
     console.error(err);

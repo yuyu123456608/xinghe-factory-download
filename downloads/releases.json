@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix69",
+  "current": "20261224-fix70",
   "releases": [
+    {
+      "version": "20261224-fix70",
+      "releasedAt": "2026-12-25",
+      "note": "性能与体验修复：恢复 2×2/3×3 建筑占格（石炉、电炉、组装机、采矿机等，只改占格大小，保留原有流体接口与逻辑）并自动迁移旧存档；修复炉子/采矿机直接向地面吐物品时的抽帧与重复音效；拾取提示同位置只保留最新一条并缩小上移，不再遮挡视野；移动端与卡顿设备自动降低渲染分辨率；修复联机与界面细节问题。",
+      "apkName": "XingheFactory-Android-db8c617f.apk",
+      "bytes": 423673,
+      "sha256": "db8c617f3364b346b110b4b43ad555311ee200dbe1f030b9ca98c05b16529d0d",
+      "recordedAt": "2026-12-24T16:57:27.480Z",
+      "rollbackTo": "20261224-fix69"
+    },
     {
       "version": "20261224-fix69",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 403193,
       "sha256": "ea3354b3ff879e5f14ebf5361a54ca740e2bcd838c37e4950fd9cebb3a1bf7d4",
       "recordedAt": "2026-12-24T04:25:47.035Z",
-      "rollbackTo": "20261224-fix61"
+      "rollbackTo": "20261224-fix61",
+      "pruned": true
     },
     {
       "version": "20261224-fix61",

@@ -13,6 +13,8 @@ const TERRAIN_COLORS = ['#425e3d', '#1d436c', '#877b5d', '#4b4538', '#5b626a'];
 const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: '#79d76a', 6: '#262321', 7: '#5d8a45', 8: '#2f7fa8' };
 const ITEM_COLORS = new Proxy({}, { get: (_, k) => ITEMS[k]?.color || '#aab4bd' });
 const OPP = d => (d + 2) % 4;
+const fpo = e => { const d = BUILDINGS[e?.type]; return { w: d?.w || 1, h: d?.h || 1 }; };
+const eco = e => { const f = fpo(e); return { x: e.x + f.w / 2, y: e.y + f.h / 2 }; };
 const _groundIconCache = new Map();
 function groundItemIcon(itemId) {
   if (_groundIconCache.has(itemId)) return _groundIconCache.get(itemId);
@@ -283,7 +285,11 @@ export class Renderer {
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
       Math.min(window.innerWidth || 9999, window.innerHeight || 9999) < 900
     );
-    this.dpr = Math.min(this.isMobile ? 1.25 : 2, window.devicePixelRatio || 1);
+    // 渲染自适应分辨率：移动端默认像素比不超过 1.25，掉帧时进一步降低内部渲染像素（最低 0.7 倍），流畅后再缓慢恢复
+    this._baseDpr = Math.min(this.isMobile ? 1.25 : 2, window.devicePixelRatio || 1);
+    this._renderScale = 1;
+    this._slowFrames = 0; this._fastFrames = 0;
+    this.dpr = this._baseDpr;
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -320,6 +326,25 @@ export class Renderer {
       s.k = Math.max(0, s.k - dt * 7.5);
     }
     return s;
+  }
+  // 每帧传入原始帧间隔（秒）：连续 35 帧慢于约 24fps 就降低一档渲染像素，持续流畅 240 帧后再恢复
+  adaptResolution(rawDt) {
+    if (!this.isMobile && this._baseDpr <= 1) return;
+    if (!(rawDt > 0.004) || rawDt > 0.25) return;
+    if (rawDt > 0.042) { this._slowFrames++; this._fastFrames = 0; }
+    else if (rawDt < 0.023) { this._fastFrames++; this._slowFrames = 0; }
+    else { this._slowFrames = 0; }
+    if (this._slowFrames >= 35 && this._renderScale > 0.7) {
+      this._renderScale = Math.max(0.7, +(this._renderScale - 0.1).toFixed(2));
+      this._slowFrames = 0; this._fastFrames = 0;
+      this.dpr = this._baseDpr * this._renderScale;
+      this.resize();
+    } else if (this._fastFrames >= 240 && this._renderScale < 1) {
+      this._renderScale = Math.min(1, +(this._renderScale + 0.05).toFixed(2));
+      this._fastFrames = 0;
+      this.dpr = this._baseDpr * this._renderScale;
+      this.resize();
+    }
   }
   resize() {
     const c = this.canvas;
@@ -386,6 +411,7 @@ export class Renderer {
     if (!e || e.ghost) return false;
     const def = BUILDINGS[e.type];
     if (!def || !STATIC_DRAW_TYPES.has(def.draw)) return false;
+    if ((def.w || 1) > 1 || (def.h || 1) > 1) return false; // 多格建筑可能跨区块，留在动态层避免被区块画布裁切
     if (def.draw === 'wall' && def.gate) return false; // 大门开关状态会变化，留在动态层
     return true;
   }
@@ -771,7 +797,7 @@ export class Renderer {
       if (e.ghost) continue;
       if (this._isStaticChunkEntity(e)) continue;
       if (groundTypes.has(BUILDINGS[e.type]?.draw) || groundTypes.has(e.type)) continue;
-      if (!visible(e.x, e.y, 2.5)) continue;
+      { const f = fpo(e); if (!visible(e.x + f.w / 2, e.y + f.h / 2, 2.5 + Math.max(f.w, f.h) / 2)) continue; }
       this.drawEntity(ctx, e, ctxObj);
     }
     for (const e of ents) {
@@ -779,7 +805,7 @@ export class Renderer {
       if (this._isStaticChunkEntity(e)) continue;
       if (!(groundTypes.has(BUILDINGS[e.type]?.draw) || groundTypes.has(e.type))) continue;
       if (e.type === 'rail' || e.type === 'train' || e.type === 'belt') continue;
-      if (!visible(e.x, e.y, 2.5)) continue;
+      { const f = fpo(e); if (!visible(e.x + f.w / 2, e.y + f.h / 2, 2.5 + Math.max(f.w, f.h) / 2)) continue; }
       this.drawEntity(ctx, e, ctxObj);
     }
     // 传送带走屏幕像素级批量绘制：1:1 贴图底座 + 按颜色合并路径的物品，显著降低满带时的栅格化开销
@@ -790,7 +816,7 @@ export class Renderer {
     // 列车
     for (const e of ents) if (e.type === 'train' && !e.ghost && visible(e.locoX ?? e.x, e.locoY ?? e.y, 8)) this.drawTrain(ctx, e, ctxObj);
     // 蓝图幽灵
-    for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55, { beltTurn: e.beltTurn, splitterOutputs: e.splitterOutputs });
+    for (const e of ents) if (e.ghost) { const f = fpo(e); const ec = eco(e); if (visible(ec.x, ec.y, 1.5 + Math.max(f.w, f.h) / 2)) this.drawGhost(ctx, e.type, ec.x, ec.y, e.dir, ctxObj, 0.55, { beltTurn: e.beltTurn, splitterOutputs: e.splitterOutputs }); }
 
     // 丢在地上的物品：新落地/堆叠数量变化时做短促的弹出过渡，避免直接跳出来
     if (!this._groundFxSeeded) {
@@ -931,12 +957,12 @@ export class Renderer {
         const a = poles[i];
         const wa = BUILDINGS[a.type]?.pole?.wire || 0;
         if (!wa) continue;
-        const ax = a.x + 0.5, ay = a.y + 0.5;
+        const ax = a.x + (BUILDINGS[a.type]?.w || 1) / 2, ay = a.y + (BUILDINGS[a.type]?.h || 1) / 2;
         for (let j = i + 1; j < poles.length; j++) {
           const b = poles[j];
           const wb = BUILDINGS[b.type]?.pole?.wire || 0;
           if (!wb) continue;
-          const bx = b.x + 0.5, by = b.y + 0.5;
+          const bx = b.x + (BUILDINGS[b.type]?.w || 1) / 2, by = b.y + (BUILDINGS[b.type]?.h || 1) / 2;
           const dx = ax - bx, dy = ay - by;
           const d = Math.hypot(dx, dy);
           if (d > Math.min(wa, wb) + 0.5) continue;
@@ -966,7 +992,8 @@ export class Renderer {
       for (const c of this.game.state.circuits) {
         const a = this.game.state.entities[c.a], b = this.game.state.entities[c.b];
         if (!a || !b) continue;
-        const ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5;
+        const ac = eco(a), bc = eco(b);
+        const ax = ac.x, ay = ac.y, bx = bc.x, by = bc.y;
         const off = c.color === 'red' ? 0.1 : -0.1;
         ctx.strokeStyle = c.color === 'red' ? '#ff5c58' : '#57d77a';
         ctx.lineWidth = 0.04; ctx.globalAlpha = 0.85;
@@ -981,8 +1008,15 @@ export class Renderer {
     const def = BUILDINGS[e.type];
     if (!def) return;
     const draw = def.draw;
-    const cx = e.x + 0.5, cy = e.y + 0.5;
+    const fw = def.w || 1, fh = def.h || 1;
     ctx.save();
+    // 2×2 / 3×3 建筑：把原来的单格绘制整体放大并居中到占格中心，内部绘制代码无需逐处改坐标
+    if (fw > 1 || fh > 1) {
+      ctx.translate(e.x + fw / 2, e.y + fh / 2);
+      ctx.scale(fw, fh);
+      ctx.translate(-(e.x + 0.5), -(e.y + 0.5));
+    }
+    const cx = e.x + 0.5, cy = e.y + 0.5;
     // 工作方块与锅炉/换热器/蒸汽机等随朝向整体旋转
     if (VISUAL_ROTATE_DRAWS.has(draw)) {
       const rot = ((((Number(e.dir) || 0) % 4) + 4) % 4);
@@ -2290,66 +2324,88 @@ export class Renderer {
     }
     // 电路接线预览：从已选第一个建筑连到鼠标位置
     if (g.mode === 'wire' && g.wireFrom && st.entities[g.wireFrom] && g.mouse) {
-      const e = st.entities[g.wireFrom];
+      const e = st.entities[g.wireFrom], ec = eco(e);
       ctx.save(); ctx.strokeStyle = g.wireColor === 'green' ? 'rgba(110,230,130,.9)' : 'rgba(255,110,100,.9)';
       ctx.lineWidth = 0.07; ctx.setLineDash([0.22, 0.14]);
-      ctx.beginPath(); ctx.moveTo(e.x + 0.5, e.y + 0.5); ctx.lineTo(g.mouse.wx, g.mouse.wy); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = g.wireColor === 'green' ? '#7be68a' : '#ff7a6c'; ctx.beginPath(); ctx.arc(e.x + 0.5, e.y + 0.5, 0.14, 0, 6.28); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(ec.x, ec.y); ctx.lineTo(g.mouse.wx, g.mouse.wy); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = g.wireColor === 'green' ? '#7be68a' : '#ff7a6c'; ctx.beginPath(); ctx.arc(ec.x, ec.y, 0.14, 0, 6.28); ctx.fill();
       ctx.restore();
     }
     // 选中实体
     if (g.inspectorId && st.entities[g.inspectorId]) {
       const e = st.entities[g.inspectorId];
       if (e.type === 'train') { for (const p of e.carPos || []) { ctx.strokeStyle = 'rgba(255,220,120,.8)'; ctx.lineWidth = 0.05; ctx.strokeRect(p.x - 0.55, p.y - 0.38, 1.1, 0.76); } }
-      else { ctx.strokeStyle = 'rgba(255,220,120,.8)'; ctx.lineWidth = 0.055; ctx.setLineDash([0.16, 0.1]); ctx.strokeRect(e.x + 0.02, e.y + 0.02, 0.96, 0.96); ctx.setLineDash([]); }
+      else { const f = fpo(e); ctx.strokeStyle = 'rgba(255,220,120,.8)'; ctx.lineWidth = 0.055; ctx.setLineDash([0.16, 0.1]); ctx.strokeRect(e.x + 0.02, e.y + 0.02, f.w - 0.04, f.h - 0.04); ctx.setLineDash([]); }
     }
   }
   clientCanPlace(st, type, x, y, tileMap) {
-    if (x < 0 || y < 0 || x >= W || y >= H) return { ok: false, why: '超出地图' };
     const def = BUILDINGS[type]; if (!def) return { ok: false, why: '未知建筑' };
-    const t = st.map.terrain[y * W + x];
-    const existing = st.entities[tileMap.get(y * W + x)];
+    const fw = def.w || 1, fh = def.h || 1;
+    if (x < 0 || y < 0 || x + fw > W || y + fh > H) return { ok: false, why: '超出地图' };
     if (def.item === 'landfill') {
+      const t = st.map.terrain[y * W + x];
+      const existing = st.entities[tileMap.get(y * W + x)];
       if (t !== 1) return { ok: false, why: '填海料只能填在水面上' };
       if (existing) return { ok: false, why: '位置被占用' };
       return { ok: true };
     }
-    if (t === 1) return { ok: false, why: '水面无法建造' };
-    if (t === 4) return { ok: false, why: '悬崖上无法建造' };
-    const ore = st.map.ore[y * W + x], amt = st.map.oreAmt[y * W + x];
-    if (ore === 7 && amt > 0) return { ok: false, why: '需要先砍树' };
     if (def.train || def.trainCar) {
+      const existing = st.entities[tileMap.get(y * W + x)];
       if (!existing || existing.type !== 'rail') return { ok: false, why: '机车与车厢只能放在铁轨上' };
       if (existing.trainOccupied) return { ok: false, why: '这段铁轨上已经停着列车或车厢' };
       return { ok: true };
     }
-    if (existing) return { ok: false, why: '位置被占用' };
-    if (def.miner && (ore < 1 || ore > 5 || amt <= 0)) return { ok: false, why: '需要放在矿脉上' };
-    if (def.pumpjack && ore !== 6) return { ok: false, why: '需要放在油田上' };
-    if (type === 'offshore-pump') { let w = false; for (const d of DIRS) if (st.map.terrain[(y + d.dy) * W + x + d.dx] === 1) w = true; if (!w) return { ok: false, why: '需要紧邻湖水' }; }
-    if (def.railStop) { let r = false; for (const d of DIRS) { const n = st.entities[tileMap.get((y + d.dy) * W + x + d.dx)]; if (n && n.type === 'rail') r = true; } if (!r) return { ok: false, why: '需要紧邻铁轨' }; }
+    let minerOre = false, oil = false;
+    for (let dy = 0; dy < fh; dy++) for (let dx = 0; dx < fw; dx++) {
+      const tx = x + dx, ty = y + dy, i = ty * W + tx;
+      const existing = st.entities[tileMap.get(i)];
+      if (existing) return { ok: false, why: '位置被占用' };
+      const t = st.map.terrain[i];
+      if (t === 1) return { ok: false, why: '水面无法建造' };
+      if (t === 4) return { ok: false, why: '悬崖上无法建造' };
+      const ore = st.map.ore[i], amt = st.map.oreAmt[i];
+      if (ore === 7 && amt > 0) return { ok: false, why: '需要先砍树' };
+      if (ore >= 1 && ore <= 5 && amt > 0) minerOre = true;
+      if (ore === 6) oil = true;
+    }
+    if (def.miner && !minerOre) return { ok: false, why: '需要放在矿脉上' };
+    if (def.pumpjack && !oil) return { ok: false, why: '需要放在油田上' };
+    if (type === 'offshore-pump') {
+      let w = false;
+      for (let dx = 0; dx < fw; dx++) { for (const ty of [y - 1, y + fh]) if (ty >= 0 && ty < H && st.map.terrain[ty * W + x + dx] === 1) w = true; }
+      for (let dy = 0; dy < fh; dy++) { for (const tx of [x - 1, x + fw]) if (tx >= 0 && tx < W && st.map.terrain[(y + dy) * W + tx] === 1) w = true; }
+      if (!w) return { ok: false, why: '需要紧邻湖水' };
+    }
+    if (def.railStop) {
+      let r = false;
+      for (let dx = 0; dx < fw; dx++) for (const ty of [y - 1, y + fh]) { if (ty < 0 || ty >= H) continue; const n = st.entities[tileMap.get(ty * W + x + dx)]; if (n && n.type === 'rail') r = true; }
+      for (let dy = 0; dy < fh; dy++) for (const tx of [x - 1, x + fw]) { if (tx < 0 || tx >= W) continue; const n = st.entities[tileMap.get((y + dy) * W + tx)]; if (n && n.type === 'rail') r = true; }
+      if (!r) return { ok: false, why: '需要紧邻铁轨' };
+    }
     return { ok: true };
   }
   drawGhost(ctx, type, cx, cy, dir, o, alpha = 0.6, opts = {}) {
     const def = BUILDINGS[type]; if (!def) return;
+    const fw = def.w || 1, fh = def.h || 1;
     const nd = (((Number(dir) || 0) % 4) + 4) % 4;
     ctx.save();
     ctx.globalAlpha = alpha;
-    // 占位底色（不画虚线框）；建筑本身由同尺寸模型直接绘制
-    roundRect(ctx, cx - 0.47, cy - 0.47, 0.94, 0.94, 0.1);
+    // 占位底色（不画虚线框）；建筑本身由与占格同尺寸的模型直接绘制
+    roundRect(ctx, cx - fw / 2 + 0.03, cy - fh / 2 + 0.03, fw - 0.06, fh - 0.06, 0.1);
     ctx.fillStyle = 'rgba(70,160,230,.14)'; ctx.fill();
     // 用与落地后完全相同的模型与朝向绘制预览，旋转时同步转动
-    const fake = { id: 0, type, x: cx - 0.5, y: cy - 0.5, dir: nd, beltTurn: normalizeBeltTurn(opts.beltTurn), splitterOutputs: opts.splitterOutputs, ghost: true, working: false };
+    const fake = { id: 0, type, x: cx - fw / 2, y: cy - fh / 2, dir: nd, beltTurn: normalizeBeltTurn(opts.beltTurn), splitterOutputs: opts.splitterOutputs, ghost: true, working: false };
     this.drawEntity(ctx, fake, o, { noShadow: true });
     // 方向提示：灰色细线 + 端点圆点（仅单建筑预放置显示，蓝图幽灵不显示）；传送带按弯道出口方向绘制
     if (opts.dirHint === true) {
       const lineDir = def.belt ? beltExitDir(nd, opts.beltTurn) : nd;
       const d = DIRS[lineDir];
+      const len = Math.min(fw, fh) * 0.44;
       ctx.save();
       ctx.strokeStyle = GHOST_DIR_LINE_COLOR; ctx.fillStyle = GHOST_DIR_LINE_COLOR;
       ctx.lineWidth = 0.07; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + d.dx * 0.44, cy + d.dy * 0.44); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx + d.dx * 0.46, cy + d.dy * 0.46, 0.075, 0, 6.28); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + d.dx * len, cy + d.dy * len); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx + d.dx * (len + 0.02), cy + d.dy * (len + 0.02), 0.075, 0, 6.28); ctx.fill();
       ctx.restore();
     }
     ctx.restore();
@@ -2362,17 +2418,19 @@ export class Renderer {
       const type = g.selected.building;
       const chk = this.clientCanPlace(st, type, x, y, g.tileMap);
       const def = BUILDINGS[type];
+      const fw = def.w || 1, fh = def.h || 1;
       // 覆盖范围
       if (def.pole || def.roboport || def.turret || def.radar) {
         const range = def.pole?.wire || def.roboport?.range || def.turret?.range || 20;
-        ctx.save(); ctx.strokeStyle = chk.ok ? 'rgba(120,220,255,.35)' : 'rgba(255,110,90,.3)'; ctx.fillStyle = 'rgba(100,190,255,.06)'; ctx.lineWidth = 0.06; ctx.setLineDash([0.25, 0.18]); ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, range, 0, 6.28); ctx.fill(); ctx.stroke(); ctx.restore();
+        ctx.save(); ctx.strokeStyle = chk.ok ? 'rgba(120,220,255,.35)' : 'rgba(255,110,90,.3)'; ctx.fillStyle = 'rgba(100,190,255,.06)'; ctx.lineWidth = 0.06; ctx.setLineDash([0.25, 0.18]); ctx.beginPath(); ctx.arc(x + fw / 2, y + fh / 2, range, 0, 6.28); ctx.fill(); ctx.stroke(); ctx.restore();
       }
       if (def.plasma) {}
       if (!chk.ok) {
-        ctx.save(); ctx.fillStyle = 'rgba(255,80,60,.28)'; ctx.strokeStyle = '#ff6b5a'; ctx.lineWidth = 0.06; roundRect(ctx, x + 0.06, y + 0.06, 0.88, 0.88, 0.08); ctx.fill(); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(x + 0.25, y + 0.25); ctx.lineTo(x + 0.75, y + 0.75); ctx.moveTo(x + 0.75, y + 0.25); ctx.lineTo(x + 0.25, y + 0.75); ctx.lineWidth = 0.08; ctx.stroke(); ctx.restore();
+        ctx.save(); ctx.fillStyle = 'rgba(255,80,60,.28)'; ctx.strokeStyle = '#ff6b5a'; ctx.lineWidth = 0.06; roundRect(ctx, x + 0.06, y + 0.06, fw - 0.12, fh - 0.12, 0.08); ctx.fill(); ctx.stroke();
+        const pad = Math.min(fw, fh) * 0.25;
+        ctx.beginPath(); ctx.moveTo(x + pad, y + pad); ctx.lineTo(x + fw - pad, y + fh - pad); ctx.moveTo(x + fw - pad, y + pad); ctx.lineTo(x + pad, y + fh - pad); ctx.lineWidth = 0.08; ctx.stroke(); ctx.restore();
       } else {
-        this.drawGhost(ctx, type, x + 0.5, y + 0.5, g.buildDir, o, 0.78, { dirHint: true, beltTurn: def.belt ? g.buildTurn : 0, splitterOutputs: def.splitter ? g.buildSplitterOutputs : undefined });
+        this.drawGhost(ctx, type, x + fw / 2, y + fh / 2, g.buildDir, o, 0.78, { dirHint: true, beltTurn: def.belt ? g.buildTurn : 0, splitterOutputs: def.splitter ? g.buildSplitterOutputs : undefined });
       }
     } else if (g.selected?.kind === 'blueprint') {
       const bp = st.blueprints[g.selected.id];
@@ -2384,8 +2442,9 @@ export class Renderer {
           let bt = normalizeBeltTurn(be.beltTurn); if (fh) bt = flipBeltTurn(bt, 'h'); if (fv) bt = flipBeltTurn(bt, 'v');
           let so; if (Number.isInteger(Number(be.splitterOutputs))) { so = Number(be.splitterOutputs); if (fh) so = flipSplitterMask(so, 'h'); if (fv) so = flipSplitterMask(so, 'v'); }
           const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap);
-          if (chk.ok) this.drawGhost(ctx, be.type, bx + 0.5, by + 0.5, dir, o, 0.5, { dirHint: false, beltTurn: bt, splitterOutputs: so });
-          else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, 1, 1); }
+          const bd = BUILDINGS[be.type] || {};
+          if (chk.ok) this.drawGhost(ctx, be.type, bx + (bd.w || 1) / 2, by + (bd.h || 1) / 2, dir, o, 0.5, { dirHint: false, beltTurn: bt, splitterOutputs: so });
+          else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, bd.w || 1, bd.h || 1); }
         }
       }
       ctx.strokeStyle = 'rgba(150,215,255,.7)'; ctx.lineWidth = 0.05; ctx.setLineDash([0.2, 0.12]); const bp2 = st.blueprints[g.selected.id]; if (bp2) { ctx.strokeRect(x, y, bp2.w, bp2.h); ctx.setLineDash([]); }
@@ -2416,10 +2475,11 @@ export class Renderer {
         else if (e.type === 'rocket-silo') { r = 4.5; col = '255,190,100'; }
         if (!r) continue;
         // 只给视野附近的灯源创建径向渐变，避免夜晚密集工厂整图光源每帧全部重建导致掉帧
-        if (!o.visible(e.x + 0.5, e.y + 0.5, r + 1)) continue;
-        const gg = ctx.createRadialGradient(e.x + 0.5, e.y + 0.5, 0.1, e.x + 0.5, e.y + 0.5, r);
+        const ec = eco(e);
+        if (!o.visible(ec.x, ec.y, r + 1)) continue;
+        const gg = ctx.createRadialGradient(ec.x, ec.y, 0.1, ec.x, ec.y, r);
         gg.addColorStop(0, `rgba(${col},${0.32 * (dark / 0.5)})`); gg.addColorStop(1, `rgba(${col},0)`);
-        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(e.x + 0.5, e.y + 0.5, r, 0, 6.28); ctx.fill();
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(ec.x, ec.y, r, 0, 6.28); ctx.fill();
       }
       // 玩家头灯
       const p = st.players[g.playerId]; const lp = g.localPos || p;
@@ -2509,12 +2569,13 @@ export class Renderer {
     const mw = Math.max(big ? 2.4 : 2, scale * 0.85);
     for (const id in st.entities) {
       const e = st.entities[id]; if (e.ghost) continue;
-      if (!inView(e.x, e.y)) continue;
+      const f = fpo(e);
+      if (!inView(e.x + f.w / 2, e.y + f.h / 2)) continue;
       if (e.type === 'rail') { ctx.fillStyle = '#9da8b2'; ctx.fillRect(px(e.x), py(e.y), Math.max(1, scale), Math.max(1, scale)); }
       else if (e.type === 'train') { if (e.carPos) for (const cp of e.carPos) { ctx.fillStyle = '#ffd166'; ctx.fillRect(px(cp.x) - mw * 0.7, py(cp.y) - mw * 0.7, mw * 1.4, mw * 1.4); } }
       else {
         ctx.fillStyle = colors[e.type] || (BUILDINGS[e.type]?.machine ? '#7dd3a0' : '#adc0d0');
-        ctx.fillRect(px(e.x), py(e.y), mw, mw);
+        ctx.fillRect(px(e.x), py(e.y), mw * f.w, mw * f.h);
       }
     }
     const prad = big ? Math.max(4.5, fit * 0.009) : 3.2;

@@ -370,6 +370,20 @@ D('ruin-workshop', { name: '废弃工坊', draw: 'ruin', ruin: { kind: 'workshop
 D('ruin-lab', { name: '废弃实验室', draw: 'ruin', ruin: { kind: 'lab', desc: '荒废的研究站，密封箱里保存着少量珍贵材料。' }, hp: 240, noPlace: true });
 D('tombstone', { name: '墓碑', draw: 'tombstone', tombstone: true, hp: 500, noPlace: true });
 
+// 建筑占格（只恢复炉子/矿机/组装机/电炉/实验室/信标/太阳能/储罐/电线杆/炮塔等 2×2 与 3×3 建筑大小）
+export const BUILDING_FOOTPRINTS = {
+  'stone-furnace': [2, 2], 'steel-furnace': [2, 2], 'electric-furnace': [3, 3],
+  'assembling-machine-1': [3, 3], 'assembling-machine-2': [3, 3], 'assembling-machine-3': [3, 3],
+  'burner-mining-drill': [2, 2], 'electric-mining-drill': [3, 3], 'pumpjack': [3, 3],
+  'chemical-plant': [3, 3], 'centrifuge': [3, 3], 'lab': [3, 3],
+  'beacon': [3, 3], 'radar': [3, 3], 'solar-panel': [3, 3], 'storage-tank': [3, 3],
+  'accumulator': [2, 2], 'substation': [2, 2],
+  'gun-turret': [2, 2], 'laser-turret': [2, 2], 'flamethrower-turret': [2, 2]
+};
+for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
+  if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
+}
+
 export const BUILD_TABS = [
   { id: '传送带', icon: 'belt' }, { id: '机械臂与物流', icon: 'inserter' }, { id: '生产', icon: 'assembler' },
   { id: '流体', icon: 'pipe' }, { id: '电力', icon: 'pole' }, { id: '炮塔与防御', icon: 'turret' },
