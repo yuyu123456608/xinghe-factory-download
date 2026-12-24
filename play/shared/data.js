@@ -381,10 +381,18 @@ export const BUILDING_FOOTPRINTS = {
   'roboport': [4, 4], 'radar': [3, 3], 'solar-panel': [3, 3], 'accumulator': [2, 2], 'substation': [2, 2],
   'boiler': [2, 3], 'steam-engine': [3, 5], 'steam-turbine': [3, 5], 'heat-exchanger': [3, 2],
   'nuclear-reactor': [5, 5], 'storage-tank': [3, 3],
-  'gun-turret': [2, 2], 'laser-turret': [2, 2], 'flamethrower-turret': [2, 2], 'artillery-turret': [4, 4]
+  'gun-turret': [2, 2], 'laser-turret': [2, 2], 'flamethrower-turret': [2, 2], 'artillery-turret': [4, 4],
+  // 自定义扩展建筑按体型占格
+  'big-pole': [2, 2], 'wind-turbine': [3, 3], 'big-solar-panel': [5, 5],
+  'warehouse': [4, 4], 'repair-station': [3, 3], 'arc-turret': [2, 2],
+  // 分流器原版为 2×1，随朝向旋转为 1×2
+  'splitter': [2, 1], 'fast-splitter': [2, 1], 'express-splitter': [2, 1]
 };
 for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
   if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
+}
+for (const id of ['splitter', 'fast-splitter', 'express-splitter']) {
+  if (BUILDINGS[id]) BUILDINGS[id].rotateFootprint = true;
 }
 
 export const BUILD_TABS = [

@@ -9,7 +9,7 @@ import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } f
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
 import { decodeMapPack } from './map-pack.js';
-import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask, fuelValue, fuelSlotStackLimit, fuelRoom, furnaceInputLimit } from '../shared/world.js';
+import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask, fuelValue, fuelSlotStackLimit, fuelRoom, furnaceInputLimit, footprintOf, blueprintSize } from '../shared/world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -637,9 +637,8 @@ function rebuildTileMap() {
   if (G.state) for (const id in G.state.entities) {
     const e = G.state.entities[id];
     if (!e || e.type === 'train') continue;
-    const def = BUILDINGS[e.type];
-    const w = def?.w || 1, h = def?.h || 1;
-    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+    const f = footprintOf(e);
+    for (let dy = 0; dy < f.h; dy++) for (let dx = 0; dx < f.w; dx++) {
       const tx = e.x + dx, ty = e.y + dy;
       if (tx >= 0 && ty >= 0 && tx < W && ty < H) m.set(ty * W + tx, e.id);
     }
@@ -1051,9 +1050,10 @@ async function shareBlueprintCode(bpId, btn) {
   setShareButtonBusy(btn, true, '生成中…', normalText);
   try {
     toast('正在生成蓝图码…');
-    const payload = { name: bp.name, w: bp.w, h: bp.h, entities: bp.entities };
+    const bsz = blueprintSize(bp);
+    const payload = { name: bp.name, w: bsz.w, h: bsz.h, entities: bp.entities };
     const result = await uploadShareCode('blueprint', payload, { name: bp.name });
-    showShareDialog('蓝图码', result.code, `《${bp.name}》 · ${bp.w}×${bp.h} · ${bp.entities?.length || 0} 个建筑`);
+    showShareDialog('蓝图码', result.code, `《${bp.name}》 · ${bsz.w}×${bsz.h} · ${bp.entities?.length || 0} 个建筑`);
   } catch (err) {
     console.warn('share blueprint failed', err);
     toast(err?.message || '生成蓝图码失败，请稍后重试', 'bad');
@@ -1390,7 +1390,7 @@ function updateTooltip() {
   if (G.hover && !G.selected && !isTileExplored(G.hover.x, G.hover.y)) { hide(); return; }
   let html = '';
   if (G.hover && G.selected?.kind === 'item') {
-    const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap);
+    const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap, G.buildDir);
     const item = ITEMS[G.selected.item];
     html = `<b>${escapeHTML(item?.name)}</b>${chk.ok ? '' : ` · <span style="color:#ff9a8c">${escapeHTML(chk.why)}</span>`}<div class="tt-sub">${escapeHTML(item?.desc || '')}</div>`;
   } else if (G.hoverEntityId && G.state.entities[G.hoverEntityId]) {
@@ -2006,7 +2006,7 @@ function onLeftDown(e) {
       if (!sameTile) {
         if (!pre && count <= 0) { G.touchPlacePreview = null; toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); updateHint(); return; }
         G.touchPlacePreview = { item: itemId, x, y };
-        const previewChk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
+        const previewChk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap, G.buildDir);
         if (!pre && !previewChk.ok) toast(previewChk.why, 'warn');
         updateHint();
         return;
@@ -2016,7 +2016,7 @@ function onLeftDown(e) {
     }
     if (!pre) {
       if (count <= 0) { toast(`背包里没有「${ITEMS[itemId]?.name}」，先去背包手搓或让组装机生产`, 'warn'); return; }
-      const chk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap);
+      const chk = G.renderer.clientCanPlace(G.state, G.selected.building, x, y, G.tileMap, G.buildDir);
       if (!chk.ok) { toast(chk.why, 'warn'); return; }
     } else {
       const existing = entityAtTile(x, y);
@@ -4044,23 +4044,25 @@ function drawBlueprintPreview(canvas, bp) {
   ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#0a121a'; ctx.fillRect(0, 0, w, h);
   // 每个格子限制在合适大小，格子里画建筑原本的物品图标（不再是纯色方块）
   const pad = 8, maxCell = 60;
-  const scale = Math.min(maxCell, (w - pad * 2) / bp.w, (h - pad * 2) / bp.h);
-  const gridW = bp.w * scale, gridH = bp.h * scale;
+  const bsz = blueprintSize(bp), bw = bsz.w, bh = bsz.h;
+  const scale = Math.min(maxCell, (w - pad * 2) / bw, (h - pad * 2) / bh);
+  const gridW = bw * scale, gridH = bh * scale;
   const ox = Math.round((w - gridW) / 2), oy = Math.round((h - gridH) / 2);
   ctx.fillStyle = 'rgba(20,34,46,.55)'; ctx.fillRect(ox, oy, gridW, gridH);
   ctx.strokeStyle = 'rgba(130,180,220,.18)'; ctx.lineWidth = 1;
-  for (let x = 0; x <= bp.w; x++) { ctx.beginPath(); ctx.moveTo(ox + x * scale, oy); ctx.lineTo(ox + x * scale, oy + gridH); ctx.stroke(); }
-  for (let y = 0; y <= bp.h; y++) { ctx.beginPath(); ctx.moveTo(ox, oy + y * scale); ctx.lineTo(ox + gridW, oy + y * scale); ctx.stroke(); }
+  for (let x = 0; x <= bw; x++) { ctx.beginPath(); ctx.moveTo(ox + x * scale, oy); ctx.lineTo(ox + x * scale, oy + gridH); ctx.stroke(); }
+  for (let y = 0; y <= bh; y++) { ctx.beginPath(); ctx.moveTo(ox, oy + y * scale); ctx.lineTo(ox + gridW, oy + y * scale); ctx.stroke(); }
   ctx.imageSmoothingEnabled = true;
   for (const be of bp.entities) {
     const def = BUILDINGS[be.type]; if (!def) continue;
-    const cx = ox + (be.dx + 0.5) * scale, cy = oy + (be.dy + 0.5) * scale;
-    const s = Math.max(4, Math.min(scale - 4, 54));
+    const f = footprintOf(be);
+    const cx = ox + (be.dx + f.w / 2) * scale, cy = oy + (be.dy + f.h / 2) * scale;
+    const s = Math.max(4, Math.min(scale * Math.min(f.w, f.h) - 2, 54));
     const icon = bpItemIconCanvas(def.item);
     if (icon) ctx.drawImage(icon, cx - s / 2, cy - s / 2, s, s);
     else {
       ctx.fillStyle = ITEMS[def.item]?.color || '#7fb6df';
-      ctx.fillRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, scale - 2), Math.max(2, scale - 2));
+      ctx.fillRect(ox + be.dx * scale + 1, oy + be.dy * scale + 1, Math.max(2, f.w * scale - 2), Math.max(2, f.h * scale - 2));
     }
   }
 }
@@ -4322,7 +4324,7 @@ function initModalEvents() {
     if (b.dataset.bpImportCurrent) {
       const rec = bpCatalogRecords().find(r => r.id === b.dataset.bpImportCurrent);
       if (rec?.bp) {
-        action({ type: 'import-blueprint', blueprint: { name: rec.name, w: rec.bp.w, h: rec.bp.h, entities: rec.bp.entities } });
+        action({ type: 'import-blueprint', blueprint: { name: rec.name, ...blueprintSize(rec.bp), entities: rec.bp.entities } });
         bpTouchRecent('cat:' + rec.id);
         toast(`《${rec.name}》已一键导入当前存档，可在“我的蓝图”中放置`, 'good');
         setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons(body); } }, 220);

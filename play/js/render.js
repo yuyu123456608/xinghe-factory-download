@@ -2,7 +2,7 @@
 import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf } from '../shared/data.js';
 import { drawItemIcon, roundRect, shade } from './icons.js';
 import { BELT_LANE_OFFSET, normalizeBeltTurn, beltExitDir, beltLanePoint, beltLocalToWorld } from '../shared/belt-path.js';
-import { flipDirection, flipBeltTurn, flipSplitterMask } from '../shared/world.js';
+import { flipDirection, flipBeltTurn, flipSplitterMask, footprintOf, blueprintPlacement, blueprintSize } from '../shared/world.js';
 
 const MAP_PX = 40;
 // 384×384 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
@@ -13,7 +13,7 @@ const TERRAIN_COLORS = ['#425e3d', '#1d436c', '#877b5d', '#4b4538', '#5b626a'];
 const ORE_COLORS = { 1: '#8fa7b8', 2: '#d98752', 3: '#30343c', 4: '#b7aa91', 5: '#79d76a', 6: '#262321', 7: '#5d8a45', 8: '#2f7fa8' };
 const ITEM_COLORS = new Proxy({}, { get: (_, k) => ITEMS[k]?.color || '#aab4bd' });
 const OPP = d => (d + 2) % 4;
-const fpo = e => { const d = BUILDINGS[e?.type]; return { w: d?.w || 1, h: d?.h || 1 }; };
+const fpo = e => footprintOf(e);
 const eco = e => { const f = fpo(e); return { x: e.x + f.w / 2, y: e.y + f.h / 2 }; };
 const _groundIconCache = new Map();
 function groundItemIcon(itemId) {
@@ -411,7 +411,7 @@ export class Renderer {
     if (!e || e.ghost) return false;
     const def = BUILDINGS[e.type];
     if (!def || !STATIC_DRAW_TYPES.has(def.draw)) return false;
-    if ((def.w || 1) > 1 || (def.h || 1) > 1) return false; // 多格建筑可能跨区块，留在动态层避免被区块画布裁切
+    const _ft = fpo(e); if (_ft.w > 1 || _ft.h > 1) return false; // 多格建筑可能跨区块，留在动态层避免被区块画布裁切（含随朝向旋转的分流器）
     if (def.draw === 'wall' && def.gate) return false; // 大门开关状态会变化，留在动态层
     return true;
   }
@@ -957,12 +957,12 @@ export class Renderer {
         const a = poles[i];
         const wa = BUILDINGS[a.type]?.pole?.wire || 0;
         if (!wa) continue;
-        const ax = a.x + (BUILDINGS[a.type]?.w || 1) / 2, ay = a.y + (BUILDINGS[a.type]?.h || 1) / 2;
+        const ax = eco(a).x, ay = eco(a).y;
         for (let j = i + 1; j < poles.length; j++) {
           const b = poles[j];
           const wb = BUILDINGS[b.type]?.pole?.wire || 0;
           if (!wb) continue;
-          const bx = b.x + (BUILDINGS[b.type]?.w || 1) / 2, by = b.y + (BUILDINGS[b.type]?.h || 1) / 2;
+          const bx = eco(b).x, by = eco(b).y;
           const dx = ax - bx, dy = ay - by;
           const d = Math.hypot(dx, dy);
           if (d > Math.min(wa, wb) + 0.5) continue;
@@ -1008,10 +1008,12 @@ export class Renderer {
     const def = BUILDINGS[e.type];
     if (!def) return;
     const draw = def.draw;
-    const fw = def.w || 1, fh = def.h || 1;
+    const fp = fpo(e);
+    const fw = fp.w, fh = fp.h;
     ctx.save();
-    // 2×2 / 3×3 建筑：把原来的单格绘制整体放大并居中到占格中心，内部绘制代码无需逐处改坐标
-    if (fw > 1 || fh > 1) {
+    // 2×2 及以上建筑：把原来的单格绘制整体放大并居中到占格中心，内部绘制代码无需逐处改坐标
+    // 分流器按 2×1 专门绘制自身外形，不走统一拉伸
+    if (draw !== 'splitter' && (fw > 1 || fh > 1)) {
       ctx.translate(e.x + fw / 2, e.y + fh / 2);
       ctx.scale(fw, fh);
       ctx.translate(-(e.x + 0.5), -(e.y + 0.5));
@@ -1249,33 +1251,44 @@ export class Renderer {
   }
   drawSplitter(ctx, e, o) {
     const def = BUILDINGS[e.type] || {};
-    ctx.save(); ctx.translate(e.x + 0.5, e.y + 0.5); ctx.rotate(e.dir * Math.PI / 2);
-    // 双轨底座，保持与传送带一致的上下分层外观
-    drawBeltBaseLocal(ctx, def.item || 'splitter', beltAnimPhase(def, o.now, o.lowQuality));
-    // 分流器中央分拣机构与侧向护栏
-    roundRect(ctx, -0.12, -0.34, 0.24, 0.68, 0.06); ctx.fillStyle = '#3a444d'; ctx.fill(); ctx.strokeStyle = '#5d6c79'; ctx.lineWidth = 0.03; ctx.stroke();
-    const rawMask = Number(e.splitterOutputs);
-    const mask = (Number.isInteger(rawMask) && rawMask >= 1 && rawMask <= 7) ? rawMask : 5;
-    const angles = [0, -Math.PI / 2, Math.PI / 2]; // 前 / 左 / 右
-    const off = (o.lowQuality ? 0 : (o.now * 1.4) % 0.24);
-    for (let i = 0; i < 3; i++) {
-      if (!(mask & (1 << i))) continue;
-      ctx.save(); ctx.rotate(angles[i]);
-      ctx.strokeStyle = '#d2b14c'; ctx.lineWidth = 0.05; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.beginPath(); ctx.moveTo(0.08, 0); ctx.lineTo(0.26, 0); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0.23, -0.085); ctx.lineTo(0.35, 0); ctx.lineTo(0.23, 0.085); ctx.stroke();
-      // 流动提示
-      ctx.strokeStyle = '#f0d878'; ctx.lineWidth = 0.042; ctx.beginPath();
-      ctx.moveTo(0.02 + off, -0.06); ctx.lineTo(0.08 + off, 0); ctx.lineTo(0.02 + off, 0.06); ctx.stroke();
+    const fp = fpo(e);
+    const base = footprintOf({ type: e.type, dir: 0 });
+    const len = Math.max(1, base.w), wid = Math.max(1, base.h);
+    ctx.save(); ctx.translate(e.x + fp.w / 2, e.y + fp.h / 2); ctx.rotate(e.dir * Math.PI / 2);
+    // 2×1 双轨底座：沿行进方向铺两格传送带贴图
+    const phase = beltAnimPhase(def, o.now, o.lowQuality);
+    for (let i = 0; i < len; i++) {
+      ctx.save(); ctx.translate(-len / 2 + 0.5 + i, 0);
+      drawBeltBaseLocal(ctx, def.item || 'splitter', phase);
       ctx.restore();
     }
-    ctx.fillStyle = '#d2b14c'; ctx.beginPath(); ctx.arc(0, 0, 0.09, 0, 6.28); ctx.fill();
+    const rawMask = Number(e.splitterOutputs);
+    const mask = (Number.isInteger(rawMask) && rawMask >= 1 && rawMask <= 7) ? rawMask : 5;
+    const off = (o.lowQuality ? 0 : (o.now * 1.4) % 0.24);
+    const fx = len / 2 - 0.5; // 前进方向的端部格中心
+    // 分流器中央分拣机构与侧向护栏
+    roundRect(ctx, -0.12, -wid * 0.34, 0.24, wid * 0.68, 0.06); ctx.fillStyle = '#3a444d'; ctx.fill(); ctx.strokeStyle = '#5d6c79'; ctx.lineWidth = 0.03; ctx.stroke();
+    ctx.fillStyle = '#d2b14c'; ctx.beginPath(); ctx.arc(fx, 0, 0.09, 0, 6.28); ctx.fill();
+    // 前 / 左 / 右 出口箭头
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (mask & 1) {
+      ctx.strokeStyle = '#d2b14c'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.moveTo(fx + 0.08, 0); ctx.lineTo(len / 2, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(len / 2 - 0.07, -0.085); ctx.lineTo(len / 2 + 0.03, 0); ctx.lineTo(len / 2 - 0.07, 0.085); ctx.stroke();
+    }
+    for (const [bit, side] of [[2, -1], [4, 1]]) {
+      if (!(mask & bit)) continue;
+      const y0 = side * 0.1, y1 = side * (wid / 2 - 0.02);
+      ctx.strokeStyle = '#d2b14c'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.moveTo(fx, y0); ctx.lineTo(fx, y1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(fx - 0.085, y1 - side * 0.07); ctx.lineTo(fx, y1 + side * 0.03); ctx.lineTo(fx + 0.085, y1 - side * 0.07); ctx.stroke();
+      ctx.strokeStyle = '#f0d878'; ctx.lineWidth = 0.042; ctx.beginPath();
+      ctx.moveTo(fx - 0.06, side * (0.22 + off)); ctx.lineTo(fx, side * (0.3 + off)); ctx.lineTo(fx + 0.06, side * (0.22 + off)); ctx.stroke();
+    }
     const filter = e.splitterFilter && ITEMS[e.splitterFilter] && !ITEMS[e.splitterFilter].fluid ? e.splitterFilter : '';
     if (filter) {
       ctx.fillStyle = ITEMS[filter].color || '#ffffff';
-      ctx.beginPath(); ctx.arc(0, 0, 0.055, 0, 6.28); ctx.fill();
+      ctx.beginPath(); ctx.arc(fx, 0, 0.055, 0, 6.28); ctx.fill();
     }
-    this.drawBeltItems(ctx, e, o);
+    ctx.save(); ctx.scale(len, wid); this.drawBeltItems(ctx, e, o); ctx.restore();
     ctx.restore();
   }
   drawInserter(ctx, e, o) {
@@ -2338,9 +2351,10 @@ export class Renderer {
       else { const f = fpo(e); ctx.strokeStyle = 'rgba(255,220,120,.8)'; ctx.lineWidth = 0.055; ctx.setLineDash([0.16, 0.1]); ctx.strokeRect(e.x + 0.02, e.y + 0.02, f.w - 0.04, f.h - 0.04); ctx.setLineDash([]); }
     }
   }
-  clientCanPlace(st, type, x, y, tileMap) {
+  clientCanPlace(st, type, x, y, tileMap, dir = 0) {
     const def = BUILDINGS[type]; if (!def) return { ok: false, why: '未知建筑' };
-    const fw = def.w || 1, fh = def.h || 1;
+    const fp = footprintOf(type, dir);
+    const fw = fp.w, fh = fp.h;
     if (x < 0 || y < 0 || x + fw > W || y + fh > H) return { ok: false, why: '超出地图' };
     if (def.item === 'landfill') {
       const t = st.map.terrain[y * W + x];
@@ -2386,8 +2400,9 @@ export class Renderer {
   }
   drawGhost(ctx, type, cx, cy, dir, o, alpha = 0.6, opts = {}) {
     const def = BUILDINGS[type]; if (!def) return;
-    const fw = def.w || 1, fh = def.h || 1;
     const nd = (((Number(dir) || 0) % 4) + 4) % 4;
+    const fp = footprintOf({ type, dir: nd });
+    const fw = fp.w, fh = fp.h;
     ctx.save();
     ctx.globalAlpha = alpha;
     // 占位底色（不画虚线框）；建筑本身由与占格同尺寸的模型直接绘制
@@ -2416,9 +2431,10 @@ export class Renderer {
     const { x, y } = pos;
     if (g.selected?.kind === 'item') {
       const type = g.selected.building;
-      const chk = this.clientCanPlace(st, type, x, y, g.tileMap);
+      const fp = footprintOf({ type, dir: g.buildDir });
+      const chk = this.clientCanPlace(st, type, x, y, g.tileMap, g.buildDir);
       const def = BUILDINGS[type];
-      const fw = def.w || 1, fh = def.h || 1;
+      const fw = fp.w, fh = fp.h;
       // 覆盖范围
       if (def.pole || def.roboport || def.turret || def.radar) {
         const range = def.pole?.wire || def.roboport?.range || def.turret?.range || 20;
@@ -2437,17 +2453,17 @@ export class Renderer {
       if (bp) {
         const fh = !!g.bpFlipH, fv = !!g.bpFlipV;
         for (const be of bp.entities) {
-          const bx = x + (fh ? bp.w - 1 - be.dx : be.dx), by = y + (fv ? bp.h - 1 - be.dy : be.dy);
-          let dir = be.dir; if (fh) dir = flipDirection(dir, 'h'); if (fv) dir = flipDirection(dir, 'v');
+          const pl = blueprintPlacement(be, bp, fh, fv);
+          const bx = x + pl.x, by = y + pl.y, dir = pl.dir;
           let bt = normalizeBeltTurn(be.beltTurn); if (fh) bt = flipBeltTurn(bt, 'h'); if (fv) bt = flipBeltTurn(bt, 'v');
           let so; if (Number.isInteger(Number(be.splitterOutputs))) { so = Number(be.splitterOutputs); if (fh) so = flipSplitterMask(so, 'h'); if (fv) so = flipSplitterMask(so, 'v'); }
-          const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap);
-          const bd = BUILDINGS[be.type] || {};
-          if (chk.ok) this.drawGhost(ctx, be.type, bx + (bd.w || 1) / 2, by + (bd.h || 1) / 2, dir, o, 0.5, { dirHint: false, beltTurn: bt, splitterOutputs: so });
-          else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, bd.w || 1, bd.h || 1); }
+          const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap, dir);
+          const bd = footprintOf({ type: be.type, dir });
+          if (chk.ok) this.drawGhost(ctx, be.type, bx + bd.w / 2, by + bd.h / 2, dir, o, 0.5, { dirHint: false, beltTurn: bt, splitterOutputs: so });
+          else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, bd.w, bd.h); }
         }
       }
-      ctx.strokeStyle = 'rgba(150,215,255,.7)'; ctx.lineWidth = 0.05; ctx.setLineDash([0.2, 0.12]); const bp2 = st.blueprints[g.selected.id]; if (bp2) { ctx.strokeRect(x, y, bp2.w, bp2.h); ctx.setLineDash([]); }
+      ctx.strokeStyle = 'rgba(150,215,255,.7)'; ctx.lineWidth = 0.05; ctx.setLineDash([0.2, 0.12]); const bp2 = st.blueprints[g.selected.id]; if (bp2) { const bs = blueprintSize(bp2); ctx.strokeRect(x, y, bs.w, bs.h); ctx.setLineDash([]); }
     }
     if (g.buildCapture) {
       const sx = g.captureStart?.x ?? x, sy = g.captureStart?.y ?? y;

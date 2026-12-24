@@ -17,11 +17,16 @@ const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // ── 建筑占格（e.x/e.y 保存左上角格，炉子/矿机/组装机等 2×2、3×3 建筑按占格参与碰撞、交互与渲染）──
-export const LAYOUT_VERSION = 3;
-export function footprintOf(eOrType) {
+export const LAYOUT_VERSION = 4;
+export function footprintOf(eOrType, dirOverride) {
   const type = typeof eOrType === 'string' ? eOrType : eOrType?.type;
   const def = BUILDINGS[type];
-  return { w: Math.max(1, Number(def?.w) || 1), h: Math.max(1, Number(def?.h) || 1) };
+  let w = Math.max(1, Number(def?.w) || 1), h = Math.max(1, Number(def?.h) || 1);
+  if (def?.rotateFootprint) {
+    const dir = dirOverride !== undefined ? (Number(dirOverride) || 0) : (Number(eOrType?.dir) || 0);
+    if (dir & 1) [w, h] = [h, w];
+  }
+  return { w, h };
 }
 export function entityCenter(e) {
   const { w, h } = footprintOf(e);
@@ -1484,7 +1489,7 @@ export function initEntityState(state, e, opts = {}) {
 export function addEntity(state, type, x, y, dir = 0, opts = {}) {
   const def = BUILDINGS[type];
   if (!def || !inMap(x, y)) return null;
-  const { w, h } = footprintOf(type);
+  const { w, h } = footprintOf(type, dir);
   if (x + w > W || y + h > H) return null;
   for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
     if (entityAt(state, x + dx, y + dy)) return null;
@@ -1702,6 +1707,14 @@ export function beltInsert(b, item, n = 1, p = 0, lane) {
   return n;
 }
 function beltEntityDir(e) { return ((Math.round(Number(e?.dir) || 0) % 4) + 4) % 4; }
+function splitterFrontTile(b) {
+  const { w, h } = footprintOf(b);
+  const dir = beltEntityDir(b);
+  if (dir === 0) return { x: b.x + w - 1, y: b.y + Math.floor((h - 1) / 2) };
+  if (dir === 1) return { x: b.x + Math.floor((w - 1) / 2), y: b.y + h - 1 };
+  if (dir === 2) return { x: b.x, y: b.y + Math.floor((h - 1) / 2) };
+  return { x: b.x + Math.floor((w - 1) / 2), y: b.y };
+}
 function targetOfBelt(e) {
   const outDir = BUILDINGS[e.type]?.belt ? beltExitDir(e.dir, e.beltTurn) : beltEntityDir(e);
   const d = DIRS[outDir];
@@ -1781,10 +1794,11 @@ function tryPushBelt(state, b, item, n, lane) {
   }
   let targets;
   if (def.splitter) {
+    const base = splitterFrontTile(b);
     targets = splitterOrderedRels(b, item.it).map(rel => {
       const outDir = (beltEntityDir(b) + SPLITTER_REL_OFFSETS[rel]) % 4;
       const d = DIRS[outDir];
-      return { x: b.x + d.dx, y: b.y + d.dy, dir: outDir };
+      return { x: base.x + d.dx, y: base.y + d.dy, dir: outDir };
     });
   } else {
     const t = targetOfBelt(b);
@@ -3348,7 +3362,7 @@ export function canPlaceType(state, type, x, y, dir, opts = {}) {
   if (!inMap(x, y)) return { ok: false, why: '超出地图边界' };
   const def = BUILDINGS[type];
   if (!def) return { ok: false, why: '未知建筑' };
-  const { w, h } = footprintOf(type);
+  const { w, h } = footprintOf(type, dir);
   if (x + w > W || y + h > H) return { ok: false, why: '超出地图边界' };
   const existing = entityAt(state, x, y);
   const terrain = terrainAt(state, x, y);
@@ -3507,6 +3521,34 @@ function findGroundDropPos(state, p) {
 }
 
 // 镜像方向：水平翻转左右、垂直翻转上下；每次镜像都会交换实体自身的左右手（传送带弯道/分流器侧出口）
+// 蓝图尺寸：自动补齐多格建筑锚点之外的占格范围，避免蓝图边缘裁掉多格建筑
+const _bpSizeCache = new WeakMap();
+export function blueprintSize(bp) {
+  if (!bp || typeof bp !== 'object') return { w: Math.max(1, Number(bp?.w) || 1), h: Math.max(1, Number(bp?.h) || 1) };
+  const cached = _bpSizeCache.get(bp);
+  const len = Array.isArray(bp.entities) ? bp.entities.length : 0;
+  if (cached && cached.entities === bp.entities && cached.len === len && cached.w0 === bp.w && cached.h0 === bp.h) return { w: cached.w, h: cached.h };
+  let w = Math.max(1, Number(bp.w) || 1), h = Math.max(1, Number(bp.h) || 1);
+  for (const be of Array.isArray(bp.entities) ? bp.entities : []) {
+    if (!be || !BUILDINGS[be.type]) continue;
+    const f = footprintOf({ type: be.type, dir: be.dir });
+    w = Math.max(w, (Number(be.dx) || 0) + f.w);
+    h = Math.max(h, (Number(be.dy) || 0) + f.h);
+  }
+  _bpSizeCache.set(bp, { entities: bp.entities, len, w0: bp.w, h0: bp.h, w, h });
+  return { w, h };
+}
+// 计算蓝图内某个建筑在放置/翻转后的实际锚点与朝向
+export function blueprintPlacement(be, bp, flipH, flipV) {
+  let dir = ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4;
+  if (flipH) dir = flipDirection(dir, 'h');
+  if (flipV) dir = flipDirection(dir, 'v');
+  const orig = footprintOf({ type: be.type, dir: be.dir });
+  const size = blueprintSize(bp);
+  const x = flipH ? size.w - ((Number(be.dx) || 0) + orig.w) : (Number(be.dx) || 0);
+  const y = flipV ? size.h - ((Number(be.dy) || 0) + orig.h) : (Number(be.dy) || 0);
+  return { x, y, dir };
+}
 export function flipDirection(dir, axis) {
   const d = ((Math.round(Number(dir) || 0) % 4) + 4) % 4;
   return axis === 'h' ? [2, 1, 0, 3][d] : [0, 3, 2, 1][d];
@@ -3698,7 +3740,41 @@ export function applyAction(state, playerId, a, events) {
       if (!e || e.ghost || !def || def.ruin || def.tombstone || def.train || def.trainCar) return;
       if (distanceToEntity(e, p.x, p.y) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法旋转', to: playerId }); return; }
       const step = a.reverse ? 3 : 1;
-      e.dir = ((e.dir || 0) + step) & 3;
+      const newDir = ((e.dir || 0) + step) & 3;
+      const oldF = footprintOf(e), newF = footprintOf(e.type, newDir);
+      if (newF.w !== oldF.w || newF.h !== oldF.h) {
+        // 分流器等随朝向交换宽高的建筑：旋转时保持近似位置，不压住别的建筑
+        const cx2 = e.x + oldF.w / 2, cy2 = e.y + oldF.h / 2;
+        const ix = cx2 - newF.w / 2, iy = cy2 - newF.h / 2;
+        const cands = [
+          { x: e.x, y: e.y },
+          { x: Math.floor(ix + 0.5), y: Math.floor(iy + 0.5) },
+          { x: Math.floor(ix), y: Math.floor(iy) },
+          { x: Math.ceil(ix), y: Math.ceil(iy) },
+          { x: Math.floor(ix), y: Math.ceil(iy) },
+          { x: Math.ceil(ix), y: Math.floor(iy) }
+        ];
+        const seen = new Set(); let found = null;
+        for (const c of cands) {
+          const k = c.x + ',' + c.y;
+          if (seen.has(k)) continue; seen.add(k);
+          if (c.x < 0 || c.y < 0 || c.x + newF.w > W || c.y + newF.h > H) continue;
+          let blocked = false;
+          for (let dy = 0; dy < newF.h && !blocked; dy++) for (let dx = 0; dx < newF.w; dx++) {
+            const oid = entityAt(state, c.x + dx, c.y + dy);
+            if (oid && oid.id !== e.id) { blocked = true; break; }
+          }
+          if (!blocked) { found = c; break; }
+        }
+        if (!found) { events.push({ type: 'toast', text: '旋转空间不足，周围被挡住', to: playerId }); return; }
+        const tm = getTileMap(state);
+        for (let dy = 0; dy < oldF.h; dy++) for (let dx = 0; dx < oldF.w; dx++) {
+          const k = IDX(e.x + dx, e.y + dy); if (tm.get(k) === e.id) tm.delete(k);
+        }
+        e.x = found.x; e.y = found.y; e.dir = newDir;
+        for (let dy = 0; dy < newF.h; dy++) for (let dx = 0; dx < newF.w; dx++) tm.set(IDX(e.x + dx, e.y + dy), e.id);
+        state._entityRev = (Number(state._entityRev) || 0) + 1;
+      } else e.dir = newDir;
       // 旋转后同步调整传送带等实体附带的朝向字段
       if (typeof e.outputDir === 'number') e.outputDir = (e.outputDir + step) & 3;
       events.push({ type: 'sfx', name: 'click' });
@@ -4172,11 +4248,21 @@ export function applyAction(state, playerId, a, events) {
       const x1 = Math.min(a.x1, a.x2), y1 = Math.min(a.y1, a.y2), x2 = Math.max(a.x1, a.x2), y2 = Math.max(a.y1, a.y2);
       if ((x2 - x1 + 1) * (y2 - y1 + 1) > 1600) { events.push({ type: 'toast', text: '蓝图区域过大', to: playerId }); return; }
       const ents = [];
+      const picked = [];
+      let minX = x1, minY = y1, maxX = x2, maxY = y2;
       for (const id in state.entities) {
         const e = state.entities[id];
-        if (e.ghost || e.x < x1 || e.x > x2 || e.y < y1 || e.y > y2) continue;
-        if (['train', 'rail'].includes(e.type)) continue;
-        const copy = { type: e.type, dx: e.x - x1, dy: e.y - y1, dir: e.dir };
+        if (e.ghost || ['train', 'rail'].includes(e.type)) continue;
+        const f = footprintOf(e);
+        // 与框选范围有任意占格相交即纳入蓝图（多格建筑不会被框选边缘裁掉）
+        if (e.x > x2 || e.y > y2 || e.x + f.w - 1 < x1 || e.y + f.h - 1 < y1) continue;
+        picked.push(e);
+        minX = Math.min(minX, e.x); minY = Math.min(minY, e.y);
+        maxX = Math.max(maxX, e.x + f.w - 1); maxY = Math.max(maxY, e.y + f.h - 1);
+      }
+      if ((maxX - minX + 1) * (maxY - minY + 1) > 2500) { events.push({ type: 'toast', text: '蓝图区域过大', to: playerId }); return; }
+      for (const e of picked) {
+        const copy = { type: e.type, dx: e.x - minX, dy: e.y - minY, dir: e.dir };
         if (BUILDINGS[e.type].belt) copy.beltTurn = normalizeBeltTurn(e.beltTurn);
         if (BUILDINGS[e.type].splitter && Number.isInteger(Number(e.splitterOutputs)) && Number(e.splitterOutputs) >= 1 && Number(e.splitterOutputs) <= 7) copy.splitterOutputs = Number(e.splitterOutputs);
         if (BUILDINGS[e.type].machine && e.recipe) copy.recipe = e.recipe;
@@ -4188,7 +4274,7 @@ export function applyAction(state, playerId, a, events) {
       }
       if (!ents.length) { events.push({ type: 'toast', text: '框选范围内没有可保存的建筑', to: playerId }); return; }
       const bid = 'bp' + (state.nextId++);
-      state.blueprints[bid] = { id: bid, name: String(a.name || `蓝图 ${Object.keys(state.blueprints).length + 1}`).slice(0, 24), w: x2 - x1 + 1, h: y2 - y1 + 1, entities: ents, createdAt: Date.now() };
+      state.blueprints[bid] = { id: bid, name: String(a.name || `蓝图 ${Object.keys(state.blueprints).length + 1}`).slice(0, 24), w: maxX - minX + 1, h: maxY - minY + 1, entities: ents, createdAt: Date.now() };
       events.push({ type: 'blueprint-saved', id: bid, to: playerId });
       break;
     }
@@ -4198,7 +4284,7 @@ export function applyAction(state, playerId, a, events) {
       if (!raw || typeof raw !== 'object') return;
       const w = Math.floor(Number(raw.w)), h = Math.floor(Number(raw.h));
       const ents = Array.isArray(raw.entities) ? raw.entities : [];
-      if (!(w >= 1 && h >= 1 && w <= 100 && h <= 100 && w * h <= 1600) || ents.length > 1600) {
+      if (!(w >= 1 && h >= 1 && w <= 100 && h <= 100 && w * h <= 2500) || ents.length > 1600) {
         events.push({ type: 'toast', text: '蓝图格式无效或区域过大', to: playerId });
         return;
       }
@@ -4238,6 +4324,16 @@ export function applyAction(state, playerId, a, events) {
         events.push({ type: 'toast', text: '蓝图里没有可导入的建筑', to: playerId });
         return;
       }
+      let finalW = w, finalH = h;
+      for (const be of clean) {
+        const f = footprintOf(be);
+        finalW = Math.max(finalW, be.dx + f.w);
+        finalH = Math.max(finalH, be.dy + f.h);
+      }
+      if (finalW > 100 || finalH > 100 || finalW * finalH > 2500) {
+        events.push({ type: 'toast', text: '蓝图格式无效或区域过大', to: playerId });
+        return;
+      }
       state.blueprints = state.blueprints || {};
       if (Object.keys(state.blueprints).length >= 120) {
         events.push({ type: 'toast', text: '蓝图库已满（最多 120 个），请先删除一些蓝图', to: playerId });
@@ -4247,7 +4343,7 @@ export function applyAction(state, playerId, a, events) {
       state.blueprints[nid] = {
         id: nid,
         name: String(raw.name || '导入的蓝图').trim().slice(0, 24) || '导入的蓝图',
-        w, h, entities: clean, createdAt: Date.now()
+        w: finalW, h: finalH, entities: clean, createdAt: Date.now()
       };
       events.push({ type: 'blueprint-imported', id: nid, to: playerId });
       break;
@@ -4258,14 +4354,10 @@ export function applyAction(state, playerId, a, events) {
       const flipH = !!a.flipH, flipV = !!a.flipV;
       let placed = 0;
       for (const be of bp.entities) {
-        const bx = flipH ? bp.w - 1 - be.dx : be.dx;
-        const by = flipV ? bp.h - 1 - be.dy : be.dy;
-        const x = a.x + bx, y = a.y + by;
+        const place = blueprintPlacement(be, bp, flipH, flipV);
+        const x = a.x + place.x, y = a.y + place.y;
         if (!inMap(x, y)) continue;
-        if (entityAt(state, x, y)) continue;
-        let dir = ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4;
-        if (flipH) dir = flipDirection(dir, 'h');
-        if (flipV) dir = flipDirection(dir, 'v');
+        const dir = place.dir;
         let beltTurn = normalizeBeltTurn(be.beltTurn);
         if (flipH) beltTurn = flipBeltTurn(beltTurn, 'h');
         if (flipV) beltTurn = flipBeltTurn(beltTurn, 'v');
@@ -4331,15 +4423,17 @@ export function applyAction(state, playerId, a, events) {
       const rps = Object.values(state.entities).filter(e => e && !e.ghost && e.type === 'roboport' && (e.sat ?? 0) > 0.05);
       if (!rps.length) { events.push({ type: 'toast', text: '自动施工需要至少一座通电的机器人指令中心（并装入建设机器人）', to: playerId }); return; }
       const anchor = p ? { x: Math.floor(p.x), y: Math.floor(p.y) } : { x: Math.floor(rps[0].x), y: Math.floor(rps[0].y) };
+      const bpSize = blueprintSize(bp);
       const canAt = (x0, y0) => {
-        if (x0 < 1 || y0 < 1 || x0 + bp.w >= W - 1 || y0 + bp.h >= H - 1) return false;
+        if (x0 < 1 || y0 < 1 || x0 + bpSize.w >= W - 1 || y0 + bpSize.h >= H - 1) return false;
         for (const be of bp.entities) {
           if (be.type === 'train' || be.type === 'rail') return false;
-          if (!canPlaceType(state, be.type, x0 + be.dx, y0 + be.dy, be.dir).ok) return false;
+          const place = blueprintPlacement(be, bp, false, false);
+          if (!canPlaceType(state, be.type, x0 + place.x, y0 + place.y, place.dir).ok) return false;
         }
         return true;
       };
-      const cx = anchor.x - Math.floor(bp.w / 2), cy = anchor.y - Math.floor(bp.h / 2);
+      const cx = anchor.x - Math.floor(bpSize.w / 2), cy = anchor.y - Math.floor(bpSize.h / 2);
       let start = null;
       for (let rad = 0; rad <= 30 && !start; rad++) {
         for (let dy = -rad; dy <= rad && !start; dy++) for (let dx = -rad; dx <= rad && !start; dx++) {
@@ -4350,13 +4444,14 @@ export function applyAction(state, playerId, a, events) {
       if (!start) { events.push({ type: 'toast', text: '基地附近 30 格内找不到能放下整张蓝图的空地，请清理障碍或靠近空地再试', to: playerId }); return; }
       let placed = 0;
       for (const be of bp.entities) {
-        const x = start.x + be.dx, y = start.y + be.dy;
-        if (!inMap(x, y) || entityAt(state, x, y) || !canPlaceType(state, be.type, x, y, be.dir).ok) continue;
+        const place = blueprintPlacement(be, bp, false, false);
+        const x = start.x + place.x, y = start.y + place.y;
+        if (!inMap(x, y) || !canPlaceType(state, be.type, x, y, place.dir).ok) continue;
         const opts = { ghost: true };
         if (BUILDINGS[be.type].belt) opts.beltTurn = normalizeBeltTurn(be.beltTurn);
         if (BUILDINGS[be.type].splitter && Number.isInteger(Number(be.splitterOutputs)) && Number(be.splitterOutputs) >= 1 && Number(be.splitterOutputs) <= 7) opts.splitterOutputs = Number(be.splitterOutputs);
         for (const k of ['recipe', 'stationName', 'signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
-        addEntity(state, be.type, x, y, be.dir, opts);
+        addEntity(state, be.type, x, y, place.dir, opts);
         placed++;
       }
       const need = {};
