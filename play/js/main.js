@@ -371,6 +371,7 @@ function onJoined(msg) {
   syncQuestTrackerDrawer();
   renderBuildTabs(); renderBuildItems(); updateHint(); renderChatLog(); updateHud(true); renderQuestTracker();
   toast(`房间 ${G.code} 已开启${msg.isNew ? '（新存档）' : ''}`, 'good');
+  if (msg.notice) setTimeout(() => toast(msg.notice, 'warn'), 260);
   if (!G.host) toast(`已加入房间 ${G.code}，和房主一起建设同一座工厂`, 'good');
   if (reconnecting) {
     G.reconnectTries = 0;

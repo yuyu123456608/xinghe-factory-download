@@ -5,7 +5,7 @@ import {
   createGame, addPlayer, applyAction, tickGame,
   exportFullState, exportLightState, packLightState, createLightSnapshotDiffer, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
   encodeSnapshotBinary, decodeSnapshotBinary, isSnapshotBinary,
-  ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave, migrateFootprintLayout, refreshCreativeState
+  ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave, migrateFootprintLayout, formatFootprintMigrationNotice, refreshCreativeState
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
 import { writeFuelBackup, readFuelBackup, applyFuelBackup, clearFuelBackupIfCovered } from './save-recovery.js';
@@ -407,7 +407,13 @@ async function loadLocalSave(id) {
   // 上一次退出/关闭时若 IndexedDB 异步写入被系统中断，用同步写入的燃料与背包备份补回最新进度
   const recovered = applyFuelBackup(data, readFuelBackup(null, id));
   rebuildTileMap(data);
-  if (migrateFootprintLayout(data).changed) { rebuildTileMap(data); await writeLocalSave(data).catch(() => {}); }
+  const migRes = migrateFootprintLayout(data);
+  if (migRes.changed) {
+    const notice = formatFootprintMigrationNotice(migRes);
+    if (notice) data._loadNotice = notice;
+    rebuildTileMap(data);
+    await writeLocalSave(data).catch(() => {});
+  }
   if (data.creative) refreshCreativeState(data);
   if (recovered) await writeLocalSave(data).catch(() => {});
   return data;
@@ -741,7 +747,7 @@ export class P2PTransport {
     if (this.role !== 'lobby') { this._error('当前还在房间或正在连接中，请先离开再开房'); return; }
     this.role = 'creating';
     try {
-      let state, saveId, isNew = false;
+      let state, saveId, isNew = false, loadNotice = '';
       if (msg.newSaveName || !msg.saveId) {
         const saveName = String(msg.newSaveName || '新的星核').slice(0, 28);
         const seed = Number(msg.seed) || Math.floor(Math.random() * 1e9);
@@ -754,6 +760,7 @@ export class P2PTransport {
         if (!safeId(msg.saveId)) { this.role = 'lobby'; this._error('存档编号无效'); return; }
         state = await loadLocalSave(msg.saveId);
         if (!state) { this.role = 'lobby'; this._error('找不到这个存档'); return; }
+        loadNotice = state._loadNotice || ''; delete state._loadNotice;
         saveId = msg.saveId;
       }
       const localId = 'host-' + randToken(6);
@@ -775,7 +782,7 @@ export class P2PTransport {
       this._emit({
         t: 'joined', code: room.code, playerId: room.localId, host: true,
         roomName: room.state.name, state: exportFullState(room.state),
-        saveId: room.saveId, isNew: room.isNew
+        saveId: room.saveId, isNew: room.isNew, notice: loadNotice
       });
       this._startLoop(room);
       this._startHostRelay(room);

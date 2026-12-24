@@ -1066,30 +1066,9 @@ export function migrateFootprintLayout(state) {
         }
       }
     }
-    // 空地都被占满时，允许覆盖普通 1×1 建筑（把它们拆下返还），但绝不覆盖另一座多格建筑
-    if (!use) {
-      if (canFit(e, baseX, baseY, true)) use = { x: baseX, y: baseY };
-      else {
-        for (let r = 1; r <= 12 && !use; r++) {
-          for (let oy = -r; oy <= r && !use; oy++) for (let ox = -r; ox <= r && !use; ox++) {
-            if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
-            const tx = baseX + ox, ty = baseY + oy;
-            if (canFit(e, tx, ty, true)) use = { x: tx, y: ty };
-          }
-        }
-      }
-    }
+    // 没有空闲位置时不再覆盖周边普通建筑（避免 9×9 火箭井拆掉整片基地），直接拆除这座多格建筑并返还物品
     if (!use) { dropOrRefund(e); continue; }
     clearOcc(e.id);
-    const blockers = new Set();
-    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
-      const oid = occupied.get(IDX(use.x + dx, use.y + dy));
-      if (oid && oid !== e.id) blockers.add(oid);
-    }
-    for (const bid of blockers) {
-      const ce = state.entities[bid];
-      if (ce) dropOrRefund(ce); else clearOcc(bid);
-    }
     const moved = (use.x !== oldX || use.y !== oldY);
     e.x = use.x; e.y = use.y;
     setOcc(e);
@@ -1100,6 +1079,17 @@ export function migrateFootprintLayout(state) {
   state._taskCounts = null;
   rebuildTileMap(state);
   return { changed: true, refunded, relocated };
+}
+// 旧存档占格迁移结果转成给玩家看的一次性提示
+export function formatFootprintMigrationNotice(res) {
+  if (!res || !res.changed) return '';
+  const moved = Array.isArray(res.relocated) ? res.relocated.length : 0;
+  const refunded = Array.isArray(res.refunded) ? res.refunded.length : 0;
+  if (!moved && !refunded) return '';
+  const parts = [];
+  if (moved) parts.push(`搬迁 ${moved} 座多格建筑`);
+  if (refunded) parts.push(`拆除返还 ${refunded} 座`);
+  return `旧存档已适配新占格：${parts.join('，')}；请检查基地布局`;
 }
 export function entityAt(state, x, y) {
   if (!inMap(x, y)) return null;
