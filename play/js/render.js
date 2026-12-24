@@ -1003,6 +1003,530 @@ export class Renderer {
     } catch (e) { /* ignore */ }
   }
 
+  // ── 多格建筑原生绘制（每个建筑按实际占格重新画，不再把 1×1 图标整体拉伸）──
+  _mtShadow(ctx, w, h, noShadow, inset = 0.1) {
+    if (noShadow) return;
+    ctx.fillStyle = 'rgba(0,0,0,.26)';
+    roundRect(ctx, -w / 2 + inset, -h / 2 + inset + 0.08, w - inset * 2, h - inset * 2, Math.min(w, h) * 0.16);
+    ctx.fill();
+  }
+  _mtLamp(ctx, e, x, y, r = 0.075, on) {
+    const lit = on === undefined ? e.working : on;
+    ctx.fillStyle = lit ? '#7ce38a' : '#655246';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.28); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = Math.max(0.022, r * 0.28); ctx.stroke();
+  }
+  _mtBar(ctx, e, o, x, y, w, h, color, frac) {
+    const p = Math.max(0, Math.min(1, frac));
+    ctx.fillStyle = '#182129'; roundRect(ctx, x, y, w, h, h * 0.35); ctx.fill();
+    if (p > 0.001) { ctx.fillStyle = color; roundRect(ctx, x, y, Math.max(h, w * p), h, h * 0.35); ctx.fill(); }
+  }
+  _mtFrame(ctx, w, h, col, pad = 0.12, radius = 0.22, inner = '#27333d') {
+    roundRect(ctx, -w / 2 + pad, -h / 2 + pad, w - pad * 2, h - pad * 2, radius);
+    const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+    g.addColorStop(0, shade(col, 1.28)); g.addColorStop(0.55, shade(col, 0.96)); g.addColorStop(1, shade(col, 0.58));
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = shade(col, 0.38); ctx.lineWidth = 0.055; ctx.stroke();
+    if (inner) {
+      roundRect(ctx, -w / 2 + pad + 0.16, -h / 2 + pad + 0.16, w - pad * 2 - 0.32, h - pad * 2 - 0.32, Math.max(0.08, radius - 0.08));
+      ctx.fillStyle = inner; ctx.globalAlpha = 0.36; ctx.fill(); ctx.globalAlpha = 1;
+    }
+  }
+  drawNativeMulti(ctx, e, o, def, fp, opts = {}) {
+    const w = fp.w, h = fp.h, draw = def.draw;
+    ctx.save();
+    ctx.translate(e.x + w / 2, e.y + h / 2);
+    if (VISUAL_ROTATE_DRAWS.has(draw)) {
+      const rot = ((((Number(e.dir) || 0) % 4) + 4) % 4);
+      if (rot) ctx.rotate(rot * Math.PI / 2);
+    }
+    this._mtShadow(ctx, w, h, opts.noShadow);
+    switch (draw) {
+      case 'boiler': this._mtBoiler(ctx, e, o, def, w, h); break;
+      case 'engine': this._mtEngine(ctx, e, o, def, w, h); break;
+      case 'furnace': this._mtFurnace(ctx, e, o, def, w, h); break;
+      case 'assembler': this._mtAssembler(ctx, e, o, def, w, h); break;
+      case 'drill': this._mtDrill(ctx, e, o, def, w, h); break;
+      case 'pumpjack': this._mtPumpjack(ctx, e, o, def, w, h); break;
+      case 'refinery': this._mtRefinery(ctx, e, o, def, w, h); break;
+      case 'chemical': this._mtChemical(ctx, e, o, def, w, h); break;
+      case 'lab': this._mtLab(ctx, e, o, def, w, h); break;
+      case 'roboport': this._mtRoboport(ctx, e, o, def, w, h); break;
+      case 'turret': this._mtTurret(ctx, e, o, def, w, h); break;
+      case 'radar': this._mtRadar(ctx, e, o, def, w, h); break;
+      case 'tank': this._mtTank(ctx, e, o, def, w, h); break;
+      case 'solar': case 'solarBig': this._mtSolar(ctx, e, o, def, w, h); break;
+      case 'wind': this._mtWind(ctx, e, o, def, w, h); break;
+      case 'battery': this._mtBattery(ctx, e, o, def, w, h); break;
+      case 'pole': this._mtPole(ctx, e, o, def, w, h); break;
+      case 'silo': this._mtSilo(ctx, e, o, def, w, h); break;
+      case 'station': this._mtStation(ctx, e, o, def, w, h); break;
+      case 'reactor': this._mtReactor(ctx, e, o, def, w, h); break;
+      case 'centrifuge': this._mtCentrifuge(ctx, e, o, def, w, h); break;
+      case 'beacon': this._mtBeacon(ctx, e, o, def, w, h); break;
+      case 'chest': this._mtWarehouse(ctx, e, o, def, w, h); break;
+      default: ctx.restore(); return false;
+    }
+    ctx.restore();
+    return true;
+  }
+  _mtBoiler(ctx, e, o, def, w, h) {
+    const isEx = e.type === 'heat-exchanger';
+    const col = isEx ? '#7f97a6' : (ITEMS[e.type]?.color || '#c88c48');
+    if (isEx) {
+      // 3×2 横向换热器：外壳、两端管箱、中间管束、顶部散热片
+      roundRect(ctx, -1.36, -0.74, 2.72, 1.48, 0.18); const g = ctx.createLinearGradient(0, -0.74, 0, 0.74); g.addColorStop(0, shade(col, 1.28)); g.addColorStop(0.55, shade(col, 0.95)); g.addColorStop(1, shade(col, 0.56)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.38); ctx.lineWidth = 0.055; ctx.stroke();
+      // 顶部散热鳍片
+      for (let k = 0; k < 9; k++) { const x = -0.98 + k * 0.245; roundRect(ctx, x, -0.92, 0.14, 0.26, 0.04); ctx.fillStyle = k % 2 ? '#aeb9c0' : '#8c9aa4'; ctx.fill(); ctx.strokeStyle = '#52606b'; ctx.lineWidth = 0.025; ctx.stroke(); }
+      // 管口
+      for (const x of [-1.28, 1.28]) {
+        roundRect(ctx, x - 0.1, -0.42, 0.2, 0.84, 0.06); ctx.fillStyle = '#394751'; ctx.fill(); ctx.strokeStyle = '#a8b6c0'; ctx.lineWidth = 0.035; ctx.stroke();
+        ctx.fillStyle = '#d2dde4'; ctx.beginPath(); ctx.arc(x, -0.42, 0.08, 0, 6.28); ctx.fill(); ctx.fillStyle = '#d2dde4'; ctx.beginPath(); ctx.arc(x, 0.42, 0.08, 0, 6.28); ctx.fill();
+      }
+      // 管束观察窗
+      roundRect(ctx, -0.78, -0.36, 1.56, 0.7, 0.08); ctx.fillStyle = '#202b33'; ctx.fill(); ctx.strokeStyle = '#5d6e7a'; ctx.lineWidth = 0.04; ctx.stroke();
+      for (let k = 0; k < 5; k++) { ctx.strokeStyle = k % 2 ? '#d58a4f' : '#c6d1d8'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.moveTo(-0.68, -0.23 + k * 0.115); ctx.lineTo(0.68, -0.23 + k * 0.115); ctx.stroke(); }
+      // 热流体发光条与状态
+      ctx.fillStyle = `rgba(255,140,60,${e.working ? 0.72 : 0.28})`; roundRect(ctx, -0.62, 0.53, 1.24, 0.12, 0.06); ctx.fill();
+      if (e.working) { ctx.fillStyle = 'rgba(255,180,90,.22)'; ctx.beginPath(); ctx.arc(0, 0, 1.15, 0, 6.28); ctx.fill(); }
+      this._mtLamp(ctx, e, 1.04, 0.8, 0.07);
+      return;
+    }
+    // 2×3 竖向锅炉：炉体、底部火门、顶部烟道、压力表与水位窗口
+    roundRect(ctx, -0.78, -1.22, 1.56, 2.5, 0.2); const g = ctx.createLinearGradient(-0.78, 0, 0.78, 0); g.addColorStop(0, shade(col, 0.62)); g.addColorStop(0.38, shade(col, 1.28)); g.addColorStop(0.68, shade(col, 1.02)); g.addColorStop(1, shade(col, 0.55)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.4); ctx.lineWidth = 0.06; ctx.stroke();
+    // 铆接箍带
+    for (const y of [-0.84, -0.18, 0.46, 1.08]) { ctx.strokeStyle = 'rgba(40,35,30,.34)'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.moveTo(-0.74, y); ctx.lineTo(0.74, y); ctx.stroke(); ctx.fillStyle = 'rgba(255,235,200,.32)'; for (const x of [-0.56, -0.28, 0, 0.28, 0.56]) { ctx.beginPath(); ctx.arc(x, y, 0.035, 0, 6.28); ctx.fill(); } }
+    // 顶部烟道
+    roundRect(ctx, -0.3, -1.45, 0.6, 0.3, 0.07); ctx.fillStyle = '#4e5a64'; ctx.fill(); ctx.strokeStyle = '#8b99a4'; ctx.lineWidth = 0.04; ctx.stroke(); ctx.fillStyle = '#27313a'; roundRect(ctx, -0.22, -1.45, 0.44, 0.08, 0.04); ctx.fill();
+    // 压力表（保持圆形）
+    ctx.fillStyle = '#dce6ec'; ctx.beginPath(); ctx.arc(-0.34, -0.56, 0.24, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#394650'; ctx.lineWidth = 0.05; ctx.stroke();
+    ctx.strokeStyle = '#c94a3a'; ctx.lineWidth = 0.035; const ga = -2.35 + Math.sin(o.now * 1.8 + e.id) * 0.16; ctx.beginPath(); ctx.moveTo(-0.34, -0.56); ctx.lineTo(-0.34 + Math.cos(ga) * 0.17, -0.56 + Math.sin(ga) * 0.17); ctx.stroke(); ctx.fillStyle = '#394650'; ctx.beginPath(); ctx.arc(-0.34, -0.56, 0.045, 0, 6.28); ctx.fill();
+    // 水位视镜
+    roundRect(ctx, 0.2, -0.82, 0.32, 0.66, 0.1); ctx.fillStyle = '#17232b'; ctx.fill(); ctx.strokeStyle = '#8fa3b1'; ctx.lineWidth = 0.035; ctx.stroke();
+    const lvl = Math.max(0.12, Math.min(1, (e.fluids?.water || 0) / 200));
+    ctx.fillStyle = 'rgba(84,175,235,.85)'; roundRect(ctx, 0.25, -0.2 - 0.52 * lvl, 0.22, 0.52 * lvl, 0.07); ctx.fill();
+    // 底部火门
+    roundRect(ctx, -0.46, 0.4, 0.92, 0.68, 0.1); ctx.fillStyle = '#171411'; ctx.fill(); ctx.strokeStyle = '#4e4036'; ctx.lineWidth = 0.05; ctx.stroke();
+    if (e.working) { const flick = o.lowQuality ? 0.9 : 0.85 + Math.sin(o.now * 13 + e.id) * 0.15; const fg = ctx.createRadialGradient(0, 0.74, 0.02, 0, 0.74, 0.42 * flick); fg.addColorStop(0, '#fff4b0'); fg.addColorStop(0.45, '#ff9a3a'); fg.addColorStop(1, 'rgba(255,80,10,0)'); ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(0, 0.74, 0.44, 0, 6.28); ctx.fill(); } else { ctx.fillStyle = '#3e2c24'; ctx.beginPath(); ctx.arc(0, 0.74, 0.13, 0, 6.28); ctx.fill(); }
+    // 侧面接口与底部燃料条
+    ctx.fillStyle = '#56646f'; roundRect(ctx, -0.94, -0.3, 0.18, 0.54, 0.05); ctx.fill(); roundRect(ctx, 0.76, -0.3, 0.18, 0.54, 0.05); ctx.fill();
+    this._mtBar(ctx, e, o, -0.58, 1.16, 1.16, 0.11, '#ffb24a', (e.fuel || 0) / (e.fuelMax || 1));
+    this._mtLamp(ctx, e, 0.56, 0.52, 0.07);
+  }
+  _mtEngine(ctx, e, o, def, w, h) {
+    const turb = e.type === 'steam-turbine';
+    const col = ITEMS[e.type]?.color || '#b8c4cc';
+    if (turb) {
+      // 3×5 蒸汽涡轮：长筒机壳、上下蒸汽管口、转子观察窗与旋转叶片
+      roundRect(ctx, -1.3, -2.12, 2.6, 4.24, 0.28); const g = ctx.createLinearGradient(-1.3, 0, 1.3, 0); g.addColorStop(0, shade(col, 0.58)); g.addColorStop(0.3, shade(col, 1.28)); g.addColorStop(0.65, shade(col, 1.04)); g.addColorStop(1, shade(col, 0.55)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.38); ctx.lineWidth = 0.07; ctx.stroke();
+      // 加固环
+      for (const y of [-1.45, -0.5, 0.45, 1.4]) { roundRect(ctx, -1.22, y - 0.11, 2.44, 0.22, 0.08); ctx.fillStyle = shade(col, 0.74); ctx.fill(); ctx.strokeStyle = shade(col, 0.36); ctx.lineWidth = 0.035; ctx.stroke(); }
+      // 两端管口
+      roundRect(ctx, -0.52, -2.36, 1.04, 0.42, 0.09); ctx.fillStyle = '#4f5f6b'; ctx.fill(); ctx.strokeStyle = '#9fb0bc'; ctx.lineWidth = 0.045; ctx.stroke();
+      roundRect(ctx, -0.52, 1.94, 1.04, 0.42, 0.09); ctx.fillStyle = '#4f5f6b'; ctx.fill(); ctx.strokeStyle = '#9fb0bc'; ctx.lineWidth = 0.045; ctx.stroke();
+      // 三个转子观察窗
+      for (let k = 0; k < 3; k++) {
+        const cy = -1.22 + k * 1.22;
+        roundRect(ctx, -0.88, cy - 0.38, 1.76, 0.76, 0.14); ctx.fillStyle = '#1d2932'; ctx.fill(); ctx.strokeStyle = '#7d93a2'; ctx.lineWidth = 0.045; ctx.stroke();
+        ctx.save(); ctx.translate(0, cy); ctx.rotate(e.working && !o.lowQuality ? o.now * (2.2 + k * 0.4) + k : 0.3 + k);
+        ctx.fillStyle = '#94b7cc'; for (let b = 0; b < 6; b++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(0.08, -0.08); ctx.lineTo(0.63, -0.12); ctx.lineTo(0.63, 0.12); ctx.lineTo(0.08, 0.08); ctx.closePath(); ctx.fill(); }
+        ctx.fillStyle = '#d7e4ec'; ctx.beginPath(); ctx.arc(0, 0, 0.16, 0, 6.28); ctx.fill(); ctx.restore();
+      }
+      // 顶部蒸汽发光与底部排气
+      ctx.fillStyle = e.working ? `rgba(150,220,255,${0.55 + Math.sin(o.now * 5) * 0.25})` : 'rgba(90,120,140,.35)'; roundRect(ctx, -1.04, -2.28, 0.42, 0.14, 0.07); ctx.fill(); roundRect(ctx, 0.62, 1.88, 0.42, 0.14, 0.07); ctx.fill();
+      this._mtLamp(ctx, e, 0.94, 1.72, 0.075);
+      return;
+    }
+    // 3×5 蒸汽机：底座、三组汽缸与活塞、飞轮和进排气管
+    this._mtFrame(ctx, 3, 5, col, 0.12, 0.26, '#26333d');
+    for (const x of [-1.02, 1.02]) { ctx.fillStyle = '#3b4954'; roundRect(ctx, x - 0.13, -2.08, 0.26, 4.16, 0.08); ctx.fill(); ctx.strokeStyle = '#748694'; ctx.lineWidth = 0.035; ctx.stroke(); for (let k = 0; k < 7; k++) { ctx.beginPath(); ctx.arc(x, -1.78 + k * 0.6, 0.035, 0, 6.28); ctx.stroke(); } }
+    // 上下总管
+    for (const y of [-1.96, 1.96]) { roundRect(ctx, -0.92, y - 0.15, 1.84, 0.3, 0.08); ctx.fillStyle = '#576671'; ctx.fill(); ctx.strokeStyle = '#9caebb'; ctx.lineWidth = 0.04; ctx.stroke(); }
+    const ph = e.produced > 0 && !o.lowQuality ? Math.sin(o.now * 9 + e.id) * 0.26 : 0;
+    for (let k = 0; k < 3; k++) {
+      const cy = -1.42 + k * 1.42;
+      roundRect(ctx, -0.88, cy - 0.48, 1.28, 0.96, 0.18); const cg = ctx.createLinearGradient(0, cy - 0.48, 0, cy + 0.48); cg.addColorStop(0, '#d5e0e7'); cg.addColorStop(0.5, '#9db0bc'); cg.addColorStop(1, '#5b6c78'); ctx.fillStyle = cg; ctx.fill(); ctx.strokeStyle = '#43525d'; ctx.lineWidth = 0.05; ctx.stroke();
+      // 活塞杆与十字头
+      ctx.strokeStyle = '#dce6ec'; ctx.lineWidth = 0.11; ctx.beginPath(); ctx.moveTo(0.18 + ph, cy); ctx.lineTo(0.74 + ph, cy); ctx.stroke();
+      ctx.fillStyle = '#e5edf2'; ctx.beginPath(); ctx.arc(-0.22 + ph, cy, 0.22, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#3e4d58'; ctx.lineWidth = 0.04; ctx.stroke();
+      ctx.fillStyle = '#374550'; ctx.beginPath(); ctx.arc(-0.22 + ph, cy, 0.07, 0, 6.28); ctx.fill();
+      // 汽缸散热片
+      ctx.strokeStyle = 'rgba(40,52,62,.45)'; ctx.lineWidth = 0.035; for (let r = 0; r < 4; r++) { ctx.beginPath(); ctx.moveTo(-0.75, cy - 0.3 + r * 0.2); ctx.lineTo(-0.52, cy - 0.3 + r * 0.2); ctx.stroke(); }
+      this._mtLamp(ctx, e, 0.66, cy - 0.33, 0.055, e.produced > 0);
+    }
+    // 飞轮
+    ctx.save(); ctx.translate(0.76, 0.04); ctx.rotate(e.produced > 0 && !o.lowQuality ? o.now * 3 : 0);
+    ctx.strokeStyle = '#d2b566'; ctx.lineWidth = 0.12; ctx.beginPath(); ctx.arc(0, 0, 0.36, 0, 6.28); ctx.stroke(); ctx.strokeStyle = '#7d8c97'; ctx.lineWidth = 0.055; for (let k = 0; k < 4; k++) { ctx.rotate(Math.PI / 2); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -0.34); ctx.stroke(); }
+    ctx.fillStyle = '#e7d486'; ctx.beginPath(); ctx.arc(0, 0, 0.1, 0, 6.28); ctx.fill(); ctx.restore();
+    this._mtLamp(ctx, e, -1.08, -2.2, 0.07);
+  }
+  _mtFurnace(ctx, e, o, def, w, h) {
+    const col = ITEMS[e.type]?.color || '#a5947a', r = w / 2;
+    this._mtFrame(ctx, w, h, col, 0.12, 0.2, '#2a241d');
+    // 炉砖/钢板分缝
+    ctx.strokeStyle = 'rgba(35,28,20,.35)'; ctx.lineWidth = 0.045;
+    for (const y of [-r * 0.58, -r * 0.08, r * 0.42]) { ctx.beginPath(); ctx.moveTo(-r * 0.86, y); ctx.lineTo(r * 0.86, y); ctx.stroke(); }
+    // 顶部烟囱
+    roundRect(ctx, r * 0.34, -r * 0.94, r * 0.34, r * 0.62, 0.08); ctx.fillStyle = shade(col, 0.55); ctx.fill(); ctx.strokeStyle = shade(col, 0.34); ctx.lineWidth = 0.045; ctx.stroke();
+    // 炉门与火焰
+    roundRect(ctx, -r * 0.48, r * 0.08, r * 0.96, r * 0.62, 0.12); ctx.fillStyle = '#18120f'; ctx.fill(); ctx.strokeStyle = '#594638'; ctx.lineWidth = 0.055; ctx.stroke();
+    if (e.working) {
+      const flick = o.lowQuality ? 0.9 : 0.85 + Math.sin(o.now * 13 + e.id) * 0.15;
+      const fy = r * 0.42, fr = r * (0.56 + 0.04 * flick);
+      const fg = ctx.createRadialGradient(0, fy, 0.02, 0, fy, fr); fg.addColorStop(0, '#fff4b0'); fg.addColorStop(0.42, '#ff9a3a'); fg.addColorStop(1, 'rgba(255,80,10,0)');
+      ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(0, fy, fr, 0, 6.28); ctx.fill();
+    } else { ctx.fillStyle = '#46342b'; ctx.beginPath(); ctx.arc(0, r * 0.4, r * 0.16, 0, 6.28); ctx.fill(); }
+    // 侧面散热格栅
+    for (const sx of [-1, 1]) { roundRect(ctx, sx * r * 0.75 - 0.1, -r * 0.16, 0.2, r * 0.78, 0.05); ctx.fillStyle = 'rgba(25,20,16,.42)'; ctx.fill(); for (let k = 0; k < 4; k++) { ctx.strokeStyle = 'rgba(220,200,170,.22)'; ctx.lineWidth = 0.035; ctx.beginPath(); ctx.moveTo(sx * r * 0.75 - 0.08, -r * 0.04 + k * r * 0.18); ctx.lineTo(sx * r * 0.75 + 0.08, -r * 0.04 + k * r * 0.18); ctx.stroke(); } }
+    this.drawRecipeBadge(ctx, e, -r * 0.64, -r * 0.62, r * 0.36);
+    if (e.recipe) { ctx.fillStyle = ITEM_COLORS[RECIPES[e.recipe].results[0]?.item] || '#ccd'; ctx.beginPath(); ctx.arc(r * 0.68, -r * 0.48, r * 0.14, 0, 6.28); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 0.035; ctx.stroke(); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; this._mtBar(ctx, e, o, -r * 0.78, r * 0.82, r * 1.56, 0.13, def.id === 'electric-furnace' ? '#69c6ff' : '#ffc14d', this.visualProgress(e, o, rt) / rt); }
+    this._mtLamp(ctx, e, -r * 0.78, r * 0.76, 0.07);
+  }
+  _mtAssembler(ctx, e, o, def, w, h) {
+    const col = ITEMS[e.type]?.color || '#4f8fb0', r = w / 2;
+    this._mtFrame(ctx, w, h, col, 0.1, 0.24, '#25333d');
+    // 两侧机械臂轨道
+    for (const sx of [-1, 1]) { roundRect(ctx, sx * r * 0.78 - 0.13, -r * 0.66, 0.26, r * 1.32, 0.1); ctx.fillStyle = '#344651'; ctx.fill(); ctx.strokeStyle = '#738895'; ctx.lineWidth = 0.035; ctx.stroke(); }
+    // 中央操作窗
+    roundRect(ctx, -r * 0.58, -r * 0.58, r * 1.16, r * 1.16, 0.14); ctx.fillStyle = '#18252e'; ctx.fill(); ctx.strokeStyle = '#6f8898'; ctx.lineWidth = 0.045; ctx.stroke();
+    const rot = e.working && !o.lowQuality ? o.now * 1.7 : 0;
+    ctx.save(); ctx.translate(0, -r * 0.06); ctx.rotate(rot);
+    ctx.strokeStyle = '#d6c06c'; ctx.lineWidth = 0.16; ctx.beginPath(); ctx.arc(0, 0, r * 0.32, 0, 6.28); ctx.stroke();
+    ctx.lineWidth = 0.13; for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; ctx.beginPath(); ctx.moveTo(Math.cos(a) * r * 0.38, Math.sin(a) * r * 0.38); ctx.lineTo(Math.cos(a) * r * 0.54, Math.sin(a) * r * 0.54); ctx.stroke(); }
+    ctx.fillStyle = '#e8d78e'; ctx.beginPath(); ctx.arc(0, 0, r * 0.12, 0, 6.28); ctx.fill(); ctx.restore();
+    // 状态灯
+    this._mtLamp(ctx, e, -r * 0.67, -r * 0.72, 0.075);
+    this._mtLamp(ctx, e, r * 0.67, -r * 0.72, 0.075, (e.sat ?? 1) > 0.05);
+    if (e.recipe) { const res = RECIPES[e.recipe].results[0]; roundRect(ctx, -0.24, r * 0.34, 0.48, 0.48, 0.08); ctx.fillStyle = '#121a20'; ctx.fill(); ctx.fillStyle = ITEM_COLORS[res?.item] || '#ccd'; roundRect(ctx, -0.16, r * 0.42, 0.32, 0.32, 0.06); ctx.fill(); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; this._mtBar(ctx, e, o, -r * 0.68, r * 0.84, r * 1.36, 0.14, '#6fd88a', this.visualProgress(e, o, rt) / rt); }
+    else if (!e.recipe) { ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `bold ${r * 0.52}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('?', 0, r * 0.18); }
+  }
+  _mtDrill(ctx, e, o, def, w, h) {
+    const col = ITEMS[def.item]?.color || '#a7794d', r = Math.min(w, h) / 2;
+    ctx.rotate((Number(e.dir) || 0) * Math.PI / 2);
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; roundRect(ctx, -r * 0.86, -r * 0.82, r * 1.72, r * 1.64, 0.16); ctx.fill();
+    // 履带底盘
+    for (const sy of [-1, 1]) { roundRect(ctx, -r * 0.9, sy * r * 0.72 - 0.18, r * 1.8, 0.36, 0.12); ctx.fillStyle = '#343f48'; ctx.fill(); ctx.strokeStyle = '#73818c'; ctx.lineWidth = 0.035; ctx.stroke(); for (let k = 0; k < 5; k++) { ctx.fillStyle = '#8b98a2'; ctx.beginPath(); ctx.arc(-r * 0.68 + k * r * 0.34, sy * r * 0.72, 0.07, 0, 6.28); ctx.fill(); } }
+    // 机身
+    roundRect(ctx, -r * 0.72, -r * 0.46, r * 1.44, r * 0.92, 0.16); const g = ctx.createLinearGradient(0, -r * 0.46, 0, r * 0.46); g.addColorStop(0, shade(col, 1.28)); g.addColorStop(1, shade(col, 0.62)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.4); ctx.lineWidth = 0.05; ctx.stroke();
+    // 钻机中心
+    const ore = o.st.map.ore[e.y * W + e.x];
+    ctx.fillStyle = ORE_COLORS[ore] || '#55616b'; ctx.beginPath(); ctx.arc(0, 0, r * 0.42, 0, 6.28); ctx.fill();
+    if (e.working && !o.lowQuality) { ctx.save(); ctx.translate(r * 0.04, 0); ctx.rotate(o.now * 4 + e.id); ctx.fillStyle = '#d8e0e5'; ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; ctx.lineTo(Math.cos(a) * r * 0.38, Math.sin(a) * r * 0.38); ctx.lineTo(Math.cos(a + 0.5) * r * 0.15, Math.sin(a + 0.5) * r * 0.15); } ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#57646e'; ctx.lineWidth = 0.04; ctx.stroke(); ctx.restore(); }
+    else { ctx.fillStyle = '#cbd4da'; ctx.beginPath(); ctx.arc(r * 0.04, 0, r * 0.25, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#66737d'; ctx.lineWidth = 0.04; ctx.stroke(); }
+    // 正面输出箭头
+    ctx.fillStyle = '#e8c65a'; ctx.beginPath(); ctx.moveTo(r * 0.58, -r * 0.22); ctx.lineTo(r * 0.88, 0); ctx.lineTo(r * 0.58, r * 0.22); ctx.closePath(); ctx.fill();
+    this._mtLamp(ctx, e, -r * 0.62, -r * 0.58, 0.075);
+    if (def.burner) this._mtBar(ctx, e, o, -r * 0.62, r * 0.6, r * 1.24, 0.12, '#ffb24a', (e.fuel || 0) / (e.fuelMax || 1));
+    if (e.progress > 0) this._mtBar(ctx, e, o, -r * 0.8, -r * 0.92, r * 1.6, 0.1, '#7ce38a', this.visualProgress(e, o, 1));
+  }
+  _mtPumpjack(ctx, e, o, def, w, h) {
+    const r = 1.5, col = ITEMS[def.item]?.color || '#8f7f68';
+    this._mtFrame(ctx, w, h, col, 0.12, 0.22, '#26323b');
+    // 底座与井口
+    roundRect(ctx, -1.18, 0.74, 2.36, 0.42, 0.12); ctx.fillStyle = '#4b5b66'; ctx.fill(); ctx.strokeStyle = '#8fa0ab'; ctx.lineWidth = 0.045; ctx.stroke();
+    roundRect(ctx, 0.62, 0.22, 0.3, 0.58, 0.06); ctx.fillStyle = '#b6c3cc'; ctx.fill(); ctx.strokeStyle = '#4b5963'; ctx.lineWidth = 0.04; ctx.stroke();
+    // 支架
+    ctx.strokeStyle = '#7a8a96'; ctx.lineWidth = 0.12; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-0.12, 0.74); ctx.lineTo(-0.42, -0.55); ctx.moveTo(0.34, 0.74); ctx.lineTo(-0.42, -0.55); ctx.stroke();
+    // 摆梁
+    const ang = o.lowQuality ? -0.32 : -0.32 + Math.sin(o.now * 2.4 + e.id) * 0.13;
+    ctx.save(); ctx.translate(-0.3, -0.72); ctx.rotate(ang);
+    roundRect(ctx, -0.92, -0.14, 2.1, 0.28, 0.12); ctx.fillStyle = '#d9b65b'; ctx.fill(); ctx.strokeStyle = '#7d652c'; ctx.lineWidth = 0.045; ctx.stroke();
+    ctx.fillStyle = '#4c5862'; ctx.beginPath(); ctx.moveTo(0.84, -0.38); ctx.lineTo(1.26, 0); ctx.lineTo(0.84, 0.38); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#27313a'; ctx.lineWidth = 0.035; ctx.stroke();
+    ctx.fillStyle = '#9eabb5'; ctx.beginPath(); ctx.arc(-0.82, 0, 0.25, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#4c5862'; ctx.lineWidth = 0.045; ctx.stroke();
+    ctx.restore();
+    // 曲柄轮
+    ctx.save(); ctx.translate(-0.86, 0.52); ctx.rotate(o.lowQuality ? 0 : o.now * 2.2);
+    ctx.fillStyle = '#3e4c56'; ctx.beginPath(); ctx.arc(0, 0, 0.4, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#8fa0ab'; ctx.lineWidth = 0.055; ctx.stroke();
+    ctx.strokeStyle = '#d9b65b'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(-0.26, 0); ctx.lineTo(0.26, 0); ctx.stroke(); ctx.restore();
+    this._mtLamp(ctx, e, 1.02, -0.94, 0.075);
+  }
+  _mtRefinery(ctx, e, o, def, w, h) {
+    const col = ITEMS['oil-refinery']?.color || '#8a6f55';
+    this._mtFrame(ctx, w, h, '#4e5b66', 0.14, 0.28, '#202a34');
+    // 管廊
+    for (const y of [-1.36, 1.3]) { ctx.strokeStyle = '#8e9ca6'; ctx.lineWidth = 0.11; ctx.beginPath(); ctx.moveTo(-2.0, y); ctx.lineTo(2.0, y); ctx.stroke(); ctx.strokeStyle = '#d6a05a'; ctx.lineWidth = 0.04; ctx.beginPath(); ctx.moveTo(-2.0, y - 0.1); ctx.lineTo(2.0, y - 0.1); ctx.stroke(); }
+    // 四座蒸馏塔，高低错落
+    const towers = [[-1.45, 3.0, 0.56, 0.46], [-0.35, 3.8, 0.62, 0.44], [0.9, 2.6, 0.54, 0.4], [1.75, 3.3, 0.44, 0.36]];
+    for (const [x, th, tw, top] of towers) {
+      const baseY = 1.62, y0 = baseY - th;
+      const g = ctx.createLinearGradient(x - tw / 2, 0, x + tw / 2, 0); g.addColorStop(0, shade(col, 0.5)); g.addColorStop(0.42, shade(col, 1.35)); g.addColorStop(1, shade(col, 0.5));
+      roundRect(ctx, x - tw / 2, y0, tw, th, top); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.36); ctx.lineWidth = 0.055; ctx.stroke();
+      ctx.fillStyle = '#aebac3'; roundRect(ctx, x - tw / 2 - 0.02, y0 + 0.08, tw + 0.04, 0.12, 0.04); ctx.fill();
+      roundRect(ctx, x - tw / 2 + 0.18, y0 + 0.16, tw, 0.12, 0.04); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,38,45,.4)'; ctx.lineWidth = 0.04; for (let k = 1; k < 5; k++) { const yy = y0 + th * k / 5; ctx.beginPath(); ctx.moveTo(x - tw / 2, yy); ctx.lineTo(x + tw / 2, yy); ctx.stroke(); }
+      ctx.fillStyle = '#222d36'; roundRect(ctx, x - 0.1, y0 + 0.25, 0.2, 0.24, 0.05); ctx.fill();
+    }
+    // 平台与扶梯
+    roundRect(ctx, -1.95, 0.55, 3.9, 0.1, 0.04); ctx.fillStyle = '#8b98a2'; ctx.fill();
+    // 加热炉火焰
+    if (e.working) { const fx = 1.68, fy = 1.22; const fg = ctx.createRadialGradient(fx, fy, 0.02, fx, fy, 0.4); fg.addColorStop(0, '#fff0a0'); fg.addColorStop(0.5, '#ff9a3a'); fg.addColorStop(1, 'rgba(255,90,20,0)'); ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(fx, fy, 0.4, 0, 6.28); ctx.fill(); this._mtLamp(ctx, e, -2.02, -2.02, 0.085); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; this._mtBar(ctx, e, o, -2.0, 2.08, 4.0, 0.16, '#c984ff', this.visualProgress(e, o, rt) / rt); }
+    this._mtLamp(ctx, e, 2.02, -2.0, 0.085);
+  }
+  _mtChemical(ctx, e, o, def, w, h) {
+    const col = ITEMS['chemical-plant']?.color || '#6f8e5f', r = w / 2;
+    this._mtFrame(ctx, w, h, '#46565f', 0.12, 0.24, '#1d2a31');
+    // 两个球罐与原位管道
+    const tanks = [[-0.58, -0.18, 0.58, '#b26be0'], [0.58, 0.38, 0.66, '#5ab8e8']];
+    for (const [x, y, rr, c] of tanks) {
+      const g = ctx.createRadialGradient(x - rr * 0.3, y - rr * 0.35, 0.03, x, y, rr); g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(0.35, c); g.addColorStop(1, shade(c, 0.46)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rr, 0, 6.28); ctx.fill(); ctx.strokeStyle = 'rgba(220,240,250,.5)'; ctx.lineWidth = 0.055; ctx.stroke();
+      ctx.strokeStyle = 'rgba(25,35,45,.3)'; ctx.lineWidth = 0.045; ctx.beginPath(); ctx.ellipse(x, y, rr * 0.78, rr * 0.3, 0, 0, 6.28); ctx.stroke();
+    }
+    // 玻璃管与支架
+    roundRect(ctx, -1.0, 0.88, 2.0, 0.2, 0.08); ctx.fillStyle = '#8b99a4'; ctx.fill(); ctx.strokeStyle = '#3f4b55'; ctx.lineWidth = 0.035; ctx.stroke();
+    ctx.strokeStyle = '#c2ced6'; ctx.lineWidth = 0.12; ctx.beginPath(); ctx.moveTo(-0.88, 0.74); ctx.lineTo(-0.88, 0.22); ctx.moveTo(0.88, 0.74); ctx.lineTo(0.88, 0.12); ctx.stroke();
+    roundRect(ctx, -0.38, 0.42, 0.76, 0.3, 0.08); ctx.fillStyle = '#34434d'; ctx.fill(); ctx.strokeStyle = '#98a8b2'; ctx.lineWidth = 0.04; ctx.stroke();
+    if (e.working) { ctx.fillStyle = `rgba(190,130,255,${0.52 + Math.sin(o.now * 6 + e.id) * 0.25})`; ctx.beginPath(); ctx.arc(0.58, 0.38, 0.26, 0, 6.28); ctx.fill(); this._mtLamp(ctx, e, -1.02, -1.02, 0.08); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; this._mtBar(ctx, e, o, -1.04, 1.14, 2.08, 0.14, '#6fd88a', this.visualProgress(e, o, rt) / rt); }
+  }
+  _mtLab(ctx, e, o, def, w, h) {
+    const col = ITEMS.lab?.color || '#7fb7ff', r = w / 2;
+    this._mtFrame(ctx, w, h, col, 0.12, 0.26, '#1b2a35');
+    // 底座刻度槽
+    ctx.strokeStyle = '#34566c'; ctx.lineWidth = 0.08; ctx.beginPath(); ctx.arc(0, 0, r * 0.98, 0, 6.28); ctx.stroke();
+    const pulse = e.working ? 0.78 + Math.sin(o.now * 4 + e.id) * 0.22 : 0.35;
+    const gg = ctx.createRadialGradient(-0.12, -0.15, 0.03, 0, 0, r * 0.72); gg.addColorStop(0, '#f1fdff'); gg.addColorStop(0.35, `rgba(95,190,255,${pulse})`); gg.addColorStop(1, 'rgba(30,90,160,0)');
+    ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0, 0, r * 0.74, 0, 6.283); ctx.fill();
+    // 环形研究架
+    ctx.strokeStyle = '#cbd9e4'; ctx.lineWidth = 0.11; ctx.beginPath(); ctx.arc(0, 0, r * 0.46, 0, 6.28); ctx.stroke(); ctx.strokeStyle = '#6f92ac'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.arc(0, 0, r * 0.62, 0.2, 2.75); ctx.stroke();
+    // 玻璃球高光
+    ctx.fillStyle = 'rgba(255,255,255,.38)'; ctx.beginPath(); ctx.ellipse(-r * 0.18, -r * 0.25, r * 0.13, r * 0.08, -0.6, 0, 6.28); ctx.fill();
+    if (e.progress > 0) { ctx.strokeStyle = '#7ee0a0'; ctx.lineWidth = 0.12; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(0, 0, r * 0.84, -Math.PI / 2, -Math.PI / 2 + 6.283 * Math.min(1, this.visualProgress(e, o, 5) / 5)); ctx.stroke(); }
+    this._mtLamp(ctx, e, r * 0.6, r * 0.58, 0.08);
+  }
+  _mtRoboport(ctx, e, o, def, w, h) {
+    const repair = e.type === 'repair-station', col = ITEMS[repair ? 'repair-station' : 'roboport']?.color || '#d6a64e';
+    this._mtFrame(ctx, w, h, '#495862', 0.12, 0.26, '#202b33');
+    roundRect(ctx, -w / 2 + 0.34, -h / 2 + 0.34, w - 0.68, h * 0.42, 0.18); ctx.fillStyle = shade(col, 0.88); ctx.fill(); ctx.strokeStyle = shade(col, 0.45); ctx.lineWidth = 0.05; ctx.stroke();
+    // 停机坪格栅
+    const gy = h * 0.12, gh = h * 0.32;
+    roundRect(ctx, -w / 2 + 0.5, gy, w - 1.0, gh, 0.12); ctx.fillStyle = '#172128'; ctx.fill(); ctx.strokeStyle = '#7f929f'; ctx.lineWidth = 0.045; ctx.stroke();
+    const n = 3; const gw = (w - 1.3) / n;
+    for (let k = 0; k < n; k++) { roundRect(ctx, -w / 2 + 0.65 + k * gw, gy + 0.13, gw - 0.13, gh - 0.26, 0.07); ctx.fillStyle = (e.working || k === 1) ? 'rgba(108,201,255,.75)' : 'rgba(74,102,120,.55)'; ctx.fill(); }
+    // 旋转扫描环
+    ctx.strokeStyle = 'rgba(120,210,255,.72)'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.arc(0, h * 0.28, Math.min(w, h) * 0.33, o.now * 1.5, o.now * 1.5 + 1.8); ctx.stroke();
+    // 天线
+    ctx.strokeStyle = '#a9b8c2'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.moveTo(w * 0.28, -h / 2 + 0.36); ctx.lineTo(w * 0.28, -h / 2 + 0.78); ctx.stroke(); ctx.fillStyle = '#ffe38a'; ctx.beginPath(); ctx.arc(w * 0.28, -h / 2 + 0.76, 0.075, 0, 6.28); ctx.fill();
+    if (repair) { // 维修标志：圆形内的十字扳手
+      const yy = h * 0.29; ctx.strokeStyle = '#f0f5f8'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.arc(-w * 0.28, yy, 0.24, 0, 6.28); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-w * 0.28 - 0.12, yy); ctx.lineTo(-w * 0.28 + 0.12, yy); ctx.moveTo(-w * 0.28, yy - 0.12); ctx.lineTo(-w * 0.28, yy + 0.12); ctx.stroke();
+    }
+    this._mtLamp(ctx, e, -w * 0.34, -h * 0.1, 0.075);
+  }
+  _mtTurret(ctx, e, o, def, w, h) {
+    const r = Math.min(w, h) / 2, col = ITEMS[def.item]?.color || '#b08a5e', art = e.type === 'artillery-turret', arc = e.type === 'arc-turret', flame = e.type === 'flamethrower-turret';
+    // 底座与装甲圈
+    ctx.fillStyle = '#222c33'; ctx.beginPath(); ctx.arc(0, 0.06, r * 0.82, 0, 6.28); ctx.fill(); ctx.strokeStyle = shade(col, 0.75); ctx.lineWidth = 0.075; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.arc(0, 0.02, r * 0.68, 0, 6.28); ctx.stroke();
+    let ang = -Math.PI / 2, bd = def.turret.range;
+    for (const en of o.st.enemies || []) { const d = Math.hypot(en.x - (e.x + w / 2), en.y - (e.y + h / 2)); if (d <= bd) { bd = d; ang = Math.atan2(en.y - (e.y + h / 2), en.x - (e.x + w / 2)); } }
+    ctx.save(); ctx.rotate(ang);
+    // 炮塔壳体
+    roundRect(ctx, -r * 0.36, -r * 0.44, r * 0.78, r * 0.88, r * 0.18); const g = ctx.createLinearGradient(0, -r * 0.44, 0, r * 0.44); g.addColorStop(0, shade(col, 1.25)); g.addColorStop(1, shade(col, 0.6)); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = shade(col, 0.36); ctx.lineWidth = 0.06; ctx.stroke();
+    if (art) {
+      ctx.fillStyle = '#3f4d58'; roundRect(ctx, r * 0.16, -0.14, r * 0.66, 0.28, 0.08); ctx.fill(); ctx.strokeStyle = '#9aabb6'; ctx.lineWidth = 0.045; ctx.stroke(); ctx.fillStyle = '#8fa0ac'; roundRect(ctx, r * 0.78, -0.2, 0.17, 0.4, 0.06); ctx.fill();
+    } else if (flame) {
+      roundRect(ctx, -0.16, -r * 0.58, 0.32, r * 0.5, 0.1); ctx.fillStyle = '#6d4a32'; ctx.fill(); ctx.strokeStyle = '#b88757'; ctx.lineWidth = 0.04; ctx.stroke();
+      ctx.fillStyle = '#4d5a64'; roundRect(ctx, r * 0.14, -0.11, r * 0.6, 0.22, 0.08); ctx.fill(); roundRect(ctx, r * 0.14, 0.02, r * 0.6, 0.17, 0.08); ctx.fill();
+      if (e.working) { ctx.fillStyle = 'rgba(255,145,55,.85)'; ctx.beginPath(); ctx.arc(r * 0.82, 0.04, 0.16, 0, 6.28); ctx.fill(); }
+    } else if (arc) {
+      ctx.strokeStyle = '#7edcff'; ctx.lineWidth = 0.085; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 0.46, -0.13); ctx.lineTo(r * 0.66, 0.13); ctx.lineTo(r * 0.82, 0); ctx.stroke();
+      ctx.fillStyle = '#d6f4ff'; ctx.beginPath(); ctx.arc(r * 0.84, 0, r * 0.13, 0, 6.28); ctx.fill();
+      if (e.working) { ctx.strokeStyle = `rgba(150,230,255,${0.6 + Math.sin(o.now * 10) * 0.3})`; ctx.lineWidth = 0.045; for (const k of [-1, 1]) { ctx.beginPath(); ctx.moveTo(r * 0.46, 0); ctx.lineTo(r * 0.76, k * 0.34); ctx.stroke(); } }
+    } else {
+      const barrels = w >= 3 ? 2 : 1;
+      for (let k = 0; k < barrels; k++) { const by = barrels === 1 ? 0 : (k ? r * 0.2 : -r * 0.2); roundRect(ctx, r * 0.18, by - 0.09, r * 0.58, 0.18, 0.05); ctx.fillStyle = '#4d5a64'; ctx.fill(); ctx.strokeStyle = '#93a3ae'; ctx.lineWidth = 0.035; ctx.stroke(); }
+      if (def.turret.laser) { ctx.fillStyle = `rgba(100,205,255,${0.7 + Math.sin(o.now * 6) * 0.3})`; ctx.beginPath(); ctx.arc(r * 0.82, 0, r * 0.14, 0, 6.28); ctx.fill(); }
+    }
+    ctx.restore();
+    if (!def.turret.laser) {
+      const inv = (e.inv?.[def.turret.ammo2] || 0) * (ITEMS[def.turret.ammo2]?.mag || 0) + (e.inv?.[def.turret.ammo] || 0) * (ITEMS[def.turret.ammo]?.mag || 0);
+      const loaded = e.loadedMag ? Math.max(0, e.loadedMag.ammo || 0) : 0;
+      this._mtBar(ctx, e, o, -r * 0.62, -r * 0.9, r * 1.24, 0.13, (inv + loaded) > 0 ? '#ffd166' : '#6f4a3a', (inv + loaded) / 50);
+    }
+    this._mtLamp(ctx, e, -r * 0.64, r * 0.56, 0.075, e.targetId ? true : ((e.sat ?? 1) > 0.05));
+  }
+  _mtRadar(ctx, e, o, def, w, h) {
+    const r = w / 2;
+    this._mtFrame(ctx, w, h, '#4c6677', 0.14, 0.24, '#1e2a33');
+    // 机房
+    roundRect(ctx, -r * 0.72, 0.12, r * 1.44, r * 0.72, 0.14); ctx.fillStyle = '#374853'; ctx.fill(); ctx.strokeStyle = '#86a5ba'; ctx.lineWidth = 0.055; ctx.stroke();
+    ctx.fillStyle = '#1a252d'; for (let k = 0; k < 4; k++) { roundRect(ctx, -r * 0.56 + k * r * 0.3, 0.34, r * 0.18, 0.26, 0.04); ctx.fill(); }
+    // 雷达塔与旋转天线
+    roundRect(ctx, -0.12, -r * 0.42, 0.24, r * 0.58, 0.07); ctx.fillStyle = '#8c9da9'; ctx.fill(); ctx.strokeStyle = '#3f4e59'; ctx.lineWidth = 0.04; ctx.stroke();
+    ctx.save(); ctx.translate(0, -r * 0.5); ctx.rotate(o.now * (e.working ? 1.1 : 0.18));
+    roundRect(ctx, -r * 0.72, -0.16, r * 1.44, 0.32, 0.16); ctx.fillStyle = '#86b8d9'; ctx.fill(); ctx.strokeStyle = '#e3f1fb'; ctx.lineWidth = 0.045; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 0.04; for (const x of [-0.36, 0, 0.36]) { ctx.beginPath(); ctx.moveTo(r * x, -0.13); ctx.lineTo(r * x, 0.13); ctx.stroke(); }
+    ctx.fillStyle = '#d5e6f2'; ctx.beginPath(); ctx.arc(0, 0, 0.11, 0, 6.28); ctx.fill(); ctx.restore();
+    this._mtLamp(ctx, e, r * 0.62, r * 0.1, 0.075);
+  }
+  _mtTank(ctx, e, o, def, w, h) {
+    const r = w / 2 - 0.12, col = this.fluidColorFor(e) || '#8fa1ae', total = Object.values(e.fluids || {}).reduce((s, v) => s + v, 0), level = Math.max(0, Math.min(1, total / (def.fluid?.cap || 1)));
+    ctx.fillStyle = '#34434d'; ctx.beginPath(); ctx.arc(0, 0.1, r * 1.02, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#98aab6'; ctx.lineWidth = 0.08; ctx.stroke();
+    const g = ctx.createLinearGradient(-r, 0, r, 0); g.addColorStop(0, '#4c5d69'); g.addColorStop(0.45, '#9ab0bd'); g.addColorStop(1, '#43535e'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#aebdc7'; ctx.lineWidth = 0.05; ctx.stroke();
+    ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r * 0.76, 0, 6.28); ctx.clip();
+    const fy = r * 0.76 - (r * 1.52) * level;
+    ctx.fillStyle = col; ctx.fillRect(-r, fy, r * 2, r * 1.52); ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(-r * 0.64, fy, r * 0.3, r * 1.52);
+    ctx.strokeStyle = 'rgba(20,30,38,.35)'; ctx.lineWidth = 0.045; for (const yy of [-0.3, 0.26]) { ctx.beginPath(); ctx.moveTo(-r, r * yy); ctx.lineTo(r, r * yy); ctx.stroke(); }
+    ctx.restore();
+    ctx.strokeStyle = '#7c8e9a'; ctx.lineWidth = 0.06; ctx.beginPath(); ctx.arc(0, 0, r * 0.76, 0, 6.28); ctx.stroke();
+    ctx.fillStyle = '#d1dde5'; roundRect(ctx, -0.28, -0.2, 0.56, 0.4, 0.09); ctx.fill(); ctx.strokeStyle = '#556672'; ctx.lineWidth = 0.035; ctx.stroke();
+  }
+  _mtSolar(ctx, e, o, def, w, h) {
+    const big = w >= 4;
+    this._mtFrame(ctx, w, h, '#46637a', 0.1, 0.18, '#16283a');
+    const cols = big ? 4 : 2, rows = big ? 4 : 2, pad = big ? 0.3 : 0.24, gap = big ? 0.16 : 0.14;
+    const W2 = w - pad * 2, H2 = h - pad * 2, cw = (W2 - gap * (cols - 1)) / cols, ch = (H2 - gap * (rows - 1)) / rows;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const x = -W2 / 2 + c * (cw + gap), y = -H2 / 2 + r * (ch + gap);
+      const pg = ctx.createLinearGradient(x, y, x + cw, y + ch); pg.addColorStop(0, '#75b9f2'); pg.addColorStop(0.55, '#2f6eb2'); pg.addColorStop(1, '#173967'); roundRect(ctx, x, y, cw, ch, 0.06); ctx.fillStyle = pg; ctx.fill(); ctx.strokeStyle = 'rgba(205,235,255,.55)'; ctx.lineWidth = 0.04; ctx.stroke();
+      ctx.strokeStyle = 'rgba(220,242,255,.28)'; ctx.lineWidth = 0.035; ctx.beginPath(); ctx.moveTo(x + cw / 2, y + 0.04); ctx.lineTo(x + cw / 2, y + ch - 0.04); ctx.moveTo(x + 0.04, y + ch / 2); ctx.lineTo(x + cw - 0.04, y + ch / 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.2)'; ctx.beginPath(); ctx.moveTo(x + 0.06, y + 0.08); ctx.lineTo(x + cw * 0.5, y + 0.08); ctx.lineTo(x + cw * 0.22, y + ch - 0.08); ctx.lineTo(x + 0.06, y + ch - 0.08); ctx.closePath(); ctx.fill();
+    }
+    this._mtLamp(ctx, e, w / 2 - 0.28, h / 2 - 0.26, 0.07, e.produced > 0);
+  }
+  _mtWind(ctx, e, o, def, w, h) {
+    const r = w / 2, spin = e.produced > 0 && !o.lowQuality ? o.now * 2.6 + e.x * 0.7 + e.y * 0.3 : 0.45;
+    const hubY = -0.16;
+    // 地基与塔筒
+    ctx.fillStyle = '#3e4d57'; roundRect(ctx, -0.52, r - 0.56, 1.04, 0.34, 0.12); ctx.fill(); ctx.strokeStyle = '#7c8d98'; ctx.lineWidth = 0.045; ctx.stroke();
+    ctx.strokeStyle = '#c8d4dc'; ctx.lineWidth = 0.24; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, r - 0.24); ctx.lineTo(0, hubY + 0.12); ctx.stroke();
+    ctx.strokeStyle = '#94a6b2'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.moveTo(-0.1, r - 0.24); ctx.lineTo(0, hubY + 0.08); ctx.stroke();
+    // 机舱与轮毂
+    ctx.fillStyle = '#8696a2'; roundRect(ctx, -0.36, hubY - 0.14, 0.72, 0.34, 0.14); ctx.fill();
+    ctx.fillStyle = '#aebac3'; ctx.beginPath(); ctx.arc(0, hubY, 0.2, 0, 6.28); ctx.fill();
+    ctx.save(); ctx.translate(0, hubY); ctx.rotate(spin);
+    const bladeLen = 1.24;
+    for (let k = 0; k < 3; k++) {
+      ctx.rotate(Math.PI * 2 / 3);
+      ctx.beginPath(); ctx.moveTo(0, -0.08); ctx.lineTo(0.15, -bladeLen); ctx.lineTo(0.015, -bladeLen - 0.08); ctx.lineTo(-0.1, -0.1); ctx.closePath(); ctx.fillStyle = k === 0 ? '#eef8fb' : '#c5e8ec'; ctx.fill(); ctx.strokeStyle = '#6d9aa3'; ctx.lineWidth = 0.045; ctx.stroke();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#dfe9ef'; ctx.beginPath(); ctx.arc(0, hubY, 0.13, 0, 6.28); ctx.fill();
+    this._mtLamp(ctx, e, r * 0.56, r - 0.56, 0.075, e.produced > 0);
+  }
+  _mtBattery(ctx, e, o, def, w, h) {
+    const r = w / 2, rate = Math.max(0, Math.min(1, (e.energy || 0) / (e.energyMax || 5e6)));
+    this._mtFrame(ctx, w, h, '#596772', 0.14, 0.22, '#202930');
+    for (let row = 0; row < 2; row++) for (let col = 0; col < 2; col++) {
+      const x = -r + 0.32 + col * (r - 0.02), y = -r + 0.34 + row * (r - 0.02), sw = r - 0.34, sh = r - 0.34;
+      roundRect(ctx, x, y, sw, sh, 0.1); ctx.fillStyle = '#313e47'; ctx.fill(); ctx.strokeStyle = '#8497a4'; ctx.lineWidth = 0.045; ctx.stroke();
+      const lit = Math.ceil(rate * 4) > row * 2 + col;
+      ctx.fillStyle = lit ? '#e3d25e' : '#4b534a'; roundRect(ctx, x + 0.1, y + 0.12, sw - 0.2, sh - 0.32, 0.06); ctx.fill();
+      ctx.fillStyle = '#a7b5bf'; roundRect(ctx, x + sw * 0.28, y - 0.06, sw * 0.44, 0.1, 0.03); ctx.fill();
+    }
+    this._mtLamp(ctx, e, r * 0.58, r * 0.6, 0.075, e.charge > 0);
+  }
+  _mtPole(ctx, e, o, def, w, h) {
+    const r = w / 2, col = ITEMS[def.item]?.color || '#8a6a45';
+    if (e.type === 'substation') {
+      this._mtFrame(ctx, w, h, '#56656f', 0.14, 0.22, '#202b33');
+      for (const x of [-0.38, 0.38]) {
+        roundRect(ctx, x - 0.3, -0.44, 0.6, 0.9, 0.14); ctx.fillStyle = shade(col, 0.92); ctx.fill(); ctx.strokeStyle = shade(col, 0.45); ctx.lineWidth = 0.055; ctx.stroke();
+        ctx.strokeStyle = '#c6d2da'; ctx.lineWidth = 0.07; for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.moveTo(x - 0.26, -0.3 + k * 0.2); ctx.lineTo(x + 0.26, -0.3 + k * 0.2); ctx.stroke(); }
+        ctx.fillStyle = '#dfe8ee'; roundRect(ctx, x - 0.12, -0.74, 0.24, 0.3, 0.06); ctx.fill(); ctx.strokeStyle = '#6b7c88'; ctx.lineWidth = 0.035; ctx.stroke();
+      }
+      this._mtLamp(ctx, e, 0, 0.62, 0.075);
+      return;
+    }
+    // 2×2 大型输电塔
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(0.08, r * 0.78, r * 0.62, r * 0.22, 0, 0, 6.28); ctx.fill();
+    ctx.strokeStyle = '#788995'; ctx.lineWidth = 0.14; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-0.34, r * 0.76); ctx.lineTo(0, -r * 0.32); ctx.lineTo(0.34, r * 0.76); ctx.stroke();
+    ctx.strokeStyle = '#aab7c0'; ctx.lineWidth = 0.075; ctx.beginPath(); ctx.moveTo(-0.26, 0.34); ctx.lineTo(0.26, 0.34); ctx.moveTo(-0.18, -0.02); ctx.lineTo(0.18, -0.02); ctx.moveTo(-0.24, 0.32); ctx.lineTo(0.17, -0.02); ctx.moveTo(0.24, 0.32); ctx.lineTo(-0.17, -0.02); ctx.stroke();
+    // 横担与绝缘子
+    ctx.strokeStyle = '#aab7c1'; ctx.lineWidth = 0.11; ctx.beginPath(); ctx.moveTo(-r * 0.72, -r * 0.36); ctx.lineTo(r * 0.72, -r * 0.36); ctx.stroke();
+    for (const x of [-r * 0.68, -r * 0.34, r * 0.34, r * 0.68]) { roundRect(ctx, x - 0.09, -r * 0.34, 0.18, 0.34, 0.06); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = shade(col, 0.5); ctx.lineWidth = 0.035; ctx.stroke(); ctx.fillStyle = '#ffe7a3'; ctx.beginPath(); ctx.arc(x, -r * 0.04, 0.07, 0, 6.28); ctx.fill(); }
+    this._mtLamp(ctx, e, 0, -r * 0.68, 0.07);
+  }
+  _mtSilo(ctx, e, o, def, w, h) {
+    const r = w / 2;
+    // 发射台与同心环
+    ctx.fillStyle = '#252f38'; ctx.beginPath(); ctx.arc(0, 0, r * 0.96, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#7c8e9b'; ctx.lineWidth = 0.12; ctx.stroke();
+    ctx.strokeStyle = '#d9b651'; ctx.lineWidth = 0.08; ctx.beginPath(); ctx.arc(0, 0, r * 0.82, 0, 6.28); ctx.stroke();
+    ctx.strokeStyle = 'rgba(160,190,210,.32)'; ctx.lineWidth = 0.055; for (const rr of [0.64, 0.46, 0.28]) { ctx.beginPath(); ctx.arc(0, 0, r * rr, 0, 6.28); ctx.stroke(); }
+    // 四座勤务塔
+    for (let k = 0; k < 4; k++) { const a = Math.PI / 4 + k * Math.PI / 2; ctx.save(); ctx.translate(Math.cos(a) * r * 0.48, Math.sin(a) * r * 0.48); ctx.rotate(a); roundRect(ctx, -0.28, -0.34, 0.72, 0.68, 0.1); ctx.fillStyle = '#596975'; ctx.fill(); ctx.strokeStyle = '#9babb6'; ctx.lineWidth = 0.05; ctx.stroke(); ctx.restore(); }
+    // 火箭
+    const p = Math.max(0, Math.min(1, (e.parts || 0) / 100));
+    ctx.save(); ctx.translate(0, 0.12);
+    ctx.fillStyle = '#dce6ed'; ctx.beginPath(); ctx.moveTo(0, -r * 0.84); ctx.quadraticCurveTo(r * 0.28, -r * 0.54, r * 0.26, r * 0.12); ctx.lineTo(r * 0.26, r * 0.56); ctx.lineTo(-r * 0.26, r * 0.56); ctx.lineTo(-r * 0.26, r * 0.12); ctx.quadraticCurveTo(-r * 0.28, -r * 0.54, 0, -r * 0.84); ctx.fill(); ctx.strokeStyle = '#73838f'; ctx.lineWidth = 0.06; ctx.stroke();
+    ctx.fillStyle = '#e3664a'; ctx.beginPath(); ctx.moveTo(0, -r * 0.84); ctx.quadraticCurveTo(r * 0.18, -r * 0.62, r * 0.18, -r * 0.4); ctx.lineTo(-r * 0.18, -r * 0.4); ctx.quadraticCurveTo(-r * 0.18, -r * 0.62, 0, -r * 0.84); ctx.fill();
+    roundRect(ctx, -r * 0.42, -r * 0.2, r * 0.84, r * 0.22, 0.08); ctx.fillStyle = '#9fb0bc'; ctx.fill(); ctx.strokeStyle = '#53636f'; ctx.lineWidth = 0.045; ctx.stroke();
+    ctx.fillStyle = '#dce6ed'; ctx.beginPath(); ctx.moveTo(-r * 0.26, r * 0.2); ctx.lineTo(-r * 0.52, r * 0.68); ctx.lineTo(-r * 0.26, r * 0.62); ctx.fill(); ctx.beginPath(); ctx.moveTo(r * 0.26, r * 0.2); ctx.lineTo(r * 0.52, r * 0.68); ctx.lineTo(r * 0.26, r * 0.62); ctx.fill();
+    ctx.fillStyle = '#364754'; ctx.beginPath(); ctx.arc(0, -r * 0.1, r * 0.1, 0, 6.28); ctx.fill(); ctx.restore();
+    // 进度环与灯
+    ctx.strokeStyle = '#172129'; ctx.lineWidth = 0.16; ctx.beginPath(); ctx.arc(0, 0, r * 0.88, -Math.PI / 2, Math.PI * 1.5); ctx.stroke();
+    ctx.strokeStyle = '#ffb24a'; ctx.lineWidth = 0.16; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(0, 0, r * 0.88, -Math.PI / 2, -Math.PI / 2 + 6.283 * p); ctx.stroke();
+    for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283 + o.now * 0.15; ctx.fillStyle = k < Math.round(p * 12) ? '#ffe58a' : '#4e5c67'; ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.96, Math.sin(a) * r * 0.96, 0.09, 0, 6.28); ctx.fill(); }
+  }
+  _mtStation(ctx, e, o, def, w, h) {
+    // 5×5 货运着陆场
+    this._mtFrame(ctx, w, h, '#5a6772', 0.14, 0.22, '#26323b');
+    const r = w / 2;
+    // 四角警示条
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      ctx.save(); ctx.translate(sx * (r - 0.42), sy * (h / 2 - 0.42)); ctx.rotate(sy * sx > 0 ? Math.PI / 4 : -Math.PI / 4);
+      ctx.fillStyle = '#e0b73b'; ctx.fillRect(-0.3, -0.07, 0.6, 0.14); ctx.restore();
+    }
+    // 中央起降圈与货箱
+    roundRect(ctx, -r * 0.78, -r * 0.74, r * 1.56, r * 1.48, 0.2); ctx.fillStyle = '#1d2931'; ctx.fill(); ctx.strokeStyle = '#8aa2b3'; ctx.lineWidth = 0.06; ctx.stroke();
+    ctx.strokeStyle = '#e0b73b'; ctx.lineWidth = 0.09; ctx.beginPath(); ctx.arc(0, 0, r * 0.42, 0, 6.28); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-r * 0.2, 0); ctx.lineTo(r * 0.2, 0); ctx.moveTo(0, -r * 0.2); ctx.lineTo(0, r * 0.2); ctx.stroke();
+    // 货箱与固定扣
+    roundRect(ctx, -0.65, -0.55, 1.3, 1.1, 0.12); ctx.fillStyle = '#b08c55'; ctx.fill(); ctx.strokeStyle = '#5a4528'; ctx.lineWidth = 0.06; ctx.stroke();
+    ctx.strokeStyle = '#7a6038'; ctx.lineWidth = 0.055; for (const x of [-0.28, 0.28]) { ctx.beginPath(); ctx.moveTo(x, -0.52); ctx.lineTo(x, 0.52); ctx.stroke(); }
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) { ctx.fillStyle = '#6c7b86'; ctx.beginPath(); ctx.arc(sx * r * 0.56, sy * r * 0.5, 0.1, 0, 6.28); ctx.fill(); }
+    this._mtLamp(ctx, e, r * 0.7, r * 0.7, 0.09);
+  }
+  _mtReactor(ctx, e, o, def, w, h) {
+    const r = w / 2, burning = (e.burn || 0) > 0;
+    this._mtFrame(ctx, w, h, '#5a6a74', 0.14, 0.26, '#1e2931');
+    // 外围热管口
+    for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; ctx.save(); ctx.translate(Math.cos(a) * r * 0.86, Math.sin(a) * r * 0.86); ctx.rotate(a); roundRect(ctx, -0.18, -0.16, 0.36, 0.32, 0.07); ctx.fillStyle = '#5f737f'; ctx.fill(); ctx.strokeStyle = '#a1b2bd'; ctx.lineWidth = 0.04; ctx.stroke(); ctx.restore(); }
+    // 圆形安全壳
+    const g = ctx.createRadialGradient(-r * 0.16, -r * 0.22, 0.05, 0, 0, r * 0.72);
+    g.addColorStop(0, burning ? '#d8fff0' : '#85959e'); g.addColorStop(0.42, burning ? '#4fd99a' : '#465761'); g.addColorStop(1, burning ? '#175d47' : '#25313a');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r * 0.68, 0, 6.283); ctx.fill(); ctx.strokeStyle = '#172128'; ctx.lineWidth = 0.12; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.26)'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.arc(0, 0, r * 0.48, 0, 6.283); ctx.stroke();
+    // 控制棒
+    for (let k = 0; k < 6; k++) { const a = k / 6 * 6.283 + 0.3; ctx.save(); ctx.translate(Math.cos(a) * r * 0.38, Math.sin(a) * r * 0.38); ctx.rotate(a); ctx.fillStyle = burning ? '#bfffe0' : '#7d8d96'; roundRect(ctx, -0.14, -0.09, 0.28, 0.18, 0.05); ctx.fill(); ctx.restore(); }
+    if (burning) { const pulse = 0.55 + 0.35 * Math.sin(o.now * 5); ctx.fillStyle = `rgba(120,255,190,${pulse})`; ctx.beginPath(); ctx.arc(0, 0, r * 0.22, 0, 6.283); ctx.fill(); }
+    this._mtLamp(ctx, e, r * 0.66, r * 0.66, 0.09, (e.inv?.['uranium-fuel-cell'] || 0) > 0);
+  }
+  _mtCentrifuge(ctx, e, o, def, w, h) {
+    const r = w / 2, col = ITEMS['centrifuge']?.color || '#7bc6c9';
+    this._mtFrame(ctx, w, h, '#506c77', 0.14, 0.28, '#1c2830');
+    ctx.fillStyle = '#1f2c34'; ctx.beginPath(); ctx.arc(0, 0, r * 0.64, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#708591'; ctx.lineWidth = 0.075; ctx.stroke();
+    ctx.save(); ctx.rotate(e.working && !o.lowQuality ? o.now * 3 : 0);
+    ctx.strokeStyle = col; ctx.lineWidth = 0.14; ctx.beginPath(); ctx.arc(0, 0, r * 0.43, 0, 6.28); ctx.stroke();
+    ctx.fillStyle = col; for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2; ctx.beginPath(); ctx.arc(Math.cos(a) * r * 0.32, Math.sin(a) * r * 0.32, 0.17, 0, 6.28); ctx.fill(); }
+    ctx.restore();
+    ctx.fillStyle = '#d5e1e8'; ctx.beginPath(); ctx.arc(0, 0, r * 0.13, 0, 6.28); ctx.fill();
+    this._mtLamp(ctx, e, r * 0.66, -r * 0.66, 0.08);
+  }
+  _mtBeacon(ctx, e, o, def, w, h) {
+    const r = w / 2, col = ITEMS['beacon']?.color || '#7ad0ff', on = (e.sat ?? 1) > 0.05 && (e.modules?.length > 0), pulse = on ? 0.5 + 0.5 * Math.sin(o.now * 4) : 0;
+    this._mtFrame(ctx, w, h, '#4c6572', 0.14, 0.24, '#202c34');
+    roundRect(ctx, -r * 0.36, -r * 0.45, r * 0.72, r * 1.02, 0.14); ctx.fillStyle = '#566772'; ctx.fill(); ctx.strokeStyle = '#9dafb9'; ctx.lineWidth = 0.05; ctx.stroke();
+    // 模块槽
+    for (let k = 0; k < 2; k++) { roundRect(ctx, -r * 0.24, r * 0.18 + k * 0.26, r * 0.48, 0.16, 0.05); ctx.fillStyle = k < (e.modules?.length || 0) ? '#7dd6ff' : '#33454f'; ctx.fill(); }
+    ctx.fillStyle = on ? `rgba(130,220,255,${0.45 + pulse * 0.5})` : '#5c6d78'; ctx.beginPath(); ctx.arc(0, -r * 0.56, r * 0.24, 0, 6.283); ctx.fill();
+    if (on) { ctx.strokeStyle = `rgba(130,220,255,${0.24 + pulse * 0.28})`; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.arc(0, -r * 0.56, r * 0.44 + pulse * 0.08, 0, 6.283); ctx.stroke(); }
+  }
+  _mtWarehouse(ctx, e, o, def, w, h) {
+    const r = w / 2;
+    this._mtFrame(ctx, w, h, '#6d6558', 0.12, 0.22, '#2d3033');
+    // 屋顶波纹
+    for (let k = 0; k < 8; k++) { ctx.strokeStyle = k % 2 ? 'rgba(255,255,255,.08)' : 'rgba(20,22,24,.25)'; ctx.lineWidth = 0.045; ctx.beginPath(); ctx.moveTo(-r + 0.34 + k * (w - 0.68) / 8, -r + 0.24); ctx.lineTo(-r + 0.34 + k * (w - 0.68) / 8, r - 0.24); ctx.stroke(); }
+    // 中央卷帘门
+    roundRect(ctx, -r * 0.52, -r * 0.12, r * 1.04, r * 0.92, 0.1); ctx.fillStyle = '#252f36'; ctx.fill(); ctx.strokeStyle = '#a69478'; ctx.lineWidth = 0.06; ctx.stroke();
+    for (let k = 0; k < 6; k++) { ctx.strokeStyle = 'rgba(200,210,216,.28)'; ctx.lineWidth = 0.045; ctx.beginPath(); ctx.moveTo(-r * 0.46, -r * 0.04 + k * r * 0.15); ctx.lineTo(r * 0.46, -r * 0.04 + k * r * 0.15); ctx.stroke(); }
+    // 两侧装卸口与警示灯
+    for (const sx of [-1, 1]) { roundRect(ctx, sx * r * 0.72 - 0.22, -r * 0.42, 0.44, 0.44, 0.07); ctx.fillStyle = '#34434c'; ctx.fill(); ctx.strokeStyle = '#9eacb6'; ctx.lineWidth = 0.045; ctx.stroke(); }
+    this._mtLamp(ctx, e, -r * 0.82, r * 0.8, 0.075);
+    this._mtLamp(ctx, e, r * 0.82, r * 0.8, 0.075);
+  }
+
   // ── 实体绘制分发 ─────────────────────────────────────────
   drawEntity(ctx, e, o, opts = {}) {
     const def = BUILDINGS[e.type];
@@ -1010,8 +1534,12 @@ export class Renderer {
     const draw = def.draw;
     const fp = fpo(e);
     const fw = fp.w, fh = fp.h;
+    // 多格建筑统一按实际占格原生绘制，避免把单格图标整体拉伸导致比例失真
+    if (draw !== 'splitter' && (fw > 1 || fh > 1)) {
+      if (this.drawNativeMulti(ctx, e, o, def, fp, opts)) return;
+    }
     ctx.save();
-    // 2×2 及以上建筑：把原来的单格绘制整体放大并居中到占格中心，内部绘制代码无需逐处改坐标
+    // 兜底：未单独适配的多格建筑仍保留旧的放大路径
     // 分流器按 2×1 专门绘制自身外形，不走统一拉伸
     if (draw !== 'splitter' && (fw > 1 || fh > 1)) {
       ctx.translate(e.x + fw / 2, e.y + fh / 2);

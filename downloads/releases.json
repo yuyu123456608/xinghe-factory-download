@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix73",
+  "current": "20261224-fix74",
   "releases": [
+    {
+      "version": "20261224-fix74",
+      "releasedAt": "2026-12-25",
+      "note": "所有多格建筑改为按实际占格原生重绘，不再拉伸 1×1 图标：覆盖锅炉、换热器、蒸汽机、蒸汽涡轮机、各级炉子、组装机、采矿机、抽油机、炼油厂、化工厂、研究中心、机器人指令中心/维修站、仓库、雷达、火箭发射井、货运着陆场、核反应堆、离心机、插件效果分享塔、全部炮塔、太阳能、风电、蓄电池、变电站、大型输电塔与储液罐，保留动画与状态反馈。",
+      "apkName": "XingheFactory-Android-4b9d7bc7.apk",
+      "bytes": 435961,
+      "sha256": "4b9d7bc70ffffdb64139e03ad2e4a853ce8b6d84a94a937ffe5c97b5d305803a",
+      "recordedAt": "2026-12-24T19:28:38.984Z",
+      "rollbackTo": "20261224-fix73"
+    },
     {
       "version": "20261224-fix73",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 407289,
       "sha256": "08b58119c8884952ae1be18af2993fd89999d25a0e26870d837c7ce25513aac9",
       "recordedAt": "2026-12-24T12:33:17.657Z",
-      "rollbackTo": "20261224-fix65"
+      "rollbackTo": "20261224-fix65",
+      "pruned": true
     },
     {
       "version": "20261224-fix65",
