@@ -305,10 +305,19 @@ async function applyMapChunk(c) {
 function onJoined(msg) {
   const reconnecting = !!G._reconnecting || G.reconnectTries > 0;
   G._reconnecting = false;
+  const prevMap = G.state?.map, prevFog = G.state?.fog;
   if (msg && msg.state && !msg.state.map) {
-    msg.state.map = { terrain: new Array(W * H).fill(0), ore: new Array(W * H).fill(0), oreAmt: new Array(W * H).fill(0) };
-    if (!Array.isArray(msg.state.fog) || msg.state.fog.length !== W * H) msg.state.fog = new Array(W * H).fill(1);
-    G.mapSyncProgress = 0;
+    if (msg.resume && prevMap && prevMap.terrain?.length === W * H && prevMap.ore?.length === W * H && prevMap.oreAmt?.length === W * H) {
+      // 中断重连时客户端已有完整地图，直接沿用，房主不再重发整张 640×640 地图
+      msg.state.map = prevMap;
+      if (Array.isArray(prevFog) && prevFog.length === W * H) msg.state.fog = prevFog;
+      if (!Array.isArray(msg.state.fog) || msg.state.fog.length !== W * H) msg.state.fog = new Array(W * H).fill(1);
+      G.mapSyncProgress = 1;
+    } else {
+      msg.state.map = { terrain: new Array(W * H).fill(0), ore: new Array(W * H).fill(0), oreAmt: new Array(W * H).fill(0) };
+      if (!Array.isArray(msg.state.fog) || msg.state.fog.length !== W * H) msg.state.fog = new Array(W * H).fill(1);
+      G.mapSyncProgress = 0;
+    }
   } else G.mapSyncProgress = 1;
   G.joined = true; G.roomReqAt = 0; G.trackerHidden = false; G._trackerSig = ''; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
   G.moveSeq = 0; G._wasMoving = false; G.lastMoveSend = 0;
@@ -405,7 +414,110 @@ function onSnapshot(s) {
   liveUpdateTasksUI();
   liveUpdateCraftUI();
 }
-// 手搓队列实时刷新：进度条随快照更新；某件完成（数量变化）时软重绘背包并保留滚动与搜索焦点
+// 手搓配方列表模型：按材料是否足够划分可制造/不可制造，并记录新变为可制造的配方顺序
+function craftListModel(p) {
+  const creative = isCreative();
+  const cs = (G.craftSearch || '').trim().toLowerCase();
+  const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
+  const filtered = handRecipes.filter(r => {
+    if (!cs) return true;
+    const hay = `${r.name || ''} ${r.id || ''} ${r.cat || ''} ${r.results.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')} ${r.ingredients.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')}`.toLowerCase();
+    return hay.includes(cs);
+  });
+  const canCraft = r => creative || r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count);
+  const defaultSorted = [...handRecipes].sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
+  const craftableMap = {};
+  for (const r of defaultSorted) craftableMap[r.id] = canCraft(r);
+  const prevMap = G._craftPrevCraftable;
+  let craftOrder = Array.isArray(G._craftOrder) ? G._craftOrder.filter(id => craftableMap[id] && handRecipes.some(r => r.id === id)) : [];
+  if (prevMap) {
+    // 只有「由不可制造变为可制造」的配方追加到可制造区最末尾，其余配方保持原有顺序
+    for (const r of defaultSorted) {
+      if (craftableMap[r.id] && prevMap[r.id] === false && !craftOrder.includes(r.id)) craftOrder.push(r.id);
+    }
+  } else {
+    craftOrder = defaultSorted.filter(r => craftableMap[r.id]).map(r => r.id);
+  }
+  for (const r of defaultSorted) if (craftableMap[r.id] && !craftOrder.includes(r.id)) craftOrder.push(r.id);
+  G._craftPrevCraftable = craftableMap;
+  G._craftOrder = craftOrder;
+  const orderIndex = new Map(craftOrder.map((id, i) => [id, i]));
+  filtered.sort((a, b) => {
+    const ca = craftableMap[a.id] ? 0 : 1, cb = craftableMap[b.id] ? 0 : 1;
+    if (ca !== cb) return ca - cb;
+    if (ca === 0) return (orderIndex.get(a.id) ?? 1e9) - (orderIndex.get(b.id) ?? 1e9);
+    return a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name);
+  });
+  return { filtered, canCraft };
+}
+function craftIngredientsHTML(r, p) {
+  const creative = isCreative();
+  return r.ingredients.map(g => { const have = ingredientCountOf(p, g.item); const lack = !creative && have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${creative ? '∞' : have}/${g.count}</span>`; }).join(' · ');
+}
+function craftRowHTML(r, p, ok) {
+  return `<div class="craft-row" data-recipe="${r.id}">${itemIconHTML(r.results[0].item, 32)}<div class="craft-info"><strong>${escapeHTML(r.name)} <span class="muted small">×${r.results[0].count} · ${r.time}秒</span></strong><div class="craft-ing">${craftIngredientsHTML(r, p)}</div></div><div class="craft-btns"><button class="btn sm ${ok ? 'primary' : ''}" data-craft="${r.id}" data-count="1" ${ok ? '' : 'disabled'}>制造</button><button class="btn sm" data-craft="${r.id}" data-count="5" ${ok ? '' : 'disabled'}>×5</button></div></div>`;
+}
+function queueBoxHTML(queue) {
+  if (!queue.length) return '';
+  return `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${queue.map((j, qi) => { const r = RECIPES[j.recipe]; const pct = clamp(j.progress / r.time * 100, 0, 100); return `<div class="queue-row" data-q-index="${qi}" data-q-recipe="${j.recipe}">${itemIconHTML(r.results[0].item, 24)}<span class="q-label">${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${pct.toFixed(1)}%"></div></div><span class="q-pct">${Math.floor(pct)}%</span></div>`; }).join('')}</div>`;
+}
+function applyCraftRowLive(row, r, p, ok) {
+  const ing = row.querySelector('.craft-ing');
+  if (ing) ing.innerHTML = craftIngredientsHTML(r, p);
+  const b1 = row.querySelector('button[data-craft][data-count="1"]');
+  if (b1) { b1.disabled = !ok; b1.classList.toggle('primary', ok); }
+  const b5 = row.querySelector('button[data-craft][data-count="5"]');
+  if (b5) b5.disabled = !ok;
+}
+// 手搓列表原地刷新：材料/队列变化时只更新节点内容与顺序，不重建滚动容器，避免下滑时被弹回顶部
+function softUpdateCraftUI(p, q) {
+  const body = $('modalBody'); if (!body) return;
+  const list = body.querySelector('.craft-list'); if (!list) return;
+  const st = list.scrollTop, sl = list.scrollLeft;
+  const model = craftListModel(p);
+  if (model.filtered.length) {
+    const existing = new Map();
+    for (const el of list.querySelectorAll('.craft-row[data-recipe]')) existing.set(el.dataset.recipe, el);
+    const ordered = [];
+    for (const r of model.filtered) {
+      const ok = model.canCraft(r);
+      let row = existing.get(r.id);
+      if (row) { existing.delete(r.id); applyCraftRowLive(row, r, p, ok); }
+      else {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = craftRowHTML(r, p, ok).trim();
+        row = tpl.content.firstElementChild;
+      }
+      ordered.push(row);
+    }
+    for (const row of existing.values()) row.remove();
+    for (const el of list.querySelectorAll('.empty-note')) el.remove();
+    let cursor = list.firstElementChild;
+    for (const row of ordered) {
+      if (row === cursor) { cursor = cursor.nextElementSibling; continue; }
+      list.insertBefore(row, cursor);
+    }
+    hydrateIcons(list);
+  } else if (!list.querySelector('.empty-note')) {
+    list.innerHTML = `<div class="empty-note">没有匹配「${escapeHTML(G.craftSearch.trim())}」的手搓配方</div>`;
+  }
+  const panel = list.parentElement;
+  if (panel) {
+    const oldBox = panel.querySelector('.queue-box');
+    const qHtml = queueBoxHTML(q).trim();
+    if (!qHtml) { if (oldBox) oldBox.remove(); }
+    else {
+      const tpl = document.createElement('template'); tpl.innerHTML = qHtml;
+      const newBox = tpl.content.firstElementChild;
+      if (oldBox) oldBox.replaceWith(newBox); else panel.appendChild(newBox);
+      hydrateIcons(newBox);
+    }
+  }
+  list.scrollTop = st; list.scrollLeft = sl;
+  // 等布局稳定后再确认一次，确保队列出现/消失引起高度变化时仍停留在用户正在看的位置
+  requestAnimationFrame(() => { if (list.isConnected) { list.scrollTop = st; list.scrollLeft = sl; } });
+}
+// 手搓队列实时刷新：进度条随快照更新；某件完成（数量变化）时原地软更新列表并保留滚动与搜索焦点
 function liveUpdateCraftUI() {
   if (G.modal !== 'inventory' || G.invTab !== 'craft') return;
   if (G._searchComposing) return;
@@ -415,24 +527,15 @@ function liveUpdateCraftUI() {
   const box = body.querySelector('.queue-box');
   const sig = q.map(j => j.recipe + ':' + j.count).join('|');
   const invSig = craftMaterialSig(p);
-  if ((q.length && !box) || sig !== G._craftQueueSig || invSig !== G._craftInvSig) {
-    const st = body.scrollTop;
-    const list = body.querySelector('.craft-list'); const lst = list ? list.scrollTop : 0;
-    const active = document.activeElement;
-    const activeId = ['invSearchInput', 'craftSearchInput'].includes(active?.id) ? active.id : '';
-    const selStart = activeId ? active.selectionStart : 0;
-    const selEnd = activeId ? active.selectionEnd : 0;
-    renderModal('inventory'); hydrateIcons(body);
-    body.scrollTop = st;
-    const list2 = body.querySelector('.craft-list'); if (list2) list2.scrollTop = lst;
-    if (activeId) {
-      const el = $(activeId);
-      if (el) { el.focus(); try { el.setSelectionRange(selStart, selEnd); } catch (e) { /* ignore */ } }
-    }
-    return;
+  const queueRows = box ? box.querySelectorAll('.queue-row').length : 0;
+  if ((q.length && !box) || sig !== G._craftQueueSig || invSig !== G._craftInvSig || queueRows !== q.length) {
+    G._craftQueueSig = sig;
+    G._craftInvSig = invSig;
+    softUpdateCraftUI(p, q);
   }
   if (!q.length) return;
-  const rows = box.querySelectorAll('.queue-row');
+  const box2 = body.querySelector('.queue-box'); if (!box2) return;
+  const rows = box2.querySelectorAll('.queue-row');
   if (rows.length !== q.length) return;
   for (let i = 0; i < q.length; i++) {
     const j = q[i], r = RECIPES[j.recipe]; if (!r) continue;
@@ -3520,50 +3623,17 @@ function craftMaterialSig(p) {
   return `${inv}|${magSig}`;
 }
 function craftPanelHTML(p, queue) {
-  const creative = isCreative();
-  const cs = (G.craftSearch || '').trim().toLowerCase();
-  const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
-  const filtered = handRecipes.filter(r => {
-    if (!cs) return true;
-    const hay = `${r.name || ''} ${r.id || ''} ${r.cat || ''} ${r.results.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')} ${r.ingredients.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')}`.toLowerCase();
-    return hay.includes(cs);
-  });
-  function canCraft(r) { return creative || r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count); }
-  const defaultSorted = [...handRecipes].sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
-  const craftableMap = {};
-  for (const r of defaultSorted) craftableMap[r.id] = canCraft(r);
-  const prevMap = G._craftPrevCraftable;
-  let craftOrder = Array.isArray(G._craftOrder) ? G._craftOrder.filter(id => craftableMap[id] && handRecipes.some(r => r.id === id)) : [];
-  if (prevMap) {
-    // 只有「由不可制造变为可制造」的配方追加到可制造区最末尾，其余配方保持原有顺序
-    for (const r of defaultSorted) {
-      if (craftableMap[r.id] && prevMap[r.id] === false && !craftOrder.includes(r.id)) craftOrder.push(r.id);
-    }
-  } else {
-    craftOrder = defaultSorted.filter(r => craftableMap[r.id]).map(r => r.id);
-  }
-  for (const r of defaultSorted) if (craftableMap[r.id] && !craftOrder.includes(r.id)) craftOrder.push(r.id);
-  G._craftPrevCraftable = craftableMap;
-  G._craftOrder = craftOrder;
-  const orderIndex = new Map(craftOrder.map((id, i) => [id, i]));
-  filtered.sort((a, b) => {
-    const ca = craftableMap[a.id] ? 0 : 1, cb = craftableMap[b.id] ? 0 : 1;
-    if (ca !== cb) return ca - cb;
-    if (ca === 0) return (orderIndex.get(a.id) ?? 1e9) - (orderIndex.get(b.id) ?? 1e9);
-    return a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name);
-  });
-  const queueHTML = queue.length ? `<div class="queue-box"><div class="insp-section-title">手搓队列</div>${queue.map((j, qi) => { const r = RECIPES[j.recipe]; const pct = clamp(j.progress / r.time * 100, 0, 100); return `<div class="queue-row" data-q-index="${qi}" data-q-recipe="${j.recipe}">${itemIconHTML(r.results[0].item, 24)}<span class="q-label">${escapeHTML(r.name)} ×${j.count}</span><div class="q-bar"><div style="width:${pct.toFixed(1)}%"></div></div><span class="q-pct">${Math.floor(pct)}%</span></div>`; }).join('')}</div>` : '';
+  const model = craftListModel(p);
+  const listHTML = model.filtered.length
+    ? model.filtered.map(r => craftRowHTML(r, p, model.canCraft(r))).join('')
+    : `<div class="empty-note">没有匹配「${escapeHTML(G.craftSearch.trim())}」的手搓配方</div>`;
   return `<div class="inv-panel inv-single">
     <div class="inv-toolbar">
       <input id="craftSearchInput" class="field-input sm-input" type="search" placeholder="搜索手搓配方：名称、产物或原料…" value="${escapeHTML(G.craftSearch || '')}">
       ${G.craftSearch ? '<button class="btn sm inv-clear-btn" data-craft-clear-search>清空</button>' : ''}
     </div>
-    <div class="craft-list">${filtered.length ? filtered.map(r => {
-      const ok = canCraft(r);
-      const ings = r.ingredients.map(g => { const have = ingredientCountOf(p, g.item); const lack = !creative && have < g.count ? ' lack' : ''; return `<span class="${lack}">${escapeHTML(ITEMS[g.item]?.name || g.item)} ${creative ? '∞' : have}/${g.count}</span>`; }).join(' · ');
-      return `<div class="craft-row">${itemIconHTML(r.results[0].item, 32)}<div class="craft-info"><strong>${escapeHTML(r.name)} <span class="muted small">×${r.results[0].count} · ${r.time}秒</span></strong><div class="craft-ing">${ings}</div></div><div class="craft-btns"><button class="btn sm ${ok ? 'primary' : ''}" data-craft="${r.id}" data-count="1" ${ok ? '' : 'disabled'}>制造</button><button class="btn sm" data-craft="${r.id}" data-count="5" ${ok ? '' : 'disabled'}>×5</button></div></div>`;
-    }).join('') : `<div class="empty-note">没有匹配「${escapeHTML(G.craftSearch.trim())}」的手搓配方</div>`}</div>
-    ${queueHTML}
+    <div class="craft-list">${listHTML}</div>
+    ${queueBoxHTML(queue)}
   </div>`;
 }
 function transferViewHTML(ent) {
@@ -4164,7 +4234,6 @@ function initModalEvents() {
     if (b.dataset.craft) {
       const rid = b.dataset.craft, count = Number(b.dataset.count) || 1;
       action({ type: 'craft', recipe: rid, count });
-      setTimeout(() => { if (G.modal === 'inventory') { renderModal('inventory'); hydrateIcons(body); } }, 140);
       playSound('click'); return;
     }
     if (b.dataset.research) { action({ type: 'research', tech: b.dataset.research }); playSound('click'); setTimeout(() => { if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } }, 170); return; }

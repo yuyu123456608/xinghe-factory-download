@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix65",
+  "current": "20261224-fix66",
   "releases": [
+    {
+      "version": "20261224-fix66",
+      "releasedAt": "2026-12-24",
+      "note": "手搓界面原地刷新：制作过程中材料或队列变化时只更新配方行内容与顺序，不再重建列表，下滑不再弹回顶部；传送带一次取物数量修复：面板填写 10 个时会跨多个传送带物品条目累计取出 10 个，而不是只拿 1 个；P2P 联机防误踢：房主离线判定放宽到 30 秒并把客户端心跳提前到加载地图前发送，重连时沿用原角色与已加载地图，备用 MQTT 桥使用独立连接身份避免误发离开消息。",
+      "apkName": "XingheFactory-Android-08b58119.apk",
+      "bytes": 407289,
+      "sha256": "08b58119c8884952ae1be18af2993fd89999d25a0e26870d837c7ce25513aac9",
+      "recordedAt": "2026-12-24T12:33:17.657Z",
+      "rollbackTo": "20261224-fix65"
+    },
     {
       "version": "20261224-fix65",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 394924,
       "sha256": "51b64dc1e512cfb1cf09e56f7901cf60a0d98c4a375f2238ba49aacefa70549c",
       "recordedAt": "2026-12-23T21:41:00.490Z",
-      "rollbackTo": "20261224-fix57"
+      "rollbackTo": "20261224-fix57",
+      "pruned": true
     },
     {
       "version": "20261224-fix57",

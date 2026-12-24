@@ -2168,14 +2168,19 @@ export function containerHasTakeable(target, filterItem = null) {
 export function takeFromContainer(target, item, n) {
   if (!target) return 0;
   if (target.items) {
-    for (let i = target.items.length - 1; i >= 0; i--) {
+    // 传送带上的物品按件分散存放：一次取多件时要累计多格，不能只取最后一个匹配项
+    let remain = Math.max(0, Math.floor(Number(n) || 0));
+    let got = 0;
+    for (let i = target.items.length - 1; i >= 0 && remain > 0; i--) {
       const it = target.items[i];
       if (it.it !== item) continue;
-      const take = Math.min(n, it.n);
-      it.n -= take; if (it.n <= 0) target.items.splice(i, 1);
-      return take;
+      const have = Math.max(0, it.n || 1);
+      const take = Math.min(remain, have);
+      it.n = have - take;
+      remain -= take; got += take;
+      if (it.n <= 0) target.items.splice(i, 1);
     }
-    return 0;
+    return got;
   }
   // 生产机器成品存放在 out 里，箱子/实验室/炮塔存放在 inv 里
   const def = BUILDINGS[target.type];
