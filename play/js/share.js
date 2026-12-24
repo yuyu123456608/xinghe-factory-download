@@ -1,15 +1,20 @@
-// 星核工厂 —— 存档码 / 蓝图码：把压缩后的数据分块存到公共匿名 JSON 存储（MantleDB）
+// 星核工厂 —— 存档码 / 蓝图码：把压缩后的数据分块存到公共匿名存储
 // 码格式：16 位小写英文数字，显示为 xxxx-xxxx-xxxx-xxxx；数据离线可被任何人按码读取。
-const API_BASE = 'https://mantledb.sh/v2';
-const NS_PREFIX = 'xh-';
-// MantleDB 匿名接口每天最多新建 50 个 namespace；所有新码统一写入已存在的公共 namespace，按 key 区分
-const SHARED_NS = 'xh-xkrap9bf2o392cwt';
-const SHARED_PREFIX = 's2-';
+// 新码主写 TextDB.dev，失败时自动切换 TextDB.online 备用；旧码继续从 MantleDB 兼容读取。
+const LEGACY_API_BASE = 'https://mantledb.sh/v2';
+const LEGACY_NS_PREFIX = 'xh-';
+// MantleDB 免费 namespace 只有 100 项 / 1 MB，旧版共享 namespace 已写满，不再用于新上传
+const LEGACY_SHARED_NS = 'xh-xkrap9bf2o392cwt';
+const LEGACY_SHARED_PREFIX = 's2-';
+// 新公共存储统一使用带项目随机前缀的 key，避免与其他应用撞 key
+const STORAGE_KEY_PREFIX = 'xh-xkrap9bf2o392cwt-s3-';
+const TEXTDB_DEV_BASE = 'https://textdb.dev/api/data';
+const TEXTDB_ONLINE_BASE = 'https://textdb.online';
 const CODE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const CODE_LEN = 16;
 const CHUNK_SIZE = 48000;
 export const SHARE_FORMAT_VERSION = 2;
-export const SHARE_APP_VERSION = '20261224-fix75';
+export const SHARE_APP_VERSION = '20261225-fix76';
 
 export function fnv1a32(str) {
   let h = 0x811c9dc5;
@@ -142,6 +147,15 @@ async function decodeData(fmt, b64) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+function errText(e) { return e?.message || String(e || '未知错误'); }
+function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
+function isRetryableStatus(status) {
+  return !status || status === 408 || status === 429 || status >= 500;
+}
+function assertEntrySize(body) {
+  if (new TextEncoder().encode(body).length > 63000) throw new Error('数据分块过大');
+}
+
 async function requestJson(url, opts = {}, timeout = 18000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
@@ -155,7 +169,7 @@ async function requestJson(url, opts = {}, timeout = 18000) {
       const msg = json?.error || json?.message || json?.msg || `HTTP ${res.status}`;
       return { ok: false, status: res.status, error: msg };
     }
-    return { ok: true, data: json };
+    return { ok: true, data: json, text };
   } catch (e) {
     return { ok: false, error: e?.name === 'AbortError' ? '连接公共存储超时' : '无法连接公共存储' };
   } finally {
@@ -163,33 +177,147 @@ async function requestJson(url, opts = {}, timeout = 18000) {
   }
 }
 
-async function putEntry(ns, path, value) {
-  const body = JSON.stringify(value);
-  if (new TextEncoder().encode(body).length > 63000) throw new Error('数据分块过大');
-  let lastErr = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await requestJson(`${API_BASE}/${ns}/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body
-    });
-    if (r.ok) return;
-    lastErr = r.error || '上传失败';
-    if (attempt < 2) await new Promise(res => setTimeout(res, 700 + attempt * 800));
+// 主存储：TextDB.dev（无需账号、支持跨域、单条可存远大于分块的文本；不存在的 key 会返回 200 空正文）
+const TEXTDB_DEV = {
+  id: 'textdb-dev',
+  async put(key, value) {
+    const body = JSON.stringify(value);
+    assertEntrySize(body);
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await requestJson(`${TEXTDB_DEV_BASE}/${encodeURIComponent(key)}`, {
+        method: 'POST',
+        // 必须只写 text/plain：带 charset 参数时 TextDB.dev 会返回 500
+        headers: { 'Content-Type': 'text/plain' },
+        body
+      });
+      if (r.ok) return;
+      lastErr = r.error || '上传失败';
+      if (!isRetryableStatus(r.status)) break;
+      if (attempt < 2) await sleep(700 + attempt * 800);
+    }
+    throw new Error(lastErr);
+  },
+  async get(key, { timeout = 18000, attempts = 3 } = {}) {
+    let lastErr = '';
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const r = await requestJson(`${TEXTDB_DEV_BASE}/${encodeURIComponent(key)}?t=${Date.now()}_${attempt}`, { method: 'GET' }, timeout);
+      if (r.ok) {
+        if (!r.text.trim()) return null;
+        if (r.data == null) throw new Error('公共存储返回了无法解析的内容');
+        return r.data;
+      }
+      if (r.notFound) return null;
+      lastErr = r.error || '读取失败';
+      if (!isRetryableStatus(r.status)) break;
+      if (attempt < attempts - 1) await sleep(700 + attempt * 800);
+    }
+    throw new Error(lastErr);
   }
-  throw new Error(`上传到公共存储失败：${lastErr}`);
+};
+
+// 备用存储：TextDB.online（Cloudflare 托管，写接口用表单提交，不存在的 key 同样返回 200 空正文）
+const TEXTDB_ONLINE = {
+  id: 'textdb-online',
+  async put(key, value) {
+    const body = JSON.stringify(value);
+    assertEntrySize(body);
+    const form = new URLSearchParams();
+    form.set('key', key);
+    form.set('value', body);
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await requestJson(`${TEXTDB_ONLINE_BASE}/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString()
+      }, 35000);
+      if (r.ok) {
+        if (r.data && Number(r.data.status) === 1) return;
+        // 200 但 status 不为 1 通常是写入被限流/拒绝，换下一个存储或直接报错
+        throw new Error(r.data?.message || r.data?.msg || r.data?.error || '备用公共存储返回异常');
+      }
+      lastErr = r.error || '上传失败';
+      if (!isRetryableStatus(r.status)) break;
+      if (attempt < 2) await sleep(700 + attempt * 800);
+    }
+    throw new Error(lastErr);
+  },
+  async get(key, { timeout = 20000, attempts = 3 } = {}) {
+    let lastErr = '';
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const r = await requestJson(`${TEXTDB_ONLINE_BASE}/${encodeURIComponent(key)}?t=${Date.now()}_${attempt}`, { method: 'GET' }, timeout);
+      if (r.ok) {
+        if (!r.text.trim()) return null;
+        if (r.data == null) throw new Error('公共存储返回了无法解析的内容');
+        return r.data;
+      }
+      if (r.notFound) return null;
+      lastErr = r.error || '读取失败';
+      if (!isRetryableStatus(r.status)) break;
+      if (attempt < attempts - 1) await sleep(700 + attempt * 800);
+    }
+    throw new Error(lastErr);
+  }
+};
+
+const STORAGE_PROVIDERS = [TEXTDB_DEV, TEXTDB_ONLINE];
+
+function storageKey(compact, suffix) {
+  return `${STORAGE_KEY_PREFIX}${compact}-${suffix}`;
 }
 
-async function getEntry(ns, path) {
+// 旧 MantleDB 仅保留读取：兼容之前生成的存档码/蓝图码
+async function mantleGet(ns, path, attempts = 3) {
   let lastErr = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await requestJson(`${API_BASE}/${ns}/${path}?t=${Date.now()}_${attempt}`, { method: 'GET' });
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const r = await requestJson(`${LEGACY_API_BASE}/${ns}/${path}?t=${Date.now()}_${attempt}`, { method: 'GET' });
     if (r.ok) return r.data;
     if (r.notFound) return null;
     lastErr = r.error || '读取失败';
-    if (attempt < 2) await new Promise(res => setTimeout(res, 700 + attempt * 800));
+    if (!isRetryableStatus(r.status)) break;
+    if (attempt < attempts - 1) await sleep(700 + attempt * 800);
   }
-  throw new Error(`读取公共存储失败：${lastErr}`);
+  throw new Error(lastErr);
+}
+
+async function readShareMeta(compact) {
+  const errors = [];
+  for (const provider of STORAGE_PROVIDERS) {
+    try {
+      const meta = await provider.get(storageKey(compact, 'meta'), { timeout: 9000, attempts: 2 });
+      if (meta && typeof meta === 'object') return { meta, source: { type: 'provider', provider } };
+    } catch (e) { errors.push(e); }
+  }
+  try {
+    const meta = await mantleGet(LEGACY_SHARED_NS, `${LEGACY_SHARED_PREFIX}${compact}-meta`, 2);
+    if (meta && typeof meta === 'object') return { meta, source: { type: 'mantle-shared' } };
+  } catch (e) { errors.push(e); }
+  try {
+    const meta = await mantleGet(LEGACY_NS_PREFIX + compact, 'meta', 2);
+    if (meta && typeof meta === 'object') return { meta, source: { type: 'mantle-v1' } };
+  } catch (e) { errors.push(e); }
+  if (errors.length) throw new Error(`读取公共存储失败：${errText(errors[0])}`);
+  return null;
+}
+
+async function readShareChunk(compact, index, source) {
+  if (source.type === 'mantle-shared') {
+    return await mantleGet(LEGACY_SHARED_NS, `${LEGACY_SHARED_PREFIX}${compact}-c${index}`);
+  }
+  if (source.type === 'mantle-v1') {
+    return await mantleGet(LEGACY_NS_PREFIX + compact, 'c' + index);
+  }
+  const errors = [];
+  const order = [source.provider, ...STORAGE_PROVIDERS.filter(p => p.id !== source.provider.id)];
+  for (const provider of order) {
+    try {
+      const chunk = await provider.get(storageKey(compact, `c${index}`));
+      if (chunk && typeof chunk.d === 'string') return chunk;
+    } catch (e) { errors.push(e); }
+  }
+  if (errors.length) throw new Error(`读取公共存储失败：${errText(errors[0])}`);
+  return null;
 }
 
 // kind: 'save' | 'blueprint'
@@ -200,9 +328,6 @@ export async function uploadShareCode(kind, data, opts = {}) {
   const chunks = [];
   for (let i = 0; i < encoded.b64.length; i += CHUNK_SIZE) chunks.push(encoded.b64.slice(i, i + CHUNK_SIZE));
   if (chunks.length > 90) throw new Error('内容过大，无法生成共享码');
-  for (let i = 0; i < chunks.length; i++) {
-    await putEntry(SHARED_NS, `${SHARED_PREFIX}${compact}-c${i}`, { d: chunks[i], h: fnv1a32(chunks[i]) });
-  }
   const checksum = fnv1a32(chunks.join(''));
   const preview = buildSharePreview(kind, data, opts);
   const meta = {
@@ -217,8 +342,21 @@ export async function uploadShareCode(kind, data, opts = {}) {
     checksum: { algo: 'fnv1a32', value: checksum },
     preview
   };
-  await putEntry(SHARED_NS, `${SHARED_PREFIX}${compact}-meta`, meta);
-  return { code, meta };
+  let lastErr = null;
+  for (const provider of STORAGE_PROVIDERS) {
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        await provider.put(storageKey(compact, `c${i}`), { d: chunks[i], h: fnv1a32(chunks[i]) });
+      }
+      meta.storage = provider.id;
+      await provider.put(storageKey(compact, 'meta'), meta);
+      return { code, meta };
+    } catch (e) {
+      lastErr = e;
+      console.warn(`[share] ${provider.id} 上传失败，自动切换下一个公共存储`, e);
+    }
+  }
+  throw new Error(`上传到公共存储失败：${errText(lastErr)}`);
 }
 
 export async function downloadShareCode(rawCode, expectedKind) {
@@ -226,15 +364,9 @@ export async function downloadShareCode(rawCode, expectedKind) {
   if (!fmt.ok) throw shareError('FORMAT', fmt.message);
   const code = fmt.code;
   const compact = compactShareCode(code);
-  const legacyNs = NS_PREFIX + compact;
-  let meta = await getEntry(SHARED_NS, `${SHARED_PREFIX}${compact}-meta`);
-  let legacy = false;
-  if (!meta || typeof meta !== 'object') {
-    // 兼容 fix38 之前按「一码一 namespace」写入的旧码
-    meta = await getEntry(legacyNs, 'meta');
-    legacy = true;
-  }
-  if (!meta || typeof meta !== 'object') throw shareError('NOT_FOUND', '没有找到这个码对应的内容，请检查是否输错');
+  const found = await readShareMeta(compact);
+  if (!found) throw shareError('NOT_FOUND', '没有找到这个码对应的内容，请检查是否输错');
+  const { meta, source } = found;
   const mv = Number(meta.v) || 1;
   if (mv > SHARE_FORMAT_VERSION) throw shareError('VERSION', `这个码由更新版本（${meta.appVersion || ('v' + mv)}）生成，请先更新游戏再导入`);
   if (expectedKind && meta.kind !== expectedKind) {
@@ -244,7 +376,7 @@ export async function downloadShareCode(rawCode, expectedKind) {
   if (!n || n > 100) throw shareError('CORRUPT', '这个码的数据已损坏');
   const parts = [];
   for (let i = 0; i < n; i++) {
-    const chunk = legacy ? await getEntry(legacyNs, 'c' + i) : await getEntry(SHARED_NS, `${SHARED_PREFIX}${compact}-c${i}`);
+    const chunk = await readShareChunk(compact, i, source);
     if (!chunk || typeof chunk.d !== 'string') throw shareError('INCOMPLETE', `这个码的数据不完整（缺少第 ${i + 1}/${n} 段），可能已损坏`);
     if (mv >= 2 && chunk.h && fnv1a32(chunk.d) !== chunk.h) throw shareError('CORRUPT', `这个码的第 ${i + 1}/${n} 段校验失败，内容已损坏`);
     parts.push(chunk.d);
