@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix68",
+  "current": "20261224-fix69",
   "releases": [
+    {
+      "version": "20261224-fix69",
+      "releasedAt": "2026-12-24",
+      "note": "性能优化：不做任何机器休眠，全部机器与传送带仍逐 tick 全量运行；减少模拟与渲染热路径临时对象分配：传送带分道排序复用缓冲区、机械臂取放坐标不再创建临时对象、电网/换热器/维修站复用数组并用距离平方比较、信标范围列表按 tick 缓存避免每台机器全实体扫描、炉子自动配方列表按解锁状态缓存、任务与渲染热路径复用数组/对象。",
+      "apkName": "XingheFactory-Android-98f3c23c.apk",
+      "bytes": 419577,
+      "sha256": "98f3c23c4e257a243b892b0af27e5280365110e8bfb6bf21ef3cf4bc94f89092",
+      "recordedAt": "2026-12-24T16:01:53.321Z",
+      "rollbackTo": "20261224-fix68"
+    },
     {
       "version": "20261224-fix68",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 399097,
       "sha256": "5065d6f9edc84bc16f72686c0d3827dc0ab46efd20829af0c65b472afe82b501",
       "recordedAt": "2026-12-24T03:22:07.031Z",
-      "rollbackTo": "20261224-fix60"
+      "rollbackTo": "20261224-fix60",
+      "pruned": true
     },
     {
       "version": "20261224-fix60",

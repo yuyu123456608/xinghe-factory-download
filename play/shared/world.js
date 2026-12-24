@@ -1650,14 +1650,26 @@ function tryPushBelt(state, b, item, n, lane) {
   }
   return false;
 }
+// 传送带每 tick 复用的分道缓冲区与比较器：避免每个带子每次创建 filter/sort 临时数组
+const _beltLane0 = [], _beltLane1 = [];
+const _beltCmpByP = (a, b) => a.p - b.p;
+const _beltCmpFull = (a, b) => a.p - b.p || laneOf(a) - laneOf(b);
 function updateBelt(state, e, dt) {
   if (!e.items || e.items.length === 0) return;
   const def = BUILDINGS[e.type];
   const speed = def.speed || 1.875;
   const move = speed * dt;
+  const l0 = _beltLane0, l1 = _beltLane1;
+  l0.length = 0; l1.length = 0;
+  for (let i = 0; i < e.items.length; i++) {
+    const it = e.items[i];
+    const lane = laneOf(it);
+    if (lane === 0) l0.push(it); else if (lane === 1) l1.push(it);
+  }
   for (let lane = 0; lane < 2; lane++) {
-    const arr = e.items.filter(it => laneOf(it) === lane).sort((a, b) => a.p - b.p);
+    const arr = lane === 0 ? l0 : l1;
     if (!arr.length) continue;
+    if (arr.length > 1) arr.sort(_beltCmpByP);
     let ahead = 1;
     for (let i = arr.length - 1; i >= 0; i--) {
       const it = arr[i];
@@ -1674,7 +1686,7 @@ function updateBelt(state, e, dt) {
       ahead = it.p - LANE_SPACING;
     }
   }
-  e.items.sort((a, b) => a.p - b.p || laneOf(a) - laneOf(b));
+  if (e.items.length > 1) e.items.sort(_beltCmpFull);
 }
 
 // 地下传送带出入口配对
@@ -2021,18 +2033,41 @@ export function isAutoFurnaceDef(def) {
 // 原版炉子：原料槽 1 格、产物槽 1 格，均按物品堆叠上限（铁矿石 50、铁板 100 等）
 export function furnaceInputLimit(item) { return itemStackSize(item); }
 export function furnaceOutputLimit(item) { return itemStackSize(item); }
+// 自动熔炼配方列表按（已解锁配方数组、数组长度、机器品类）缓存：避免每台炉子每 tick 全量 filter+sort
+let _furnaceRecipesUnlocked = null, _furnaceRecipesLen = -1, _furnaceRecipesCats = '', _furnaceRecipesList = [];
 export function furnaceAutoRecipes(state, def) {
   if (!isAutoFurnaceDef(def)) return [];
   const unlocked = state?.unlockedRecipes;
-  return Object.values(RECIPES).filter(r => {
-    if (!r || !r.ingredients?.length || !r.results?.length) return false;
-    if (!(r.machineCats || [r.cat]).some(c => def.machine.cats.includes(c) && c !== 'hand')) return false;
-    if (r.ingredients.some(g => ITEMS[g.item]?.fluid) || r.results.some(g => ITEMS[g.item]?.fluid)) return false;
-    return !unlocked || unlocked.includes(r.id);
-  }).sort((a, b) => a.id.localeCompare(b.id));
+  const catsKey = def.machine.cats.join(',');
+  const len = unlocked ? unlocked.length : -1;
+  if (_furnaceRecipesUnlocked === unlocked && _furnaceRecipesLen === len && _furnaceRecipesCats === catsKey) return _furnaceRecipesList;
+  const cats = def.machine.cats;
+  const list = [];
+  for (const rid in RECIPES) {
+    const r = RECIPES[rid];
+    if (!r || !r.ingredients?.length || !r.results?.length) continue;
+    let catOk = false;
+    const rcats = r.machineCats || [r.cat];
+    for (let i = 0; i < rcats.length; i++) if (cats.includes(rcats[i]) && rcats[i] !== 'hand') { catOk = true; break; }
+    if (!catOk) continue;
+    let hasFluid = false;
+    for (let i = 0; i < r.ingredients.length; i++) if (ITEMS[r.ingredients[i].item]?.fluid) { hasFluid = true; break; }
+    if (!hasFluid) for (let i = 0; i < r.results.length; i++) if (ITEMS[r.results[i].item]?.fluid) { hasFluid = true; break; }
+    if (hasFluid) continue;
+    if (unlocked && !unlocked.includes(r.id)) continue;
+    list.push(r);
+  }
+  list.sort((a, b) => a.id.localeCompare(b.id));
+  _furnaceRecipesUnlocked = unlocked; _furnaceRecipesLen = len; _furnaceRecipesCats = catsKey; _furnaceRecipesList = list;
+  return list;
 }
 export function furnaceRecipeForItem(state, def, item) {
-  return furnaceAutoRecipes(state, def).find(r => r.ingredients.some(g => g.item === item)) || null;
+  const list = furnaceAutoRecipes(state, def);
+  for (let i = 0; i < list.length; i++) {
+    const ings = list[i].ingredients;
+    for (let j = 0; j < ings.length; j++) if (ings[j].item === item) return list[i];
+  }
+  return null;
 }
 export function getMachineRecipe(e) { return e.recipe ? RECIPES[e.recipe] : null; }
 export function machineAcceptsItem(e, item) {
@@ -2318,8 +2353,11 @@ function updateInserter(state, e, dt, events) {
   const ins = def.inserter;
   if (!ins.fuel && (e.sat ?? 0) <= 0.02) { e.working = false; return; }
   if (!circuitPresetAllows(state, e)) { e.working = false; return; }
+  const idir = DIRS[e.dir] || DIRS[0];
+  const srcX = e.x - idir.dx * ins.reach, srcY = e.y - idir.dy * ins.reach;
+  const dstX = e.x + idir.dx * ins.reach, dstY = e.y + idir.dy * ins.reach;
   if (def.inserter.fuel) {
-    const src = containerAt(state, inserterTile(e, ins.reach, -1).x, inserterTile(e, ins.reach, -1).y);
+    const src = containerAt(state, srcX, srcY);
     // 热能机械臂没燃料时从来源容器里找燃料
     if ((e.fuel || 0) <= 0 && src) {
       for (const f of ['coal', 'solid-fuel', 'wood']) {
@@ -2338,9 +2376,8 @@ function updateInserter(state, e, dt, events) {
     const ok = e.condOp === '>' ? val > e.condValue : e.condOp === '<' ? val < e.condValue : e.condOp === '==' ? val === e.condValue : val >= e.condValue;
     if (!ok) { e.working = false; return; }
   }
-  const srcP = inserterTile(e, ins.reach, -1), dstP = inserterTile(e, ins.reach, 1);
-  const src = containerAt(state, srcP.x, srcP.y);
-  const dst = containerAt(state, dstP.x, dstP.y);
+  const src = containerAt(state, srcX, srcY);
+  const dst = containerAt(state, dstX, dstY);
   const dropLane = dst && dst.items ? inserterDropLane(e, dst) : undefined;
   const speedFactor = def.inserter.fuel ? 1 : (e.sat ?? 1);
   let active = false;
@@ -2394,7 +2431,9 @@ export function entityWantsPower(state, e) {
   if (def.machine) {
     if (isAutoFurnaceDef(def)) {
       if (e.progress > 0) return true;
-      return furnaceAutoRecipes(state, def).some(r => hasCraftIngredients(state, e, r) && canOutputRecipe(state, e, r));
+      const list = furnaceAutoRecipes(state, def);
+      for (let i = 0; i < list.length; i++) if (hasCraftIngredients(state, e, list[i]) && canOutputRecipe(state, e, list[i])) return true;
+      return false;
     }
     if (!e.recipe) return false;
     if (e.progress > 0) return true;
@@ -2414,9 +2453,12 @@ export function entityWantsPower(state, e) {
   if (e.type === 'pump') return true;
   return false;
 }
+// 电网每 tick 复用收集数组，避免反复分配
+const _powerPoles = [], _powerConsumers = [], _powerProducers = [], _powerOffSwitches = [];
 function updatePower(state, dt, events) {
-  // 收集电线杆
-  const poles = [], consumers = [], producers = [], offSwitches = [];
+  // 收集电线杆（复用数组）
+  const poles = _powerPoles, consumers = _powerConsumers, producers = _powerProducers, offSwitches = _powerOffSwitches;
+  poles.length = 0; consumers.length = 0; producers.length = 0; offSwitches.length = 0;
   for (const id in state.entities) {
     const e = state.entities[id];
     if (e.ghost) continue;
@@ -2428,25 +2470,31 @@ function updatePower(state, dt, events) {
     if (def.powerSwitch && (e.enabled === false || !circuitPresetAllows(state, e))) offSwitches.push(e);
   }
   // 断开的电源开关会切断其连接的电杆网络（不是只关掉身边 1.5 格内的设备）。
-  const nearOffSwitch = e => offSwitches.some(s => dist(e.x, e.y, s.x, s.y) <= 1.5);
+  const markNearOff = e => { e._nearOff = false; for (let i = 0; i < offSwitches.length; i++) { const s = offSwitches[i]; const dx = e.x - s.x, dy = e.y - s.y; if (dx * dx + dy * dy <= 2.25) { e._nearOff = true; break; } } };
   // 并查集
   const parent = new Map();
   for (const p of poles) parent.set(p.id, p.id);
   const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
   const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
-  for (let i = 0; i < poles.length; i++) for (let j = i + 1; j < poles.length; j++) {
-    const a = poles[i], b = poles[j];
-    const reach = Math.min(BUILDINGS[a.type].pole.wire, BUILDINGS[b.type].pole.wire) + 0.5;
-    if (dist(a.x + 0.5, a.y + 0.5, b.x + 0.5, b.y + 0.5) <= reach) union(a.id, b.id);
+  for (let i = 0; i < poles.length; i++) {
+    const a = poles[i], aw = BUILDINGS[a.type].pole.wire;
+    for (let j = i + 1; j < poles.length; j++) {
+      const b = poles[j];
+      const reach = Math.min(aw, BUILDINGS[b.type].pole.wire) + 0.5;
+      const dx = a.x - b.x, dy = a.y - b.y;
+      if (dx * dx + dy * dy <= reach * reach) union(a.id, b.id);
+    }
   }
-  // 每个用电/发电设备归属到最近的电线杆网络
+  // 每个用电/发电设备归属到最近的电线杆网络（用距离平方比较，避免重复 hypot）
   const netOf = e => {
-    let best = null, bd = 1e9;
-    for (const p of poles) {
-      if (dist(e.x + 0.5, e.y + 0.5, p.x + 0.5, p.y + 0.5) <= BUILDINGS[p.type].pole.wire + 0.25) {
-        const d = dist(e.x + 0.5, e.y + 0.5, p.x + 0.5, p.y + 0.5);
-        if (d < bd) { bd = d; best = p; }
-      }
+    let best = null, bd2 = Infinity;
+    const ex = e.x + 0.5, ey = e.y + 0.5;
+    for (let i = 0; i < poles.length; i++) {
+      const p = poles[i];
+      const reach = BUILDINGS[p.type].pole.wire + 0.25;
+      const dx = ex - (p.x + 0.5), dy = ey - (p.y + 0.5);
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= reach * reach && d2 < bd2) { bd2 = d2; best = p; }
     }
     return best ? find(best.id) : null;
   };
@@ -2533,7 +2581,7 @@ function updatePower(state, dt, events) {
     }
     const sat = demand > 0 ? clamp((delivered + accOut) / demand, 0, 1) : (baseSupply > 0 ? 1 : 0);
     const netOff = offNetRoots.has(k);
-    for (const e of net.consumers) e.sat = (netOff || nearOffSwitch(e)) ? 0 : sat;
+    for (const e of net.consumers) { if (offSwitches.length) markNearOff(e); e.sat = (netOff || (offSwitches.length && e._nearOff)) ? 0 : sat; }
     for (const a of net.acc) if (a.charge === undefined) a.charge = 0;
     // 蒸汽机消耗蒸汽
     for (const e of net.steam) {
@@ -2564,6 +2612,10 @@ function BUILDDINGS_usage(e) {
 }
 // 模块与信标加成：2.0 信标覆盖 9×9 区域，单信标分布效率 1.5，
 // 多信标按 1/sqrt(n) 递减（n 台同类型信标共同影响同一机器）。
+// 信标列表按 tick 缓存：避免每台带模块槽的机器每 tick 都 Object.values 全实体扫描
+let _beaconCacheState = null, _beaconCacheTime = -1;
+let _statsTickState = null, _statsTickTime = -1;
+const _beaconCacheList = [];
 export function getModuleStats(state, e) {
   let speed = 0, power = 0, productivity = 0;
   const def = BUILDINGS[e?.type];
@@ -2571,31 +2623,49 @@ export function getModuleStats(state, e) {
   // 官方规则：产能模块只能用于 allow_productivity = true 的配方。
   const curRecipe = def.machine && e.recipe ? RECIPES[e.recipe] : null;
   const prodAllowed = !def.machine || (curRecipe && curRecipe.allowProductivity === true);
-  const addMods = (ids, factor, allowProductivity = true) => {
-    for (const id of ids || []) {
-      const mod = MODULES[id];
-      if (!mod) continue;
-      speed += mod.speed * factor;
-      power += mod.power * factor;
-      if (allowProductivity) productivity += mod.productivity * factor;
-    }
-  };
-  addMods(e.modules, 1, prodAllowed);
+  const own = e.modules;
+  if (own && own.length) for (let i = 0; i < own.length; i++) {
+    const mod = MODULES[own[i]];
+    if (!mod) continue;
+    speed += mod.speed; power += mod.power;
+    if (prodAllowed) productivity += mod.productivity;
+  }
   if (!def.beacon && state && def.moduleSlots > 0) {
-    const affecting = [];
-    for (const b of Object.values(state.entities)) {
-      const bdef = BUILDINGS[b.type];
-      if (!b || b.ghost || !bdef?.beacon || !b.modules?.length) continue;
-      if ((b.sat ?? 0) <= 0.05) continue;
-      // 9×9 覆盖区域：以信标格为中心的 9×9 方形（官方 supply_area_distance = 3，外扩 3 格）
-      const radius = bdef.beacon.radius ?? 4;
-      if (Math.abs(b.x - e.x) > radius || Math.abs(b.y - e.y) > radius) continue;
-      affecting.push(b);
+    const cacheable = _statsTickState === state && _statsTickTime === state.time;
+    if (!cacheable || _beaconCacheState !== state || _beaconCacheTime !== state.time) {
+      _beaconCacheList.length = 0;
+      for (const id in state.entities) {
+        const b = state.entities[id];
+        if (!b || b.ghost) continue;
+        if (BUILDINGS[b.type]?.beacon) _beaconCacheList.push(b);
+      }
+      _beaconCacheState = state; _beaconCacheTime = state.time;
     }
-    if (affecting.length) {
-      const dist = BUILDINGS[affecting[0].type]?.beacon?.distribution ?? 1.5;
-      const factor = dist / Math.sqrt(affecting.length);
-      for (const b of affecting) addMods(b.modules, factor, false);
+    let count = 0, first = null;
+    for (let i = 0; i < _beaconCacheList.length; i++) {
+      const b = _beaconCacheList[i];
+      if (!b.modules?.length || (b.sat ?? 0) <= 0.05) continue;
+      // 9×9 覆盖区域：以信标格为中心的 9×9 方形（官方 supply_area_distance = 3，外扩 3 格）
+      const radius = BUILDINGS[b.type].beacon.radius ?? 4;
+      if (Math.abs(b.x - e.x) > radius || Math.abs(b.y - e.y) > radius) continue;
+      if (!count) first = b;
+      count++;
+    }
+    if (count) {
+      const dist = BUILDINGS[first.type]?.beacon?.distribution ?? 1.5;
+      const factor = dist / Math.sqrt(count);
+      for (let i = 0; i < _beaconCacheList.length; i++) {
+        const b = _beaconCacheList[i];
+        if (!b.modules?.length || (b.sat ?? 0) <= 0.05) continue;
+        const radius = BUILDINGS[b.type].beacon.radius ?? 4;
+        if (Math.abs(b.x - e.x) > radius || Math.abs(b.y - e.y) > radius) continue;
+        const bm = b.modules;
+        for (let j = 0; j < bm.length; j++) {
+          const mod = MODULES[bm[j]];
+          if (!mod) continue;
+          speed += mod.speed * factor; power += mod.power * factor;
+        }
+      }
     }
   }
   return {
@@ -2786,34 +2856,50 @@ function updateReactor(state, e, dt, events) {
   e.neighborCount = neighbors;
   e.powerMW = e.working ? (def.reactor.powerMW || 40) * (1 + neighbors * bonus) : 0;
 }
+// 换热器每 tick 复用集合与数组，无核能设备时零分配快速返回
+const _heatExchangers = [], _heatNodes = [], _heatNodeIds = new Set(), _heatExchIds = new Set(), _heatVisited = new Set(), _heatHeated = new Set();
 function updateHeatExchangers(state, dt, events) {
-  const entities = Object.values(state.entities);
-  const exchangers = entities.filter(e => !e.ghost && BUILDINGS[e.type]?.heatExchanger);
-  for (const ex of exchangers) { ex._heat = false; ex.working = false; }
+  const exchangers = _heatExchangers; exchangers.length = 0;
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost) continue;
+    if (BUILDINGS[e.type]?.heatExchanger) exchangers.push(e);
+  }
+  for (let i = 0; i < exchangers.length; i++) { exchangers[i]._heat = false; exchangers[i].working = false; }
   if (!exchangers.length) return;
-  const nodes = entities.filter(e => !e.ghost && (BUILDINGS[e.type]?.reactor || BUILDINGS[e.type]?.heatPipe));
+  const nodes = _heatNodes; nodes.length = 0;
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost) continue;
+    const def = BUILDINGS[e.type];
+    if (def?.reactor || def?.heatPipe) nodes.push(e);
+  }
   if (!nodes.length) return;
-  const nodeIds = new Set(nodes.map(e => e.id));
-  const exchIds = new Set(exchangers.map(e => e.id));
-  const visited = new Set();
-  const heatedExch = new Set();
-  for (const start of nodes) {
+  const nodeIds = _heatNodeIds, exchIds = _heatExchIds, visited = _heatVisited, heatedExch = _heatHeated;
+  nodeIds.clear(); exchIds.clear(); visited.clear(); heatedExch.clear();
+  for (let i = 0; i < nodes.length; i++) nodeIds.add(nodes[i].id);
+  for (let i = 0; i < exchangers.length; i++) exchIds.add(exchangers[i].id);
+  for (let ni = 0; ni < nodes.length; ni++) {
+    const start = nodes[ni];
     if (visited.has(start.id)) continue;
     // 先找同一个热管/反应堆连通分量
     const comp = [], queue = [start];
     visited.add(start.id);
-    while (queue.length) {
-      const cur = queue.shift(); comp.push(cur);
+    let qhead = 0;
+    while (qhead < queue.length) {
+      const cur = queue[qhead++]; comp.push(cur);
       for (const d of DIRS) {
         const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
         if (!n || !nodeIds.has(n.id) || visited.has(n.id)) continue;
         visited.add(n.id); queue.push(n);
       }
     }
-    const activeReactors = comp.filter(r => BUILDINGS[r.type]?.reactor && r.working);
+    const activeReactors = [];
+    for (let i = 0; i < comp.length; i++) if (BUILDINGS[comp[i].type]?.reactor && comp[i].working) activeReactors.push(comp[i]);
     if (!activeReactors.length) continue;
     let totalMW = 0;
-    for (const r of activeReactors) {
+    for (let i = 0; i < activeReactors.length; i++) {
+      const r = activeReactors[i];
       const rd = BUILDINGS[r.type].reactor;
       let adj = 0;
       for (const d of DIRS) {
@@ -2829,7 +2915,8 @@ function updateHeatExchangers(state, dt, events) {
     // 收集紧贴热网（反应堆或热管）的换热器，按总热量配额分配
     const candidates = [];
     const seenEx = new Set();
-    for (const cur of comp) {
+    for (let ci = 0; ci < comp.length; ci++) {
+      const cur = comp[ci];
       for (const d of DIRS) {
         const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
         if (!n || n.ghost || !exchIds.has(n.id) || heatedExch.has(n.id) || seenEx.has(n.id)) continue;
@@ -2837,8 +2924,9 @@ function updateHeatExchangers(state, dt, events) {
       }
     }
     let used = 0;
-    for (const ex of candidates) {
+    for (let i = 0; i < candidates.length; i++) {
       if (used >= slots) break;
+      const ex = candidates[i];
       if (heatedExch.has(ex.id)) continue;
       heatedExch.add(ex.id); ex._heat = true; used++;
     }
@@ -3167,11 +3255,13 @@ function pickTrackedTask(tk) {
 }
 export function updateTasks(state, events) {
   const tk = ensureTasks(state);
-  const activeIds = Object.keys(tk.entries).filter(id => tk.entries[id] && TASKS[id] && tk.entries[id].status !== 'completed');
-  if (activeIds.length) {
+  let hasActive = false;
+  for (const id in tk.entries) { const entry = tk.entries[id]; if (entry && TASKS[id] && entry.status !== 'completed') { hasActive = true; break; } }
+  if (hasActive) {
     const counts = countWorldBuildings(state);
-    for (const id of activeIds) {
+    for (const id in tk.entries) {
       const entry = tk.entries[id], task = TASKS[id];
+      if (!entry || !task || entry.status === 'completed') continue;
       const ev = evaluateTask(state, task, counts);
       entry.progress = ev.progress; entry.target = ev.target; entry.parts = ev.parts;
       if (ev.progress >= ev.target && entry.status !== 'claimable') {
@@ -4682,8 +4772,9 @@ function takeRepairPack(state, st) {
   return true;
 }
 // 维修站：通电后优先修复城墙/大门，其次炮塔，再其次其他建筑；附近箱子有维修包时修复速度 +50%
+const _repairStations = [];
 function updateRepairStations(state, dt, events) {
-  const stations = [];
+  const stations = _repairStations; stations.length = 0;
   for (const id in state.entities) {
     const e = state.entities[id];
     if (e && !e.ghost && !e._removed && BUILDINGS[e.type]?.repairStation) stations.push(e);
@@ -4736,6 +4827,8 @@ function updateRepairStations(state, dt, events) {
   }
 }
 
+// tickGame 内部复用的实体快照，单次收集后供各阶段遍历，避免每帧多次 for-in
+const _tickAll = [];
 export function tickGame(state, dt, events) {
   ensureStateCompat(state);
   if (state.creative && state.time - (state._creativeTopAt ?? -99) >= 1) {
@@ -4744,6 +4837,7 @@ export function tickGame(state, dt, events) {
   }
   if (!Array.isArray(events)) events = [];
   state.time += dt;
+  _statsTickState = state; _statsTickTime = state.time;
   state.dayTime = (state.dayTime + dt / 420) % 1; // 官方 2.0.77 默认昼夜周期 420 秒（白天 250 + 黄昏 50 + 夜晚 70 + 黎明 50）
   if (!state._tileMap) rebuildTileMap(state);
   if (state.circuitTimer === undefined) state.circuitTimer = 0;
@@ -4751,21 +4845,24 @@ export function tickGame(state, dt, events) {
   if (!Array.isArray(state.acidShots)) state.acidShots = [];
 
   // 清理失效目标
-  for (const id in state.entities) { const e = state.entities[id]; if (e._removed) delete state.entities[id]; }
+  for (const id in state.entities) { const e = state.entities[id]; if (e && e._removed) delete state.entities[id]; }
+  // 单次收集当前全部实体（不做任何跳过/休眠，所有机器仍按原规则逐 tick 更新）
+  const all = _tickAll; all.length = 0;
+  for (const id in state.entities) { const e = state.entities[id]; if (e && !e._removed) all.push(e); }
   // 每帧缓存“是否需要电”，供需求估算用
   entityWantsPowerCache.clear();
-  for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost) entityWantsPowerCache.set(e.id, entityWantsPower(state, e)); }
+  for (let i = 0; i < all.length; i++) { const e = all[i]; if (!e.ghost) entityWantsPowerCache.set(e.id, entityWantsPower(state, e)); }
 
   // 锅炉先产蒸汽，再计算电网
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (e && !e._stateRef) { try { Object.defineProperty(e, '_stateRef', { value: state, writable: true, enumerable: false, configurable: true }); } catch {} }
-    if (!e || e.ghost) continue;
+  for (let i = 0; i < all.length; i++) {
+    const e = all[i];
+    if (!e._stateRef) { try { Object.defineProperty(e, '_stateRef', { value: state, writable: true, enumerable: false, configurable: true }); } catch {} }
+    if (e.ghost) continue;
     if (BUILDINGS[e.type]?.boiler) updateBoiler(state, e, dt, events);
   }
   updatePower(state, dt, events);
   updateRepairStations(state, dt);
-  for (const id in state.entities) { const e = state.entities[id]; if (!e.ghost && BUILDINGS[e.type]?.reactor) updateReactor(state, e, dt, events); }
+  for (let i = 0; i < all.length; i++) { const e = all[i]; if (!e.ghost && BUILDINGS[e.type]?.reactor) updateReactor(state, e, dt, events); }
   updateHeatExchangers(state, dt, events);
 
   // 玩家
@@ -4805,18 +4902,19 @@ export function tickGame(state, dt, events) {
   updateVehicles(state, dt, events);
 
   // 实体
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (e && !e._stateRef) { try { Object.defineProperty(e, '_stateRef', { value: state, writable: true, enumerable: false, configurable: true }); } catch {} }
-    if (!e || e.ghost) continue;
+  for (let i = 0; i < all.length; i++) {
+    const e = all[i];
+    if (!e._stateRef) { try { Object.defineProperty(e, '_stateRef', { value: state, writable: true, enumerable: false, configurable: true }); } catch {} }
+    if (e.ghost) continue;
     const def = BUILDINGS[e.type];
     if (!def) continue;
     if (def.belt || def.underground || def.splitter) updateBelt(state, e, dt);
   }
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost) continue;
+  for (let i = 0; i < all.length; i++) {
+    const e = all[i];
+    if (e.ghost || e._removed) continue;
     const def = BUILDINGS[e.type];
+    if (!def) continue;
     if (e.launching) { e.launchTimer = (e.launchTimer || 0) - dt; if (e.launchTimer <= 0) { e.launching = false; e.launchTimer = 0; } }
     if (def.inserter) updateInserter(state, e, dt, events);
     else if (def.miner) updateMiner(state, e, dt, events);

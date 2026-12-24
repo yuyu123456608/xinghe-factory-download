@@ -811,7 +811,9 @@ export class Renderer {
       if (inView) this.drawGroundItem(ctx, gi, ctxObj, fx);
     }
     if (++this._groundFxFrame % 180 === 0) {
-      const live = new Set((st.groundItems || []).filter(Boolean).map(gi => gi.id));
+      const live = this._groundFxLive || (this._groundFxLive = new Set());
+      live.clear();
+      for (const gi of st.groundItems || []) if (gi) live.add(gi.id);
       for (const id of this._groundFx.keys()) if (!live.has(id)) this._groundFx.delete(id);
     }
 
@@ -831,7 +833,7 @@ export class Renderer {
       if (en.kind === 'spitter') this.drawSpitter(ctx, en, ctxObj); else this.drawBiter(ctx, en, ctxObj);
     }
     // 玩家
-    for (const pid of [...this.remoteRender.keys()]) { if (!st.players || !st.players[pid] || st.players[pid].online === false || st.players[pid].dead) this.remoteRender.delete(pid); }
+    for (const pid of this.remoteRender.keys()) { if (!st.players || !st.players[pid] || st.players[pid].online === false || st.players[pid].dead) this.remoteRender.delete(pid); }
     for (const pid in st.players) {
       const p = st.players[pid];
       if (p.online === false || p.dead) continue;
@@ -841,7 +843,12 @@ export class Renderer {
       } else {
         const sm = this.smoothRemote(pid, p, dt, now);
         if (!visible(sm.x, sm.y, 2)) continue;
-        this.drawPlayer(ctx, { ...p, x: sm.x, y: sm.y, face: sm.face }, false, ctxObj);
+        // 复用玩家绘制临时对象，避免每个远端玩家每帧复制一份 {...p}
+        const rp = this._playerDrawTmp || (this._playerDrawTmp = {});
+        for (const k in rp) if (!(k in p)) delete rp[k];
+        for (const k in p) rp[k] = p[k];
+        rp.x = sm.x; rp.y = sm.y; rp.face = sm.face;
+        this.drawPlayer(ctx, rp, false, ctxObj);
       }
     }
     // 战斗胶囊召唤的跟随无人机
@@ -1084,12 +1091,14 @@ export class Renderer {
     const size = Math.max(8, Math.ceil(scalePx));
     const halfWpx = Wpx * dpr / 2, halfHpx = Hpx * dpr / 2;
     const camx = g.camera.x, camy = g.camera.y;
-    // 相位按传送带档位速度分别计算（传送带 / 高速 / 极速）
-    const phaseCache = {};
+    // 相位按传送带档位速度分别计算（传送带 / 高速 / 极速）；复用对象避免每帧新建
+    const phaseCache = this._beltPhaseCache || (this._beltPhaseCache = Object.create(null));
+    for (const k in phaseCache) delete phaseCache[k];
     const phaseForDef = def => {
       const itemId = def?.item || 'transport-belt';
-      if (phaseCache[itemId] === undefined) phaseCache[itemId] = beltAnimPhase(def, now, lq);
-      return phaseCache[itemId];
+      let ph = phaseCache[itemId];
+      if (ph === undefined) ph = phaseCache[itemId] = beltAnimPhase(def, now, lq);
+      return ph;
     };
     // 底座：直接按设备像素 1:1 贴图，避免逐格 save/rotate/缩放的栅格化成本
     for (const e of belts) {
@@ -1112,7 +1121,8 @@ export class Renderer {
     const itemPx = Math.max(3, Math.round(scalePx * BELT_ITEM_SIZE));
     const hiOff = Math.max(1, Math.round(itemPx * 0.16));
     let hasItems = false;
-    const curveItems = [];
+    const curve = this._beltCurveItems || (this._beltCurveItems = []);
+    curve.length = 0;
     for (const e of belts) {
       const items = e.items;
       if (!items || !items.length) continue;
@@ -1129,7 +1139,7 @@ export class Renderer {
           wx = wp.x; wy = wp.y;
           const cx = halfWpx + (wx - camx) * scalePx;
           const cy = halfHpx + (wy - camy) * scalePx;
-          curveItems.push({ x: cx, y: cy, ang: dir * Math.PI / 2 + Math.atan2(lp.ty, lp.tx), col: ITEM_COLORS[it.it] || '#aab4bd', n: it.n });
+          curve.push(cx, cy, dir * Math.PI / 2 + Math.atan2(lp.ty, lp.tx), ITEM_COLORS[it.it] || '#aab4bd', it.n);
           hasItems = true;
           continue;
         }
@@ -1173,17 +1183,18 @@ export class Renderer {
       for (let i = 0; i < texts.length; i += 3) ctx.fillText(String(texts[i + 2]), texts[i], texts[i + 1]);
     }
     // 弯道物品逐件旋转到当前切线方向（通常数量少，保持与普通绘制一致的朝向）
-    if (curveItems.length) {
+    if (curve.length) {
       const half = itemPx / 2;
-      for (const ci of curveItems) {
-        ctx.save(); ctx.translate(ci.x, ci.y); ctx.rotate(ci.ang);
+      for (let i = 0; i < curve.length; i += 5) {
+        const cx = curve[i], cy = curve[i + 1], ang = curve[i + 2], col = curve[i + 3], n = curve[i + 4];
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang);
         ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(-half + 1, -half + 1, itemPx, itemPx);
-        ctx.fillStyle = ci.col; ctx.fillRect(-half, -half, itemPx, itemPx);
+        ctx.fillStyle = col; ctx.fillRect(-half, -half, itemPx, itemPx);
         ctx.fillStyle = 'rgba(255,255,255,.32)'; ctx.fillRect(-half + hiOff, -half + hiOff, hiW, hiH);
         ctx.restore();
-        if (ci.n > 1) {
+        if (n > 1) {
           ctx.fillStyle = '#fff'; ctx.font = 'bold ' + Math.max(8, Math.round(itemPx * 0.68)) + 'px sans-serif'; ctx.textAlign = 'center';
-          ctx.fillText(String(ci.n), ci.x + itemPx * 0.78, ci.y + itemPx * 0.92);
+          ctx.fillText(String(n), cx + itemPx * 0.78, cy + itemPx * 0.92);
         }
       }
     }
