@@ -6,7 +6,7 @@ import {
 import {
   EQUIPMENT, EQUIPMENT_IDS, ARMOR_GRID, VEHICLE_GRID, ensureEquipGrid, equipFindSpot, equipAdd, equipRemove, equipmentStats
 } from './equipment.js';
-import { normalizeBeltTurn, beltExitDir, BELT_LANE_OFFSET } from './belt-path.js';
+import { normalizeBeltTurn, beltExitDir, BELT_LANE_OFFSET, BELT_TURN_LEFT, BELT_TURN_RIGHT } from './belt-path.js';
 
 const W = WORLD_W, H = WORLD_H;
 const MAP_SCALE = W / 192; // 地图由 192×192 扩展到更大尺寸时，外围资源/虫巢/遗址半径按比例外扩
@@ -3087,6 +3087,72 @@ function findGroundDropPos(state, p) {
   return { x: p.x, y: p.y };
 }
 
+// 镜像方向：水平翻转左右、垂直翻转上下；每次镜像都会交换实体自身的左右手（传送带弯道/分流器侧出口）
+export function flipDirection(dir, axis) {
+  const d = ((Math.round(Number(dir) || 0) % 4) + 4) % 4;
+  return axis === 'h' ? [2, 1, 0, 3][d] : [0, 3, 2, 1][d];
+}
+export function flipBeltTurn(turn, axis) {
+  const t = normalizeBeltTurn(turn);
+  if (axis !== 'h' && axis !== 'v') return t;
+  return t === BELT_TURN_LEFT ? BELT_TURN_RIGHT : t === BELT_TURN_RIGHT ? BELT_TURN_LEFT : t;
+}
+export function flipSplitterMask(mask, axis) {
+  const m = (Number.isInteger(Number(mask)) && Number(mask) >= 1 && Number(mask) <= 7) ? Number(mask) : 5;
+  if (axis !== 'h' && axis !== 'v') return m;
+  return (m & 1) | ((m & 2) ? 4 : 0) | ((m & 4) ? 2 : 0);
+}
+function flipRelSide(rel) {
+  const n = Number(rel);
+  if (n === 1) return 2;
+  if (n === 2) return 1;
+  return rel;
+}
+function applyEntityFlip(e, axis) {
+  if (!e || (axis !== 'h' && axis !== 'v')) return false;
+  const def = BUILDINGS[e.type] || {};
+  e.dir = flipDirection(e.dir, axis);
+  if (typeof e.outputDir === 'number') e.outputDir = flipDirection(e.outputDir, axis);
+  if (def.belt || def.splitter || def.underground) e.beltTurn = flipBeltTurn(e.beltTurn, axis);
+  if (def.splitter) {
+    e.splitterOutputs = flipSplitterMask(splitterMask(e), axis);
+    if (e.splitterFilterOut === 1 || e.splitterFilterOut === 2) e.splitterFilterOut = flipRelSide(e.splitterFilterOut);
+    if (e.splitterPriority === 1 || e.splitterPriority === 2) e.splitterPriority = flipRelSide(e.splitterPriority);
+  }
+  return true;
+}
+function spawnGroundStack(state, item, count, x, y, ammo = null) {
+  if (!Array.isArray(state.groundItems)) state.groundItems = [];
+  const stackLim = Math.max(1, Number(ITEMS[item]?.stack) || 100);
+  for (const g of state.groundItems) {
+    if (!g || g.item !== item) continue;
+    if ((g.ammo ?? null) !== (ammo ?? null)) continue;
+    if (dist(g.x, g.y, x, y) > 1.6) continue;
+    if (ammo == null && (Number(g.count) || 0) + count > stackLim) continue;
+    g.count = (Number(g.count) || 0) + count;
+    g.age = 0;
+    g.pickupDelay = Math.max(Number(g.pickupDelay) || 0, 1.2);
+    return g;
+  }
+  const g = { id: 'g' + (state.nextId++), item, count, ammo, x, y, pickupDelay: 1.2, age: 0 };
+  state.groundItems.push(g);
+  if (state.groundItems.length > 240) state.groundItems.splice(0, state.groundItems.length - 240);
+  return g;
+}
+function pickupGroundStack(state, index, p, events, playerId) {
+  const g = state.groundItems[index];
+  if (!g || !ITEMS[g.item]) return 0;
+  const n = Math.max(1, Math.floor(Number(g.count) || 1));
+  if (isMagazineItem(g.item)) {
+    const ammo = g.ammo == null ? null : Math.max(1, Math.floor(Number(g.ammo) || 1));
+    for (let k = 0; k < n; k++) addFullMagazine(p, g.item, ammo);
+  } else invAdd(p.inv, g.item, n);
+  state.groundItems.splice(index, 1);
+  events?.push({ type: 'sfx', name: 'insert' });
+  events?.push({ type: 'toast', text: `已拾取 ${ITEMS[g.item]?.name || g.item} ×${n}`, to: playerId });
+  return n;
+}
+
 function updateGroundItems(state, dt, events) {
   if (!Array.isArray(state.groundItems)) state.groundItems = [];
   for (const g of state.groundItems) if (g) g.age = (g.age || 0) + dt;
@@ -3165,6 +3231,7 @@ export function applyAction(state, playerId, a, events) {
       if (existing && existing.ghost) removeEntityById(state, existing.id);
       const opts = { sourceItem: car };
       if (def.belt) opts.beltTurn = normalizeBeltTurn(a.beltTurn);
+      if (def.splitter && Number.isInteger(Number(a.splitterOutputs)) && Number(a.splitterOutputs) >= 1 && Number(a.splitterOutputs) <= 7) opts.splitterOutputs = Number(a.splitterOutputs);
       if (a.building === 'train') opts.dir = dir;
       const e = addEntity(state, a.building, a.x, a.y, dir, opts);
       if (e) {
@@ -3178,10 +3245,119 @@ export function applyAction(state, playerId, a, events) {
       const e = entityAt(state, a.x, a.y), def = e && BUILDINGS[e.type];
       if (!e || e.ghost || !def || def.ruin || def.tombstone || def.train || def.trainCar) return;
       if (dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法旋转', to: playerId }); return; }
-      e.dir = ((e.dir || 0) + 1) & 3;
+      const step = a.reverse ? 3 : 1;
+      e.dir = ((e.dir || 0) + step) & 3;
       // 旋转后同步调整传送带等实体附带的朝向字段
-      if (typeof e.outputDir === 'number') e.outputDir = (e.outputDir + 1) & 3;
+      if (typeof e.outputDir === 'number') e.outputDir = (e.outputDir + step) & 3;
       events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
+    case 'flip-entity': {
+      if (p.dead) return;
+      const e = entityAt(state, a.x, a.y), def = e && BUILDINGS[e.type];
+      if (!e || e.ghost || !def || def.ruin || def.tombstone || def.train || def.trainCar) return;
+      if (a.axis !== 'h' && a.axis !== 'v') return;
+      if (dist(p.x, p.y, e.x + 0.5, e.y + 0.5) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法翻转', to: playerId }); return; }
+      applyEntityFlip(e, a.axis);
+      events.push({ type: 'sfx', name: 'click' });
+      break;
+    }
+    case 'pickup-item': {
+      if (p.dead) return;
+      const hasTarget = Number.isFinite(Number(a.x)) && Number.isFinite(Number(a.y));
+      const hx = hasTarget ? Math.floor(Number(a.x)) : null;
+      const hy = hasTarget ? Math.floor(Number(a.y)) : null;
+      if (hasTarget && inMap(hx, hy) && dist(p.x, p.y, hx + 0.5, hy + 0.5) <= INTERACT_RANGE) {
+        const e = entityAt(state, hx, hy);
+        if (e && !e.ghost && Array.isArray(e.items) && e.items.length) {
+          let idx = -1, maxP = -1;
+          for (let i = 0; i < e.items.length; i++) {
+            const it = e.items[i];
+            if (it && it.n > 0 && it.p > maxP) { maxP = it.p; idx = i; }
+          }
+          if (idx >= 0) {
+            const it = e.items[idx];
+            if (isMagazineItem(it.it)) addFullMagazine(p, it.it, null); else invAdd(p.inv, it.it, 1);
+            it.n -= 1;
+            if (it.n <= 0) e.items.splice(idx, 1);
+            events.push({ type: 'sfx', name: 'insert' });
+            return;
+          }
+        }
+        if (Array.isArray(state.groundItems)) {
+          let gi = -1, gd = 1.05;
+          for (let i = 0; i < state.groundItems.length; i++) {
+            const g = state.groundItems[i];
+            if (!g || !ITEMS[g.item]) continue;
+            const d = dist(g.x, g.y, hx + 0.5, hy + 0.5);
+            if (d <= gd) { gd = d; gi = i; }
+          }
+          if (gi >= 0) { pickupGroundStack(state, gi, p, events, playerId); return; }
+        }
+      }
+      // 没有瞄准到可拾取目标时，优先拾取角色脚边 1.7 格内的地面物品
+      if (Array.isArray(state.groundItems)) {
+        let gi = -1, gd = 1.7;
+        for (let i = 0; i < state.groundItems.length; i++) {
+          const g = state.groundItems[i];
+          if (!g || !ITEMS[g.item]) continue;
+          const d = dist(g.x, g.y, p.x, p.y);
+          if (d <= gd) { gd = d; gi = i; }
+        }
+        if (gi >= 0) pickupGroundStack(state, gi, p, events, playerId);
+      }
+      break;
+    }
+    case 'drop-one': {
+      if (p.dead) return;
+      const item = a.item;
+      if (!ITEMS[item]) return;
+      const mag = isMagazineItem(item) ? (p.magazines || []).find(m => m.type === item && m.ammo > 0) : null;
+      const have = mag ? 1 : invCount(p.inv, item);
+      if (have <= 0) { events.push({ type: 'toast', text: `背包里没有「${ITEMS[item]?.name || item}」`, to: playerId }); return; }
+      const consumeOne = () => {
+        if (mag) {
+          ensurePlayerMagazines(p);
+          const idx = (p.magazines || []).indexOf(mag);
+          if (idx < 0) return 0;
+          p.magazines.splice(idx, 1);
+          if (p.reloadMagId === mag.id) { p.reloadLeft = 0; p.reloadTotal = 0; p.reloadMagId = null; }
+          if (p.activeMagId === mag.id) p.activeMagId = null;
+          return 1;
+        }
+        return invRemove(p.inv, item, 1);
+      };
+      const hasTarget = Number.isFinite(Number(a.x)) && Number.isFinite(Number(a.y));
+      if (hasTarget) {
+        const tx = Math.floor(Number(a.x)), ty = Math.floor(Number(a.y));
+        if (!inMap(tx, ty)) return;
+        if (dist(p.x, p.y, tx + 0.5, ty + 0.5) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法放置物品', to: playerId }); return; }
+        const e = entityAt(state, tx, ty);
+        if (e && !e.ghost) {
+          const put = depositItem(state, e, item, 1);
+          if (put > 0) {
+            consumeOne();
+            events.push({ type: 'sfx', name: 'place', x: tx, y: ty });
+            events.push({ type: 'toast', text: `已将「${ITEMS[item]?.name || item}」×1 放入「${BUILDINGS[e.type]?.name || '建筑'}」`, to: playerId });
+          } else {
+            events.push({ type: 'toast', text: `这里放不进去（空间不足或目标不接受「${ITEMS[item]?.name || item}」）`, to: playerId });
+          }
+          return;
+        }
+        if (isBlockedTerrain(terrainAt(state, tx, ty))) { events.push({ type: 'toast', text: '这里的地形不能放置物品', to: playerId }); return; }
+        if (consumeOne() > 0) {
+          spawnGroundStack(state, item, 1, tx + 0.5, ty + 0.5, mag ? mag.ammo : null);
+          events.push({ type: 'sfx', name: 'place', x: tx, y: ty });
+          events.push({ type: 'toast', text: `已将「${ITEMS[item]?.name || item}」×1 放到地面`, to: playerId });
+        }
+        return;
+      }
+      if (consumeOne() > 0) {
+        const pos = findGroundDropPos(state, p);
+        spawnGroundStack(state, item, 1, pos.x, pos.y, mag ? mag.ammo : null);
+        events.push({ type: 'sfx', name: 'place', x: pos.x, y: pos.y });
+        events.push({ type: 'toast', text: `已将「${ITEMS[item]?.name || item}」×1 放到地面`, to: playerId });
+      }
       break;
     }
     case 'remove': {
@@ -3550,6 +3726,7 @@ export function applyAction(state, playerId, a, events) {
         if (['train', 'rail'].includes(e.type)) continue;
         const copy = { type: e.type, dx: e.x - x1, dy: e.y - y1, dir: e.dir };
         if (BUILDINGS[e.type].belt) copy.beltTurn = normalizeBeltTurn(e.beltTurn);
+        if (BUILDINGS[e.type].splitter && Number.isInteger(Number(e.splitterOutputs)) && Number(e.splitterOutputs) >= 1 && Number(e.splitterOutputs) <= 7) copy.splitterOutputs = Number(e.splitterOutputs);
         if (BUILDINGS[e.type].machine && e.recipe) copy.recipe = e.recipe;
         if (BUILDINGS[e.type].railStop) copy.stationName = e.stationName;
         if (BUILDINGS[e.type].circuitOut) Object.assign(copy, { signal: e.signal, value: e.value, aSignal: e.aSignal, op: e.op, bConst: e.bConst, outSignal: e.outSignal, cmp: e.cmp, outValue: e.outValue });
@@ -3580,6 +3757,7 @@ export function applyAction(state, playerId, a, events) {
         if (!(dx >= 0 && dy >= 0 && dx < w && dy < h)) continue;
         const copy = { type: be.type, dx, dy, dir: ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4 };
         if (BUILDINGS[be.type].belt) copy.beltTurn = normalizeBeltTurn(be.beltTurn);
+        if (BUILDINGS[be.type].splitter && Number.isInteger(Number(be.splitterOutputs)) && Number(be.splitterOutputs) >= 1 && Number(be.splitterOutputs) <= 7) copy.splitterOutputs = Number(be.splitterOutputs);
         if (BUILDINGS[be.type].machine && be.recipe && RECIPES[be.recipe]) copy.recipe = be.recipe;
         if (BUILDINGS[be.type].railStop) copy.stationName = String(be.stationName || '').slice(0, 24);
         if (BUILDINGS[be.type].circuitOut) {
@@ -3625,14 +3803,30 @@ export function applyAction(state, playerId, a, events) {
     case 'place-blueprint': {
       const bp = state.blueprints[a.id];
       if (!bp) return;
+      const flipH = !!a.flipH, flipV = !!a.flipV;
       let placed = 0;
       for (const be of bp.entities) {
-        const x = a.x + be.dx, y = a.y + be.dy;
+        const bx = flipH ? bp.w - 1 - be.dx : be.dx;
+        const by = flipV ? bp.h - 1 - be.dy : be.dy;
+        const x = a.x + bx, y = a.y + by;
         if (!inMap(x, y)) continue;
         if (entityAt(state, x, y)) continue;
-        if (!canPlaceType(state, be.type, x, y, be.dir).ok) continue;
+        let dir = ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4;
+        if (flipH) dir = flipDirection(dir, 'h');
+        if (flipV) dir = flipDirection(dir, 'v');
+        let beltTurn = normalizeBeltTurn(be.beltTurn);
+        if (flipH) beltTurn = flipBeltTurn(beltTurn, 'h');
+        if (flipV) beltTurn = flipBeltTurn(beltTurn, 'v');
+        let splitterOutputs;
+        if (Number.isInteger(Number(be.splitterOutputs)) && Number(be.splitterOutputs) >= 1 && Number(be.splitterOutputs) <= 7) {
+          splitterOutputs = Number(be.splitterOutputs);
+          if (flipH) splitterOutputs = flipSplitterMask(splitterOutputs, 'h');
+          if (flipV) splitterOutputs = flipSplitterMask(splitterOutputs, 'v');
+        }
+        if (!canPlaceType(state, be.type, x, y, dir).ok) continue;
         const opts = { ghost: !a.instant };
-        if (BUILDINGS[be.type].belt) opts.beltTurn = normalizeBeltTurn(be.beltTurn);
+        if (BUILDINGS[be.type].belt) opts.beltTurn = beltTurn;
+        if (BUILDINGS[be.type].splitter && splitterOutputs !== undefined) opts.splitterOutputs = splitterOutputs;
         if (be.recipe) opts.recipe = be.recipe;
         if (be.stationName) opts.stationName = be.stationName;
         for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
@@ -3640,7 +3834,7 @@ export function applyAction(state, playerId, a, events) {
           if (invCount(p.inv, BUILDINGS[be.type].item) <= 0) continue;
           invRemove(p.inv, BUILDINGS[be.type].item, 1);
         }
-        addEntity(state, be.type, x, y, be.dir, opts);
+        addEntity(state, be.type, x, y, dir, opts);
         placed++;
       }
       if (placed) events.push({ type: 'sfx', name: 'place' });
@@ -3708,6 +3902,7 @@ export function applyAction(state, playerId, a, events) {
         if (!inMap(x, y) || entityAt(state, x, y) || !canPlaceType(state, be.type, x, y, be.dir).ok) continue;
         const opts = { ghost: true };
         if (BUILDINGS[be.type].belt) opts.beltTurn = normalizeBeltTurn(be.beltTurn);
+        if (BUILDINGS[be.type].splitter && Number.isInteger(Number(be.splitterOutputs)) && Number(be.splitterOutputs) >= 1 && Number(be.splitterOutputs) <= 7) opts.splitterOutputs = Number(be.splitterOutputs);
         for (const k of ['recipe', 'stationName', 'signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
         addEntity(state, be.type, x, y, be.dir, opts);
         placed++;

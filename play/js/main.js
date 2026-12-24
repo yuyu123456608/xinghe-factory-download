@@ -9,7 +9,7 @@ import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } f
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
 import { decodeMapPack } from './map-pack.js';
-import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem } from '../shared/world.js';
+import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask } from '../shared/world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -35,13 +35,14 @@ const G = {
   camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
   localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null, moveSeq: 0, _wasMoving: false,
   keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null, pointerOverUi: false,
-  selected: null, buildDir: 0, buildTurn: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
+  selected: null, buildDir: 0, buildTurn: 0, buildSplitterOutputs: 5, bpFlipH: false, bpFlipV: false,
+  buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
   inspectorId: null, modal: null, invFilter: 'all', invTab: 'backpack', invTransferTarget: null, craftSearch: '', techSelected: null, techSearch: '', techFilter: 'all', techZoom: 0.85, invSearch: '',
   buildCapture: false, captureStart: null, preEdit: false,
   effects: [], chatLog: [], minimapOn: true, bigMapOpen: false, bigMap: { zoom: 1, cx: W / 2, cy: H / 2 }, lastBigMap: 0,
   fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
-  mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0,
+  mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0, pickupHeld: false, pickupTimer: 0,
   touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
   touchPlacePreview: null,
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
@@ -51,7 +52,7 @@ const G = {
   blueprintView: 'all', recentBlueprints: [], lastImportPreview: null,
   blueprintInstant: false, updateBlocked: false, _updateWatchersInstalled: false, _lastUpdateCheckAt: 0,
   bpTab: 'mine', bpFilter: 'all', _bpCatalog: null, _bpCatalogLoading: false,
-  hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · C 传送带弯道 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
+  hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · Shift+R 逆时针 · H/V 翻转 · F 拾取 · Z 放 1 个 · C 弯道 · 空格射击 · Tab 载具 · M 地图 · E 背包 · T 科技 · B 蓝图 · Enter 聊天'
 };
 
 // ── 小工具 ──────────────────────────────────────────────────
@@ -561,7 +562,7 @@ function clearDeathPersistentUI() {
   if (G.bigMapOpen) closeBigMap();
   closeChatInput();
   cancelTransferDrag(false);
-  G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false;
+  G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false;
   if (G.selected || G.mode !== 'normal' || G.buildCapture || G.wireFrom) clearSelection();
   updateHint();
 }
@@ -969,10 +970,12 @@ function selectBuildItem(itemId) {
   G.touchPlacePreview = null;
   G.selected = { kind: 'item', item: itemId, building: ITEM_TO_BUILDING[itemId] };
   if (BUILDINGS[G.selected.building]?.belt) G.buildTurn = 0;
+  G.buildSplitterOutputs = 5;
   renderBuildItems(); updateHint(); playSound('click');
 }
 function clearSelection() {
   G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.buildCapture = false; G.captureStart = null;
+  G.bpFlipH = false; G.bpFlipV = false;
   G.touchPlacePreview = null;
   $('toolWireRed').classList.remove('active'); $('toolWireGreen').classList.remove('active');
   renderBuildItems(); updateHint();
@@ -994,7 +997,7 @@ function updateHint() {
     const vname = hintVdef.name || '载具';
     text = G.touchMode
       ? `驾驶「${vname}」 · 左下摇杆移动 · 右下开火按钮射击 · 点击载具打开面板可下车`
-      : `驾驶「${vname}」 · WASD/方向键移动 · 空格或 F 开火 · 点击载具打开面板选择「离开载具」`;
+      : `驾驶「${vname}」 · WASD/方向键移动 · 空格开火 · Tab 离开载具 · 点击载具打开面板选择「离开载具」`;
   } else if (G.buildCapture) text = '蓝图框选：按住左键拖出一个矩形，松开后保存为共享蓝图 · 右键或 Esc 取消';
   else if (G.mode === 'wire') text = `电路接线（${G.wireColor === 'red' ? '红线' : '绿线'}）：依次点击两个建筑连接或断开 · 右键或 Esc 取消`;
   else if (G.selected?.kind === 'item') {
@@ -1006,7 +1009,7 @@ function updateHint() {
         ? `预放置「${ITEMS[G.selected.item]?.name}」 · 再次点击同一格放置 · 右下“旋转”可调整方向（当前 ${DIRS[G.buildDir].name}）${turnText} · “取消”按钮取消`
         : `放置「${ITEMS[G.selected.item]?.name}」 · 先点击场景预览位置，再点同一格放置 · 右下“旋转”按钮（当前 ${DIRS[G.buildDir].name}）${turnText} · “取消”按钮取消`;
     } else {
-      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · R 旋转（当前 ${DIRS[G.buildDir].name}）${turnText} · 右键或 Esc 取消`;
+      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · R 顺时针 / Shift+R 逆时针（当前 ${DIRS[G.buildDir].name}）· H/V 翻转${turnText} · Z 放 1 个 · 右键或 Esc 取消`;
     }
     if (def?.train) text += ' · 只能放在铁轨上';
     else if (def?.miner) text += ' · 只能放在矿脉上';
@@ -1014,14 +1017,16 @@ function updateHint() {
     if (G.preEdit) text += ' · 预编辑模式不消耗材料，生成待建蓝图';
   } else if (G.selected?.kind === 'use') {
     const it = ITEMS[G.selected.item];
-    text = G.selected.item === 'repair-pack' ? '修复包：左键点击受损建筑修复 50 点耐久 · 右键或 Esc 取消' : `使用「${it?.name || G.selected.item}」：左键点击目标位置 · 右键或 Esc 取消`;
+    const dropHint = G.touchMode ? '' : ' · Z 放 1 个到地面/容器';
+    text = G.selected.item === 'repair-pack' ? `修复包：左键点击受损建筑修复 50 点耐久${dropHint} · 右键或 Esc 取消` : `使用「${it?.name || G.selected.item}」：左键点击目标位置${dropHint} · 右键或 Esc 取消`;
   } else if (G.selected?.kind === 'blueprint') {
     const bp = G.state.blueprints[G.selected.id];
-    text = `放置蓝图「${bp?.name || ''}」 · 左键生成蓝图幽灵（先建机器人指令中心） · 按住 Shift 左键直接消耗材料建造 · 右键或 Esc 取消`;
+    const flipHint = G.touchMode ? '' : ` · H 水平翻转（${G.bpFlipH ? '开' : '关'}） / V 垂直翻转（${G.bpFlipV ? '开' : '关'}）`;
+    text = `放置蓝图「${bp?.name || ''}」 · 左键生成蓝图幽灵（先建机器人指令中心） · 按住 Shift 左键直接消耗材料建造${flipHint} · 右键或 Esc 取消`;
   } else if (G.hover) {
     const he = entityAtTile(G.hover.x, G.hover.y);
     if (he && !he.ghost && BUILDINGS[he.type] && !BUILDINGS[he.type].ruin && !BUILDINGS[he.type].tombstone) {
-      text = `${G.touchMode ? '右下“旋转”按钮' : '按 R'} 可以旋转已放置的「${BUILDINGS[he.type].name || '建筑'}」 · 点“交互”打开界面`;
+      text = `${G.touchMode ? '右下“旋转”按钮' : '按 R 顺时针 / Shift+R 逆时针旋转'}已放置的「${BUILDINGS[he.type].name || '建筑'}」${G.touchMode ? '' : ' · H/V 水平/垂直翻转'} · 点“交互”打开界面`;
     }
   }
   $('hintText').textContent = text;
@@ -1035,19 +1040,70 @@ function updateHint() {
     b.title = holdingBelt ? `切换传送带形状：直行/左拐/右拐（当前 ${label}）` : '先选择传送带';
   }
 }
-// 旋转：正在放置物品时旋转待放方向；空手对着已放置的建筑按 R / 点“旋转”则旋转该建筑
-function rotateSelectedOrEntity() {
+// 旋转：正在放置物品时旋转待放方向；空手对着已放置的建筑按 R / Shift+R / 点“旋转”则旋转该建筑
+function rotateSelectedOrEntity(reverse = false) {
+  const step = reverse ? 3 : 1;
   if (G.selected?.kind === 'item') {
-    G.buildDir = (G.buildDir + 1) % 4; playSound('click'); updateHint(); return true;
+    G.buildDir = (G.buildDir + step) % 4; playSound('click'); updateHint(); return true;
   }
   if (!G.selected && G.mode === 'normal' && G.hover) {
     const e = entityAtTile(G.hover.x, G.hover.y), def = e && BUILDINGS[e.type];
     if (e && def && !e.ghost && !def.ruin && !def.tombstone && !def.train && !def.trainCar) {
-      action({ type: 'rotate-entity', x: G.hover.x, y: G.hover.y });
+      action({ type: 'rotate-entity', x: G.hover.x, y: G.hover.y, reverse: !!reverse });
       playSound('click'); return true;
     }
   }
-  G.buildDir = (G.buildDir + 1) % 4; playSound('click'); updateHint(); return true;
+  G.buildDir = (G.buildDir + step) % 4; playSound('click'); updateHint(); return true;
+}
+// H/V 水平/垂直翻转：手持建筑改待放朝向，手持蓝图翻转整张蓝图，空手对准已放置建筑则翻转实体
+function flipSelectedOrEntity(axis) {
+  if (G.selected?.kind === 'item') {
+    G.buildDir = flipDirection(G.buildDir, axis);
+    if (isHoldingBelt()) G.buildTurn = flipBeltTurn(G.buildTurn, axis);
+    if (BUILDINGS[G.selected.building]?.splitter) G.buildSplitterOutputs = flipSplitterMask(G.buildSplitterOutputs, axis);
+    playSound('click'); updateHint(); return true;
+  }
+  if (G.selected?.kind === 'blueprint') {
+    if (axis === 'h') G.bpFlipH = !G.bpFlipH; else G.bpFlipV = !G.bpFlipV;
+    toast(`蓝图${axis === 'h' ? '水平' : '垂直'}翻转：${(axis === 'h' ? G.bpFlipH : G.bpFlipV) ? '开' : '关'}`, '');
+    playSound('click'); updateHint(); return true;
+  }
+  if (!G.selected && G.mode === 'normal' && G.hover) {
+    const e = entityAtTile(G.hover.x, G.hover.y), def = e && BUILDINGS[e.type];
+    if (e && def && !e.ghost && !def.ruin && !def.tombstone && !def.train && !def.trainCar) {
+      action({ type: 'flip-entity', x: G.hover.x, y: G.hover.y, axis });
+      playSound('click'); return true;
+    }
+  }
+  return false;
+}
+function sendPickupHover() {
+  if (!G.joined || G.modal || isTyping()) return;
+  const a = { type: 'pickup-item' };
+  if (G.hover) { a.x = G.hover.x; a.y = G.hover.y; }
+  action(a);
+}
+function dropOneHeldItem() {
+  if (G.selected?.kind !== 'item' && G.selected?.kind !== 'use') { toast('先选择要放下的物品', 'warn'); return false; }
+  const a = { type: 'drop-one', item: G.selected.item };
+  if (G.hover) { a.x = G.hover.x; a.y = G.hover.y; }
+  action(a); return true;
+}
+function toggleVehicleByKey() {
+  const p = localPlayer();
+  if (!p || p.dead) return false;
+  if (p.vehicleId) { action({ type: 'exit-vehicle' }); return true; }
+  const hoverEnt = G.hover ? entityAtTile(G.hover.x, G.hover.y) : null;
+  let best = null, bestD = 2.61;
+  const consider = (e) => {
+    if (!e || e.ghost || e.driverId || !BUILDINGS[e.type]?.vehicle) return;
+    const d = Math.hypot(p.x - (e.x + 0.5), p.y - (e.y + 0.5));
+    if (d <= bestD) { best = e; bestD = d; }
+  };
+  consider(hoverEnt);
+  if (!best) for (const e of Object.values(G.state.entities || {})) consider(e);
+  if (best) { action({ type: 'enter-vehicle', id: best.id }); return true; }
+  toast('附近没有可进入的载具', 'warn'); return false;
 }
 
 // ── 玩家 HUD、聊天 ──────────────────────────────────────────
@@ -1321,31 +1377,44 @@ function initInput() {
     }
     if (G.modal) return;
     if (isTyping()) return;
+    // 浏览器快捷键（Ctrl/Cmd 组合）不拦截，避免 Ctrl+R 刷新等被旋转逻辑吃掉
+    if (e.ctrlKey || e.metaKey) return;
     // 下拉框/复选框保留了焦点时，直接开始移动并释放焦点
     const ae = document.activeElement;
     if (ae && (ae.tagName === 'SELECT' || ae.tagName === 'BUTTON' || (ae.tagName === 'INPUT' && ['checkbox', 'radio', 'range'].includes((ae.type || '').toLowerCase())))) {
       try { ae.blur(); } catch (_) { /* ignore */ }
     }
     const k = e.code;
+    // Alt+C / Alt+G / Alt+R：铜线 / 绿线 / 红线连接模式。本作电力自动成网，铜线无需手动连接。
+    if (e.altKey) {
+      if (k === 'KeyC') { e.preventDefault(); toast('本作电力线自动连接，无需手动拉铜线；电路线请用 Alt+G 绿线 / Alt+R 红线', 'warn'); return; }
+      if (k === 'KeyG') { e.preventDefault(); startWire('green'); return; }
+      if (k === 'KeyR') { e.preventDefault(); startWire('red'); return; }
+    }
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
       G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
     }
-    if (k === 'KeyR') { rotateSelectedOrEntity(); e.preventDefault(); return; }
+    if (k === 'Tab') { e.preventDefault(); toggleVehicleByKey(); return; }
+    if (k === 'KeyR') { rotateSelectedOrEntity(e.shiftKey); e.preventDefault(); return; }
+    if (k === 'KeyH') { if (flipSelectedOrEntity('h')) e.preventDefault(); return; }
+    if (k === 'KeyV') { if (flipSelectedOrEntity('v')) e.preventDefault(); return; }
     if (k === 'KeyC') { if (cycleBuildBeltTurn()) e.preventDefault(); return; }
     if (k === 'KeyQ') { pickAtHover(); return; }
+    if (k === 'KeyF') { G.pickupHeld = true; G.pickupTimer = 0; sendPickupHover(); e.preventDefault(); return; }
+    if (k === 'KeyZ') { dropOneHeldItem(); e.preventDefault(); return; }
     if (k === 'KeyE') { toggleModal('inventory'); e.preventDefault(); return; }
     if (k === 'KeyT') { toggleModal('tech'); e.preventDefault(); return; }
     if (k === 'KeyB') { toggleModal('blueprints'); e.preventDefault(); return; }
-    if (k === 'KeyH') { toggleModal('help'); e.preventDefault(); return; }
     if (k === 'KeyJ') { toggleModal('tasks'); e.preventDefault(); return; }
-    if (k === 'Space' || k === 'KeyF') { G.shooting = true; e.preventDefault(); return; }
+    if (k === 'Space') { G.shooting = true; e.preventDefault(); return; }
     if (k === 'Enter') { openChatInput(); e.preventDefault(); return; }
   });
   window.addEventListener('keyup', e => {
     G.keys.delete(e.code);
-    if (e.code === 'Space' || e.code === 'KeyF') G.shooting = false;
+    if (e.code === 'Space') G.shooting = false;
+    if (e.code === 'KeyF') G.pickupHeld = false;
   });
-  window.addEventListener('blur', () => { G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick(); });
+  window.addEventListener('blur', () => { G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick(); });
 
   const canvas = $('game');
   canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -1687,7 +1756,7 @@ function openBigMap() {
   if (!G.joined || !G.state) return;
   if (G.modal) closeModal();
   G.bigMapOpen = true; G.bigMap = { zoom: 1, cx: W / 2, cy: H / 2 }; G.lastBigMap = 0;
-  G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
   $('bigMapOverlay').classList.remove('hidden');
   resizeBigMap(); clampBigMapCenter(); drawBigMapNow(); playSound('click');
 }
@@ -1774,7 +1843,7 @@ function onLeftDown(e) {
       const existing = entityAtTile(x, y);
       if (existing && !existing.ghost) { toast('这里已有建筑，预编辑不能覆盖', 'warn'); return; }
     }
-    action({ type: 'place', building: G.selected.building, x, y, dir: G.buildDir, beltTurn: G.buildTurn, ghost: pre });
+    action({ type: 'place', building: G.selected.building, x, y, dir: G.buildDir, beltTurn: G.buildTurn, splitterOutputs: G.buildSplitterOutputs, ghost: pre });
     return;
   }
   if (G.selected?.kind === 'use') {
@@ -1783,7 +1852,7 @@ function onLeftDown(e) {
     return;
   }
   if (G.selected?.kind === 'blueprint') {
-    action({ type: 'place-blueprint', id: G.selected.id, x, y, instant: e.shiftKey || G.blueprintInstant });
+    action({ type: 'place-blueprint', id: G.selected.id, x, y, instant: e.shiftKey || G.blueprintInstant, flipH: G.bpFlipH, flipV: G.bpFlipV });
     return;
   }
   // 无选择：点建筑查看；点资源采集；点空地朝鼠标方向开火
@@ -1902,6 +1971,11 @@ function update(dt, now, rawDt) {
       G.harvestTimer = 0.18;
       action({ type: 'harvest', x: G.hover.x, y: G.hover.y });
     }
+  }
+  // 按住 F 连续拾取地面/传送带物品
+  if (G.pickupHeld && !G.modal && !typing && p && !p.dead) {
+    G.pickupTimer -= dt;
+    if (G.pickupTimer <= 0) { G.pickupTimer = 0.085; sendPickupHover(); }
   }
   // 连续射击
   if ((G.shooting || G.touch.shooting) && !G.modal && !typing && p && !p.dead) {
@@ -3220,7 +3294,7 @@ function openModal(type, opts = {}) {
     if (opts.tab) G.invTab = opts.tab;
     else if (!opts.keepTransfer) G.invTab = 'backpack';
   }
-  G.modal = type; G.keys.clear(); G.shooting = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
+  G.modal = type; G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
   G._searchComposing = '';
   $('modalBody').scrollTop = 0; $('modalBody').scrollLeft = 0;
   if (type === 'tech') { G._techScroll = null; G._techCenterTo = G.techSelected || G.state?.research?.current || null; }
@@ -3883,14 +3957,17 @@ function renderHelpModal(body) {
   body.innerHTML = `<div class="help-grid">
     <div class="help-card"><h4>基本操作</h4><ul>
       <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键移动，镜头自动跟随角色。</li>
-      <li><kbd>R</kbd> 旋转待放置建筑；<kbd>Q</kbd> 拾取鼠标下的建筑类型。</li>
+      <li><kbd>R</kbd> 顺时针旋转、<kbd>Shift</kbd>+<kbd>R</kbd> 逆时针旋转待放置建筑或鼠标下的已放置建筑；<kbd>H</kbd>/<kbd>V</kbd> 水平/垂直翻转待放置建筑、鼠标下的已放置建筑，或翻转手持蓝图的整张布局。手持蓝图时 <kbd>H</kbd>/<kbd>V</kbd> 也会分别开关水平/垂直翻转。</li>
+      <li><kbd>Q</kbd> 拾取鼠标下的建筑类型；<kbd>F</kbd> 拾取鼠标下的地面物品或传送带上的物品，按住可连续拾取（地面整组拾取、传送带每次 1 个）；<kbd>Z</kbd> 把当前手持的 1 个物品放进鼠标下的传送带/机器/箱子，或放到空地。</li>
+      <li><kbd>Tab</kbd> 进入附近载具 / 离开当前载具。</li>
       <li><b>传送带弯道：</b>手持传送带时按 <kbd>C</kbd> 或点击建造栏“弯道”按钮，在直行 → 左拐 → 右拐之间切换；传送带不会随相邻线路自动拐弯，必须玩家先选好形状再放置，放下后形状不可更改（旋转只改朝向）。</li>
       <li><b>原版侧向并入：</b>直行传送带保持直行不变，左右两侧垂直方向的来料可以直接并入靠来料一侧的轨道（两条侧轨可同时并入、互不争轨）；迎面撞入、弯道侧面、分流器侧面和地下入口侧面不接收并入，仍按各自入口方向交接。</li>
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
-      <li><kbd>空格</kbd> 或 <kbd>F</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
+      <li><kbd>空格</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
       <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、双指捏合缩放、拖动平移；点击右下角小地图或“放大地图”按钮可直接打开放大地图。</li>
-      <li><kbd>E</kbd> 打开独立背包界面（「背包」与「手搓制作」两个页签，均支持搜索），<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
+      <li><kbd>E</kbd> 打开独立背包界面（「背包」与「手搓制作」两个页签，均支持搜索），<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消；操作说明请点击顶栏「说明」按钮打开。</li>
+      <li><b>电路接线：</b><kbd>Alt</kbd>+<kbd>G</kbd> 进入绿线模式，<kbd>Alt</kbd>+<kbd>R</kbd> 进入红线模式（也可点工具栏按钮）；本作电力线自动成网，<kbd>Alt</kbd>+<kbd>C</kbd> 铜线无需手动连接。</li>
       <li><b>丢物品：</b>背包里每件物品和每个弹匣右侧都有“丢”按钮，点击后会把整组物品或该弹匣丢到角色面前的地上；走近物品会自动拾取，弹匣会保留剩余子弹数。</li>
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”与“弯道”（手持传送带时切换直行/左拐/右拐）。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
@@ -4099,8 +4176,8 @@ function initModalEvents() {
       if (bp) { startBlueprintAuto(bp.id); }
       return;
     }
-    if (b.dataset.bpPlace) { const bp = G.state.blueprints[b.dataset.bpPlace]; if (bp) { bpTouchRecent('own:' + bp.name); closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.mode = 'normal'; renderBuildItems(); updateHint(); } return; }
-    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { bpTouchRecent('own:' + bp.name); closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast(isCreative() ? '直接建造模式：左键放置会立刻生成（创造模式不消耗材料）' : '直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
+    if (b.dataset.bpPlace) { const bp = G.state.blueprints[b.dataset.bpPlace]; if (bp) { bpTouchRecent('own:' + bp.name); closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.bpFlipH = false; G.bpFlipV = false; G.mode = 'normal'; renderBuildItems(); updateHint(); } return; }
+    if (b.dataset.bpInstant) { const bp = G.state.blueprints[b.dataset.bpInstant]; if (bp) { bpTouchRecent('own:' + bp.name); closeModal(); clearSelection(); G.selected = { kind: 'blueprint', id: bp.id }; G.bpFlipH = false; G.bpFlipV = false; G.blueprintInstant = true; G.mode = 'normal'; renderBuildItems(); updateHint(); toast(isCreative() ? '直接建造模式：左键放置会立刻生成（创造模式不消耗材料）' : '直接建造模式：左键放置会立刻消耗背包材料', ''); } return; }
     if (b.dataset.bpDelete) { action({ type: 'delete-blueprint', id: b.dataset.bpDelete }); setTimeout(() => { if (G.modal === 'blueprints') { renderModal('blueprints'); hydrateIcons(body); } }, 160); return; }
     if (b.dataset.bpShare) { ensureAudio(); shareBlueprintCode(b.dataset.bpShare, b); return; }
     if (b.dataset.bpImport !== undefined) { ensureAudio(); importBlueprintCodeFromInput(); return; }
@@ -4289,6 +4366,7 @@ function showForceUpdateOverlay(currentVersion, latestVersion, note) {
   G.keys.clear();
   G.mouseDown = false;
   G.shooting = false;
+  G.pickupHeld = false;
   try { G.transport?.close?.(); } catch (e) { /* 忽略断开异常 */ }
   document.body.classList.add('force-update-blocked');
   let ov = document.getElementById('forceUpdateOverlay');
@@ -4400,7 +4478,7 @@ if (new URLSearchParams(location.search).has('test')) {
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
     get mapProgress() { return G.mapSyncProgress; }, get renderer() { return G.renderer; },
-    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, act: a => action(a), inspect: id => selectInspector(id),
+    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, get inputState() { return { buildDir: G.buildDir, buildTurn: G.buildTurn, buildSplitterOutputs: G.buildSplitterOutputs, bpFlipH: G.bpFlipH, bpFlipV: G.bpFlipV, pickupHeld: G.pickupHeld, shooting: G.shooting, modal: G.modal, mode: G.mode, wireColor: G.wireColor }; }, act: a => action(a), inspect: id => selectInspector(id),
     debugVehicle() {
       const p = localPlayer(); const vid = p?.vehicleId || null;
       const veh = vid ? G.state?.entities?.[vid] : null;

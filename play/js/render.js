@@ -2,6 +2,7 @@
 import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf } from '../shared/data.js';
 import { drawItemIcon, roundRect, shade } from './icons.js';
 import { BELT_LANE_OFFSET, normalizeBeltTurn, beltExitDir, beltLanePoint, beltLocalToWorld } from '../shared/belt-path.js';
+import { flipDirection, flipBeltTurn, flipSplitterMask } from '../shared/world.js';
 
 const MAP_PX = 40;
 // 384×384 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
@@ -625,7 +626,7 @@ export class Renderer {
     // 列车
     for (const e of ents) if (e.type === 'train' && !e.ghost && visible(e.locoX ?? e.x, e.locoY ?? e.y, 8)) this.drawTrain(ctx, e, ctxObj);
     // 蓝图幽灵
-    for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55, { beltTurn: e.beltTurn });
+    for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55, { beltTurn: e.beltTurn, splitterOutputs: e.splitterOutputs });
 
     // 丢在地上的物品
     for (const gi of st.groundItems || []) if (gi && visible(gi.x, gi.y, 1.2)) this.drawGroundItem(ctx, gi, ctxObj);
@@ -2107,7 +2108,7 @@ export class Renderer {
     roundRect(ctx, cx - 0.47, cy - 0.47, 0.94, 0.94, 0.1);
     ctx.fillStyle = 'rgba(70,160,230,.14)'; ctx.fill();
     // 用与落地后完全相同的模型与朝向绘制预览，旋转时同步转动
-    const fake = { id: 0, type, x: cx - 0.5, y: cy - 0.5, dir: nd, beltTurn: normalizeBeltTurn(opts.beltTurn), ghost: true, working: false };
+    const fake = { id: 0, type, x: cx - 0.5, y: cy - 0.5, dir: nd, beltTurn: normalizeBeltTurn(opts.beltTurn), splitterOutputs: opts.splitterOutputs, ghost: true, working: false };
     this.drawEntity(ctx, fake, o, { noShadow: true });
     // 方向提示：灰色细线 + 端点圆点（仅单建筑预放置显示，蓝图幽灵不显示）；传送带按弯道出口方向绘制
     if (opts.dirHint === true) {
@@ -2140,15 +2141,21 @@ export class Renderer {
         ctx.save(); ctx.fillStyle = 'rgba(255,80,60,.28)'; ctx.strokeStyle = '#ff6b5a'; ctx.lineWidth = 0.06; roundRect(ctx, x + 0.06, y + 0.06, 0.88, 0.88, 0.08); ctx.fill(); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(x + 0.25, y + 0.25); ctx.lineTo(x + 0.75, y + 0.75); ctx.moveTo(x + 0.75, y + 0.25); ctx.lineTo(x + 0.25, y + 0.75); ctx.lineWidth = 0.08; ctx.stroke(); ctx.restore();
       } else {
-        this.drawGhost(ctx, type, x + 0.5, y + 0.5, g.buildDir, o, 0.78, { dirHint: true, beltTurn: def.belt ? g.buildTurn : 0 });
+        this.drawGhost(ctx, type, x + 0.5, y + 0.5, g.buildDir, o, 0.78, { dirHint: true, beltTurn: def.belt ? g.buildTurn : 0, splitterOutputs: def.splitter ? g.buildSplitterOutputs : undefined });
       }
     } else if (g.selected?.kind === 'blueprint') {
       const bp = st.blueprints[g.selected.id];
-      if (bp) for (const be of bp.entities) {
-        const bx = x + be.dx, by = y + be.dy;
-        const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap);
-        if (chk.ok) this.drawGhost(ctx, be.type, bx + 0.5, by + 0.5, be.dir, o, 0.5, { dirHint: false, beltTurn: be.beltTurn });
-        else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, 1, 1); }
+      if (bp) {
+        const fh = !!g.bpFlipH, fv = !!g.bpFlipV;
+        for (const be of bp.entities) {
+          const bx = x + (fh ? bp.w - 1 - be.dx : be.dx), by = y + (fv ? bp.h - 1 - be.dy : be.dy);
+          let dir = be.dir; if (fh) dir = flipDirection(dir, 'h'); if (fv) dir = flipDirection(dir, 'v');
+          let bt = normalizeBeltTurn(be.beltTurn); if (fh) bt = flipBeltTurn(bt, 'h'); if (fv) bt = flipBeltTurn(bt, 'v');
+          let so; if (Number.isInteger(Number(be.splitterOutputs))) { so = Number(be.splitterOutputs); if (fh) so = flipSplitterMask(so, 'h'); if (fv) so = flipSplitterMask(so, 'v'); }
+          const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap);
+          if (chk.ok) this.drawGhost(ctx, be.type, bx + 0.5, by + 0.5, dir, o, 0.5, { dirHint: false, beltTurn: bt, splitterOutputs: so });
+          else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, 1, 1); }
+        }
       }
       ctx.strokeStyle = 'rgba(150,215,255,.7)'; ctx.lineWidth = 0.05; ctx.setLineDash([0.2, 0.12]); const bp2 = st.blueprints[g.selected.id]; if (bp2) { ctx.strokeRect(x, y, bp2.w, bp2.h); ctx.setLineDash([]); }
     }
