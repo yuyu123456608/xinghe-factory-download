@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix58",
+  "current": "20261224-fix59",
   "releases": [
+    {
+      "version": "20261224-fix59",
+      "releasedAt": "2026-12-24",
+      "note": "传送带新增显式手动弯道：手持传送带时用 R 旋转朝向、C 键或建造栏/触屏“弯道”按钮在直行→左拐→右拐之间切换；传送带不再随相邻线路自动拐弯，只有入口边对齐才交接，放下后形状不可更改（空手旋转只改朝向）；补齐弯道双轨圆弧渲染、蓝图/联机/旧存档兼容。",
+      "apkName": "XingheFactory-Android-dec8844d.apk",
+      "bytes": 395001,
+      "sha256": "dec8844d590630f86371c2020a47614d0e216152ac9538e5222dc9167103658d",
+      "recordedAt": "2026-12-24T01:27:52.549Z",
+      "rollbackTo": "20261224-fix58"
+    },
     {
       "version": "20261224-fix58",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 390828,
       "sha256": "612e4d886038e23308da10f84c09ad35a75809dcef8380eccd57ae83f8a86174",
       "recordedAt": "2026-12-23T15:55:47.196Z",
-      "rollbackTo": "20261223-fix50"
+      "rollbackTo": "20261223-fix50",
+      "pruned": true
     },
     {
       "version": "20261223-fix50",

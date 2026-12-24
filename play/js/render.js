@@ -1,6 +1,7 @@
 // 星核工厂 —— Canvas 2D 渲染器（地形离屏缓存 + 程序化实体绘制）
 import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf } from '../shared/data.js';
 import { drawItemIcon, roundRect, shade } from './icons.js';
+import { BELT_LANE_OFFSET, normalizeBeltTurn, beltExitDir, beltLanePoint, beltLocalToWorld } from '../shared/belt-path.js';
 
 const MAP_PX = 40;
 // 384×384 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
@@ -41,7 +42,6 @@ function beltItemSprite(itemId) {
 }
 
 // 传送带双轨 UI：每格两条独立轨道（上轨/下轨），双排流动箭头 + 中央隔条 + 两侧金属护栏
-const BELT_LANE_OFFSET = 0.205;
 const BELT_ITEM_SIZE = 0.31;
 const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack']);
 // 预放置方向提示线：灰色细线 + 端点圆点，随建筑朝向旋转
@@ -104,6 +104,80 @@ function drawBeltBaseLocal(g, itemId, phase) {
   g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0.443, -0.37, 0.012, 0.74);
 }
 
+// 显式弯道底座：绕拐角圆心绘制四分之一圆环双轨，内外轨、隔条、护栏、铆钉与直行底座保持同一套材质
+function _beltArcBand(g, cx, cy, r0, r1, a0, a1, acw) {
+  g.beginPath();
+  g.arc(cx, cy, r1, a0, a1, acw);
+  g.arc(cx, cy, r0, a1, a0, !acw);
+  g.closePath();
+}
+function _beltArcStroke(g, cx, cy, r, a0, a1, acw) {
+  g.beginPath(); g.arc(cx, cy, r, a0, a1, acw); g.stroke();
+}
+function drawBeltCurveLocal(g, itemId, turn, phase) {
+  const t = normalizeBeltTurn(turn);
+  if (!t) { drawBeltBaseLocal(g, itemId, phase); return; }
+  const col = ITEMS[itemId]?.color || '#c9a53d';
+  const left = t === 1;
+  const cx = -0.5, cy = left ? -0.5 : 0.5;
+  const a0 = left ? Math.PI / 2 : -Math.PI / 2;
+  const a1 = 0;
+  const acw = left;
+  // 外框与内凹槽
+  _beltArcBand(g, cx, cy, 0.06, 0.94, a0, a1, acw); g.fillStyle = '#20262c'; g.fill();
+  g.strokeStyle = '#48545f'; g.lineWidth = 0.035;
+  _beltArcStroke(g, cx, cy, 0.93, a0, a1, acw);
+  _beltArcStroke(g, cx, cy, 0.07, a0, a1, acw);
+  _beltArcBand(g, cx, cy, 0.115, 0.885, a0, a1, acw); g.fillStyle = '#14191e'; g.fill();
+  // 上下两条独立轨道底色（随左右拐切换内外圈）
+  const bands = left ? [[0.13, 0.455], [0.545, 0.87]] : [[0.545, 0.87], [0.13, 0.455]];
+  for (const [r0, r1] of bands) {
+    _beltArcBand(g, cx, cy, r0, r1, a0, a1, acw); g.fillStyle = '#2b343c'; g.fill();
+    _beltArcBand(g, cx, cy, r0 + 0.015, r1 - 0.03, a0, a1, acw); g.fillStyle = '#343e47'; g.fill();
+  }
+  // 轨道边缘阴影
+  g.fillStyle = 'rgba(0,0,0,.35)';
+  _beltArcBand(g, cx, cy, 0.455, 0.475, a0, a1, acw); g.fill();
+  _beltArcBand(g, cx, cy, 0.525, 0.545, a0, a1, acw); g.fill();
+  // 中央双轨隔条
+  _beltArcBand(g, cx, cy, 0.482, 0.518, a0, a1, acw); g.fillStyle = '#181e24'; g.fill();
+  _beltArcBand(g, cx, cy, 0.5, 0.508, a0, a1, acw); g.fillStyle = 'rgba(130,148,164,.38)'; g.fill();
+  // 两条轨道上各自沿弧线流动的箭头
+  g.strokeStyle = col; g.lineWidth = 0.05; g.lineCap = 'round'; g.lineJoin = 'round'; g.globalAlpha = 0.92;
+  const off = phase * (0.32 / BELT_PHASES);
+  for (const side of [-1, 1]) {
+    const r = 0.5 + side * BELT_LANE_OFFSET;
+    const L = r * (Math.PI / 2);
+    for (let k = -1; k <= 5; k++) {
+      const s = k * 0.32 + off;
+      if (s < 0.06 || s > L - 0.06) continue;
+      const p = s / L;
+      const th = left ? (Math.PI / 2) * (1 - p) : -Math.PI / 2 + p * (Math.PI / 2);
+      const px = cx + r * Math.cos(th), py = cy + r * Math.sin(th);
+      const tx = left ? Math.sin(th) : -Math.sin(th);
+      const ty = left ? -Math.cos(th) : Math.cos(th);
+      g.save(); g.translate(px, py); g.rotate(Math.atan2(ty, tx));
+      g.beginPath(); g.moveTo(-0.075, -0.095); g.lineTo(0.025, 0); g.lineTo(-0.075, 0.095); g.stroke();
+      g.restore();
+    }
+  }
+  g.globalAlpha = 1;
+  // 内外金属护栏与分段高光
+  for (const [r0, r1] of [[0.06, 0.112], [0.888, 0.94]]) {
+    _beltArcBand(g, cx, cy, r0, r1, a0, a1, acw); g.fillStyle = '#5d6c79'; g.fill();
+  }
+  _beltArcBand(g, cx, cy, 0.06, 0.074, a0, a1, acw); g.fillStyle = 'rgba(255,255,255,.14)'; g.fill();
+  _beltArcBand(g, cx, cy, 0.888, 0.902, a0, a1, acw); g.fillStyle = 'rgba(255,255,255,.14)'; g.fill();
+  // 护栏铆钉
+  g.fillStyle = '#232a31';
+  for (const rr of [0.086, 0.914]) {
+    for (const frac of [0.25, 0.75]) {
+      const th = left ? (Math.PI / 2) * (1 - frac) : -Math.PI / 2 + frac * (Math.PI / 2);
+      g.beginPath(); g.arc(cx + rr * Math.cos(th), cy + rr * Math.sin(th), 0.023, 0, 6.28); g.fill();
+    }
+  }
+}
+
 // 传送带底座贴图缓存：把双轨底座、流动箭头和护栏按 12 个动画相位预渲染，满带时每格只画一张图
 const _beltTileSpriteCache = new Map();
 const BELT_PHASES = 12;
@@ -123,8 +197,8 @@ function beltTileSprite(itemId, phase) {
 // 屏幕像素级传送带底座缓存：按“物品|朝向|动画相位|设备像素尺寸”预渲染，满带时按 1:1 贴图直接落屏，不再旋转缩放
 const _beltPixelSpriteCache = new Map();
 const BELT_PIXEL_CACHE_MAX = 192;
-function beltPixelSprite(itemId, dir, phase, size) {
-  const key = itemId + '|' + dir + '|' + phase + '|' + size;
+function beltPixelSprite(itemId, dir, turn, phase, size) {
+  const key = itemId + '|' + dir + '|' + turn + '|' + phase + '|' + size;
   const hit = _beltPixelSpriteCache.get(key);
   if (hit) {
     _beltPixelSpriteCache.delete(key); _beltPixelSpriteCache.set(key, hit);
@@ -137,7 +211,8 @@ function beltPixelSprite(itemId, dir, phase, size) {
   g.translate(size / 2, size / 2);
   g.rotate(dir * Math.PI / 2);
   g.scale(size, size); // 局部坐标 [-0.5, 0.5]
-  drawBeltBaseLocal(g, itemId, phase);
+  if (turn) drawBeltCurveLocal(g, itemId, turn, phase);
+  else drawBeltBaseLocal(g, itemId, phase);
   _beltPixelSpriteCache.set(key, c);
   while (_beltPixelSpriteCache.size > BELT_PIXEL_CACHE_MAX) {
     const oldestKey = _beltPixelSpriteCache.keys().next().value;
@@ -550,7 +625,7 @@ export class Renderer {
     // 列车
     for (const e of ents) if (e.type === 'train' && !e.ghost && visible(e.locoX ?? e.x, e.locoY ?? e.y, 8)) this.drawTrain(ctx, e, ctxObj);
     // 蓝图幽灵
-    for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55);
+    for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55, { beltTurn: e.beltTurn });
 
     // 丢在地上的物品
     for (const gi of st.groundItems || []) if (gi && visible(gi.x, gi.y, 1.2)) this.drawGroundItem(ctx, gi, ctxObj);
@@ -750,26 +825,38 @@ export class Renderer {
   drawBeltItems(ctx, e, o, frontOnly = false) {
     const items = e.items;
     if (!items || !items.length) return;
+    const turn = normalizeBeltTurn(e.beltTurn);
+    const s = BELT_ITEM_SIZE;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      const lx = -0.5 + it.p;
-      const ly = it.l === 1 ? BELT_LANE_OFFSET : -BELT_LANE_OFFSET;
+      const l = it.l === 1 ? 1 : 0;
+      const pt = beltLanePoint(turn, l, it.p);
       const icon = beltItemSprite(it.it);
-      const s = BELT_ITEM_SIZE;
-      if (icon) ctx.drawImage(icon, lx - s / 2, ly - s / 2, s, s);
+      const ang = Math.atan2(pt.ty, pt.tx);
+      if (icon) {
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        if (ang) ctx.rotate(ang);
+        ctx.drawImage(icon, -s / 2, -s / 2, s, s);
+        ctx.restore();
+      }
       if (it.n > 1) {
         ctx.fillStyle = '#fff'; ctx.font = 'bold 0.2px sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText(String(it.n), lx + 0.09, ly + 0.17);
+        ctx.fillText(String(it.n), pt.x + 0.09, pt.y + 0.17);
       }
     }
   }
   drawBelt(ctx, e, o) {
     const def = BUILDINGS[e.type];
     const itemId = def?.item || 'transport-belt';
+    const turn = normalizeBeltTurn(e.beltTurn);
     ctx.save(); ctx.translate(e.x + 0.5, e.y + 0.5); ctx.rotate(e.dir * Math.PI / 2);
     const phase = beltAnimPhase(def, o.now, o.lowQuality);
-    const tile = beltTileSprite(itemId, phase);
-    if (tile) ctx.drawImage(tile, -0.5, -0.5, 1, 1);
+    if (turn) drawBeltCurveLocal(ctx, itemId, turn, phase);
+    else {
+      const tile = beltTileSprite(itemId, phase);
+      if (tile) ctx.drawImage(tile, -0.5, -0.5, 1, 1);
+    }
     this.drawBeltItems(ctx, e, o);
     ctx.restore();
   }
@@ -800,7 +887,8 @@ export class Renderer {
       const def = BUILDINGS[e.type];
       const itemId = def?.item || 'transport-belt';
       const dir = ((e.dir % 4) + 4) % 4;
-      const spr = beltPixelSprite(itemId, dir, phaseForDef(def), size);
+      const turn = normalizeBeltTurn(e.beltTurn);
+      const spr = beltPixelSprite(itemId, dir, turn, phaseForDef(def), size);
       if (!spr) continue;
       const x = Math.round(halfWpx + (e.x - camx) * scalePx);
       const y = Math.round(halfHpx + (e.y - camy) * scalePx);
@@ -815,14 +903,26 @@ export class Renderer {
     const itemPx = Math.max(3, Math.round(scalePx * BELT_ITEM_SIZE));
     const hiOff = Math.max(1, Math.round(itemPx * 0.16));
     let hasItems = false;
+    const curveItems = [];
     for (const e of belts) {
       const items = e.items;
       if (!items || !items.length) continue;
       const dir = ((e.dir % 4) + 4) % 4;
+      const turn = normalizeBeltTurn(e.beltTurn);
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        const off = it.l === 1 ? BELT_LANE_OFFSET : -BELT_LANE_OFFSET;
         let wx, wy;
+        if (turn) {
+          const lp = beltLanePoint(turn, it.l === 1 ? 1 : 0, it.p);
+          const wp = beltLocalToWorld(e, lp.x, lp.y);
+          wx = wp.x; wy = wp.y;
+          const cx = halfWpx + (wx - camx) * scalePx;
+          const cy = halfHpx + (wy - camy) * scalePx;
+          curveItems.push({ x: cx, y: cy, ang: dir * Math.PI / 2 + Math.atan2(lp.ty, lp.tx), col: ITEM_COLORS[it.it] || '#aab4bd', n: it.n });
+          hasItems = true;
+          continue;
+        }
+        const off = it.l === 1 ? BELT_LANE_OFFSET : -BELT_LANE_OFFSET;
         if (dir === 0) { wx = e.x + it.p; wy = e.y + 0.5 + off; }
         else if (dir === 1) { wx = e.x + 0.5 - off; wy = e.y + it.p; }
         else if (dir === 2) { wx = e.x + 1 - it.p; wy = e.y + 0.5 - off; }
@@ -860,6 +960,21 @@ export class Renderer {
     if (texts.length) {
       ctx.fillStyle = '#fff'; ctx.font = 'bold ' + Math.max(8, Math.round(itemPx * 0.68)) + 'px sans-serif'; ctx.textAlign = 'center';
       for (let i = 0; i < texts.length; i += 3) ctx.fillText(String(texts[i + 2]), texts[i], texts[i + 1]);
+    }
+    // 弯道物品逐件旋转到当前切线方向（通常数量少，保持与普通绘制一致的朝向）
+    if (curveItems.length) {
+      const half = itemPx / 2;
+      for (const ci of curveItems) {
+        ctx.save(); ctx.translate(ci.x, ci.y); ctx.rotate(ci.ang);
+        ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(-half + 1, -half + 1, itemPx, itemPx);
+        ctx.fillStyle = ci.col; ctx.fillRect(-half, -half, itemPx, itemPx);
+        ctx.fillStyle = 'rgba(255,255,255,.32)'; ctx.fillRect(-half + hiOff, -half + hiOff, hiW, hiH);
+        ctx.restore();
+        if (ci.n > 1) {
+          ctx.fillStyle = '#fff'; ctx.font = 'bold ' + Math.max(8, Math.round(itemPx * 0.68)) + 'px sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText(String(ci.n), ci.x + itemPx * 0.78, ci.y + itemPx * 0.92);
+        }
+      }
     }
   }
   drawUnderground(ctx, e, o) {
@@ -1992,11 +2107,12 @@ export class Renderer {
     roundRect(ctx, cx - 0.47, cy - 0.47, 0.94, 0.94, 0.1);
     ctx.fillStyle = 'rgba(70,160,230,.14)'; ctx.fill();
     // 用与落地后完全相同的模型与朝向绘制预览，旋转时同步转动
-    const fake = { id: 0, type, x: cx - 0.5, y: cy - 0.5, dir: nd, ghost: true, working: false };
+    const fake = { id: 0, type, x: cx - 0.5, y: cy - 0.5, dir: nd, beltTurn: normalizeBeltTurn(opts.beltTurn), ghost: true, working: false };
     this.drawEntity(ctx, fake, o, { noShadow: true });
-    // 方向提示：灰色细线 + 端点圆点（仅单建筑预放置显示，蓝图幽灵不显示）
+    // 方向提示：灰色细线 + 端点圆点（仅单建筑预放置显示，蓝图幽灵不显示）；传送带按弯道出口方向绘制
     if (opts.dirHint === true) {
-      const d = DIRS[nd];
+      const lineDir = def.belt ? beltExitDir(nd, opts.beltTurn) : nd;
+      const d = DIRS[lineDir];
       ctx.save();
       ctx.strokeStyle = GHOST_DIR_LINE_COLOR; ctx.fillStyle = GHOST_DIR_LINE_COLOR;
       ctx.lineWidth = 0.07; ctx.lineCap = 'round';
@@ -2024,14 +2140,14 @@ export class Renderer {
         ctx.save(); ctx.fillStyle = 'rgba(255,80,60,.28)'; ctx.strokeStyle = '#ff6b5a'; ctx.lineWidth = 0.06; roundRect(ctx, x + 0.06, y + 0.06, 0.88, 0.88, 0.08); ctx.fill(); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(x + 0.25, y + 0.25); ctx.lineTo(x + 0.75, y + 0.75); ctx.moveTo(x + 0.75, y + 0.25); ctx.lineTo(x + 0.25, y + 0.75); ctx.lineWidth = 0.08; ctx.stroke(); ctx.restore();
       } else {
-        this.drawGhost(ctx, type, x + 0.5, y + 0.5, g.buildDir, o, 0.78, { dirHint: true });
+        this.drawGhost(ctx, type, x + 0.5, y + 0.5, g.buildDir, o, 0.78, { dirHint: true, beltTurn: def.belt ? g.buildTurn : 0 });
       }
     } else if (g.selected?.kind === 'blueprint') {
       const bp = st.blueprints[g.selected.id];
       if (bp) for (const be of bp.entities) {
         const bx = x + be.dx, by = y + be.dy;
         const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap);
-        if (chk.ok) this.drawGhost(ctx, be.type, bx + 0.5, by + 0.5, be.dir, o, 0.5, { dirHint: false });
+        if (chk.ok) this.drawGhost(ctx, be.type, bx + 0.5, by + 0.5, be.dir, o, 0.5, { dirHint: false, beltTurn: be.beltTurn });
         else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, 1, 1); }
       }
       ctx.strokeStyle = 'rgba(150,215,255,.7)'; ctx.lineWidth = 0.05; ctx.setLineDash([0.2, 0.12]); const bp2 = st.blueprints[g.selected.id]; if (bp2) { ctx.strokeRect(x, y, bp2.w, bp2.h); ctx.setLineDash([]); }

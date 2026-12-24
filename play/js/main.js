@@ -35,7 +35,7 @@ const G = {
   camera: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, zoom: 1.05, cameraLocked: false,
   localPos: { x: W / 2 + 0.5, y: H / 2 + 0.5 }, lastMoveSend: 0, localFace: null, moveSeq: 0, _wasMoving: false,
   keys: new Set(), mouse: { sx: 0, sy: 0, wx: W / 2 + 0.5, wy: H / 2 + 0.5 }, hover: null, hoverEntityId: null, pointerOverUi: false,
-  selected: null, buildDir: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
+  selected: null, buildDir: 0, buildTurn: 0, buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
   inspectorId: null, modal: null, invFilter: 'all', invTab: 'backpack', invTransferTarget: null, craftSearch: '', techSelected: null, techSearch: '', techFilter: 'all', techZoom: 0.85, invSearch: '',
   buildCapture: false, captureStart: null, preEdit: false,
@@ -51,7 +51,7 @@ const G = {
   blueprintView: 'all', recentBlueprints: [], lastImportPreview: null,
   blueprintInstant: false, updateBlocked: false, _updateWatchersInstalled: false, _lastUpdateCheckAt: 0,
   bpTab: 'mine', bpFilter: 'all', _bpCatalog: null, _bpCatalogLoading: false,
-  hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
+  hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · C 传送带弯道 · 空格射击 · M 放大地图 · E 背包 · T 科技 · B 蓝图'
 };
 
 // ── 小工具 ──────────────────────────────────────────────────
@@ -968,6 +968,7 @@ function selectBuildItem(itemId) {
   G.mode = 'normal'; G.wireFrom = null; G.buildCapture = false; G.blueprintInstant = false;
   G.touchPlacePreview = null;
   G.selected = { kind: 'item', item: itemId, building: ITEM_TO_BUILDING[itemId] };
+  if (BUILDINGS[G.selected.building]?.belt) G.buildTurn = 0;
   renderBuildItems(); updateHint(); playSound('click');
 }
 function clearSelection() {
@@ -975,6 +976,14 @@ function clearSelection() {
   G.touchPlacePreview = null;
   $('toolWireRed').classList.remove('active'); $('toolWireGreen').classList.remove('active');
   renderBuildItems(); updateHint();
+}
+function beltTurnLabel(turn) { return turn === 1 ? '左拐' : turn === 2 ? '右拐' : '直行'; }
+function isHoldingBelt() { return G.selected?.kind === 'item' && !!BUILDINGS[G.selected.building]?.belt; }
+// 传送带形状只在放置前由玩家手动切换：直行 → 左拐 → 右拐；放下后不可更改
+function cycleBuildBeltTurn() {
+  if (!isHoldingBelt()) return false;
+  G.buildTurn = (G.buildTurn + 1) % 3;
+  playSound('click'); updateHint(); return true;
 }
 function updateHint() {
   let text = G.touchMode ? '左下摇杆移动 · 点场景交互/建造 · 右下按钮拆除、旋转、交互、取消' : G.hintDefault;
@@ -990,12 +999,14 @@ function updateHint() {
   else if (G.mode === 'wire') text = `电路接线（${G.wireColor === 'red' ? '红线' : '绿线'}）：依次点击两个建筑连接或断开 · 右键或 Esc 取消`;
   else if (G.selected?.kind === 'item') {
     const def = BUILDINGS[G.selected.building];
+    const isBelt = !!def?.belt;
+    const turnText = isBelt ? ` · ${G.touchMode ? '“弯道”' : 'C'} 切换形状（当前 ${beltTurnLabel(G.buildTurn)}）` : '';
     if (G.touchMode) {
       text = G.touchPlacePreview
-        ? `预放置「${ITEMS[G.selected.item]?.name}」 · 再次点击同一格放置 · 右下“旋转”可调整方向（当前 ${DIRS[G.buildDir].name}） · “取消”按钮取消`
-        : `放置「${ITEMS[G.selected.item]?.name}」 · 先点击场景预览位置，再点同一格放置 · 右下“旋转”按钮（当前 ${DIRS[G.buildDir].name}） · “取消”按钮取消`;
+        ? `预放置「${ITEMS[G.selected.item]?.name}」 · 再次点击同一格放置 · 右下“旋转”可调整方向（当前 ${DIRS[G.buildDir].name}）${turnText} · “取消”按钮取消`
+        : `放置「${ITEMS[G.selected.item]?.name}」 · 先点击场景预览位置，再点同一格放置 · 右下“旋转”按钮（当前 ${DIRS[G.buildDir].name}）${turnText} · “取消”按钮取消`;
     } else {
-      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · R 旋转（当前 ${DIRS[G.buildDir].name}） · 右键或 Esc 取消`;
+      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · R 旋转（当前 ${DIRS[G.buildDir].name}）${turnText} · 右键或 Esc 取消`;
     }
     if (def?.train) text += ' · 只能放在铁轨上';
     else if (def?.miner) text += ' · 只能放在矿脉上';
@@ -1014,6 +1025,15 @@ function updateHint() {
     }
   }
   $('hintText').textContent = text;
+  const holdingBelt = isHoldingBelt();
+  for (const id of ['toolBeltCurve', 'btnTouchCurve']) {
+    const b = $(id); if (!b) continue;
+    b.disabled = !holdingBelt;
+    b.classList.toggle('active', holdingBelt && G.buildTurn !== 0);
+    const label = beltTurnLabel(G.buildTurn);
+    b.textContent = id === 'toolBeltCurve' ? (holdingBelt ? `弯道·${label}` : '弯道') : (holdingBelt ? label : '弯道');
+    b.title = holdingBelt ? `切换传送带形状：直行/左拐/右拐（当前 ${label}）` : '先选择传送带';
+  }
 }
 // 旋转：正在放置物品时旋转待放方向；空手对着已放置的建筑按 R / 点“旋转”则旋转该建筑
 function rotateSelectedOrEntity() {
@@ -1254,6 +1274,10 @@ function initTouchControls() {
     if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
     rotateSelectedOrEntity();
   });
+  $('btnTouchCurve')?.addEventListener('pointerdown', e => {
+    if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
+    cycleBuildBeltTurn();
+  });
   $('btnTouchUse').addEventListener('pointerdown', e => {
     if (!G.joined) return; e.preventDefault(); enableTouchMode(); ensureAudio();
     if (!G.hover) { toast('先在场景里点一下目标格', 'warn'); return; }
@@ -1307,6 +1331,7 @@ function initInput() {
       G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
     }
     if (k === 'KeyR') { rotateSelectedOrEntity(); e.preventDefault(); return; }
+    if (k === 'KeyC') { if (cycleBuildBeltTurn()) e.preventDefault(); return; }
     if (k === 'KeyQ') { pickAtHover(); return; }
     if (k === 'KeyE') { toggleModal('inventory'); e.preventDefault(); return; }
     if (k === 'KeyT') { toggleModal('tech'); e.preventDefault(); return; }
@@ -1454,6 +1479,7 @@ function initInput() {
   $('buildItems').addEventListener('click', e => { const b = e.target.closest('[data-build-item]'); if (!b) return; selectBuildItem(b.dataset.buildItem); });
   $('toolWireRed').addEventListener('click', () => startWire('red'));
   $('toolWireGreen').addEventListener('click', () => startWire('green'));
+  $('toolBeltCurve')?.addEventListener('click', () => cycleBuildBeltTurn());
   $('toolCancel').addEventListener('click', clearSelection);
 
   // 顶栏事件
@@ -1748,7 +1774,7 @@ function onLeftDown(e) {
       const existing = entityAtTile(x, y);
       if (existing && !existing.ghost) { toast('这里已有建筑，预编辑不能覆盖', 'warn'); return; }
     }
-    action({ type: 'place', building: G.selected.building, x, y, dir: G.buildDir, ghost: pre });
+    action({ type: 'place', building: G.selected.building, x, y, dir: G.buildDir, beltTurn: G.buildTurn, ghost: pre });
     return;
   }
   if (G.selected?.kind === 'use') {
@@ -3841,13 +3867,14 @@ function renderHelpModal(body) {
     <div class="help-card"><h4>基本操作</h4><ul>
       <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键移动，镜头自动跟随角色。</li>
       <li><kbd>R</kbd> 旋转待放置建筑；<kbd>Q</kbd> 拾取鼠标下的建筑类型。</li>
+      <li><b>传送带弯道：</b>手持传送带时按 <kbd>C</kbd> 或点击建造栏“弯道”按钮，在直行 → 左拐 → 右拐之间切换；传送带不会随相邻线路自动拐弯，必须玩家先选好形状再放置，放下后形状不可更改（旋转只改朝向）。</li>
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
       <li><kbd>空格</kbd> 或 <kbd>F</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
       <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、双指捏合缩放、拖动平移；点击右下角小地图或“放大地图”按钮可直接打开放大地图。</li>
       <li><kbd>E</kbd> 打开独立背包界面（「背包」与「手搓制作」两个页签，均支持搜索），<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>H</kbd> 本说明，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消。</li>
       <li><b>丢物品：</b>背包里每件物品和每个弹匣右侧都有“丢”按钮，点击后会把整组物品或该弹匣丢到角色面前的地上；走近物品会自动拾取，弹匣会保留剩余子弹数。</li>
-      <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
+      <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”与“弯道”（手持传送带时切换直行/左拐/右拐）。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
     <div class="help-card"><h4>自动化核心流程</h4><ul>
       <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子，它会自动吐出矿石；也可以让机械臂直接抓走。</li>

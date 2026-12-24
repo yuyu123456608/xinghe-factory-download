@@ -6,6 +6,7 @@ import {
 import {
   EQUIPMENT, EQUIPMENT_IDS, ARMOR_GRID, VEHICLE_GRID, ensureEquipGrid, equipFindSpot, equipAdd, equipRemove, equipmentStats
 } from './equipment.js';
+import { normalizeBeltTurn, beltExitDir } from './belt-path.js';
 
 const W = WORLD_W, H = WORLD_H;
 const MAP_SCALE = W / 192; // 地图由 192×192 扩展到更大尺寸时，外围资源/虫巢/遗址半径按比例外扩
@@ -1252,6 +1253,7 @@ export function initEntityState(state, e, opts = {}) {
   if (e.ghost) { e.items = undefined; return; }
   const id = e.id;
   if (def.belt || def.underground || def.splitter) { e.items = []; e.rr = 0; }
+  if (def.belt) e.beltTurn = normalizeBeltTurn(e.beltTurn);
   if (def.underground || def.pipeGround) { e.role = e.role || 'entry'; e.pairId = e.pairId || null; }
   if (def.moduleSlots && !Array.isArray(e.modules)) e.modules = [];
   if (def.inserter) {
@@ -1467,25 +1469,22 @@ export function beltInsert(b, item, n = 1, p = 0, lane) {
   b.items.unshift({ it: item, n, p, l });
   return n;
 }
+function beltEntityDir(e) { return ((Math.round(Number(e?.dir) || 0) % 4) + 4) % 4; }
 function targetOfBelt(e) {
-  const d = DIRS[e.dir];
-  return { x: e.x + d.dx, y: e.y + d.dy };
+  const outDir = BUILDINGS[e.type]?.belt ? beltExitDir(e.dir, e.beltTurn) : beltEntityDir(e);
+  const d = DIRS[outDir];
+  return { x: e.x + d.dx, y: e.y + d.dy, dir: outDir };
 }
-function canAcceptFromBelt(state, type, tx, ty, item) {
+// 上游物品只能从本格入口边进入：目标朝向必须与来料行进方向一致，不允许自动拐弯
+function canAcceptFromBelt(state, type, tx, ty, item, enterDir) {
   if (!inMap(tx, ty)) return null;
   const next = entityAt(state, tx, ty);
   if (next && !next.ghost && (BUILDINGS[next.type].belt || BUILDINGS[next.type].underground || BUILDINGS[next.type].splitter)) {
     if (BUILDINGS[next.type].underground && next.role !== 'entry') return null; // 出口不能从后面进料
+    if (enterDir !== undefined && beltEntityDir(next) !== (((Math.round(Number(enterDir) || 0) % 4) + 4) % 4)) return null;
     return next;
   }
   return null;
-}
-// 转弯时两轨相对方向会交换：右转保持左右轨，左转交换
-function mapLaneForTurn(fromDir, toDir, lane) {
-  if (toDir === fromDir) return lane;
-  if (toDir === (fromDir + 1) % 4) return lane;
-  if (toDir === (fromDir + 3) % 4) return lane ^ 1;
-  return lane;
 }
 // 分流器：相对方向 0=前、1=左、2=右；e.splitterOutputs 为 3 位掩码（默认 1|4=前方+右侧）
 const SPLITTER_REL_OFFSETS = [0, 3, 1];
@@ -1536,23 +1535,24 @@ function tryPushBelt(state, b, item, n, lane) {
     if (!b.pairId) return false;
     const exit = state.entities[b.pairId];
     if (!exit || exit.ghost || !exit.items || exit.role !== 'exit') return false;
-    return insertBeltLane(exit, item.it, n, mapLaneForTurn(b.dir, exit.dir, l));
+    return insertBeltLane(exit, item.it, n, l);
   }
   let targets;
   if (def.splitter) {
     targets = splitterOrderedRels(b, item.it).map(rel => {
-      const d = DIRS[(b.dir + SPLITTER_REL_OFFSETS[rel]) % 4];
-      return { x: b.x + d.dx, y: b.y + d.dy };
+      const outDir = (beltEntityDir(b) + SPLITTER_REL_OFFSETS[rel]) % 4;
+      const d = DIRS[outDir];
+      return { x: b.x + d.dx, y: b.y + d.dy, dir: outDir };
     });
   } else {
     const t = targetOfBelt(b);
     targets = [t];
   }
   for (const t of targets) {
-    const next = canAcceptFromBelt(state, b.type, t.x, t.y, item.it);
+    const next = canAcceptFromBelt(state, b.type, t.x, t.y, item.it, t.dir);
     if (!next) continue;
-    const outLane = mapLaneForTurn(b.dir, next.dir, l);
-    if (!insertBeltLane(next, item.it, n, outLane)) continue;
+    // 传送带轨道身份跟随行进方向固定：左轨始终左轨、右轨始终右轨，弯道不再自动换轨
+    if (!insertBeltLane(next, item.it, n, l)) continue;
     if (def.splitter) b.rr = ((Math.floor(Number(b.rr) || 0) + 1) % 12);
     return true;
   }
@@ -3077,6 +3077,7 @@ export function applyAction(state, playerId, a, events) {
       if (existing && existing.ghost) removeEntityById(state, existing.id);
       const opts = { sourceItem: car };
       if (def.machine && def.machine.cats.includes('smelting')) opts.recipe = 'iron-plate';
+      if (def.belt) opts.beltTurn = normalizeBeltTurn(a.beltTurn);
       if (a.building === 'train') opts.dir = dir;
       const e = addEntity(state, a.building, a.x, a.y, dir, opts);
       if (e) {
@@ -3457,6 +3458,7 @@ export function applyAction(state, playerId, a, events) {
         if (e.ghost || e.x < x1 || e.x > x2 || e.y < y1 || e.y > y2) continue;
         if (['train', 'rail'].includes(e.type)) continue;
         const copy = { type: e.type, dx: e.x - x1, dy: e.y - y1, dir: e.dir };
+        if (BUILDINGS[e.type].belt) copy.beltTurn = normalizeBeltTurn(e.beltTurn);
         if (BUILDINGS[e.type].machine && e.recipe) copy.recipe = e.recipe;
         if (BUILDINGS[e.type].railStop) copy.stationName = e.stationName;
         if (BUILDINGS[e.type].circuitOut) Object.assign(copy, { signal: e.signal, value: e.value, aSignal: e.aSignal, op: e.op, bConst: e.bConst, outSignal: e.outSignal, cmp: e.cmp, outValue: e.outValue });
@@ -3486,6 +3488,7 @@ export function applyAction(state, playerId, a, events) {
         const dx = Math.floor(Number(be.dx)), dy = Math.floor(Number(be.dy));
         if (!(dx >= 0 && dy >= 0 && dx < w && dy < h)) continue;
         const copy = { type: be.type, dx, dy, dir: ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4 };
+        if (BUILDINGS[be.type].belt) copy.beltTurn = normalizeBeltTurn(be.beltTurn);
         if (BUILDINGS[be.type].machine && be.recipe && RECIPES[be.recipe]) copy.recipe = be.recipe;
         if (BUILDINGS[be.type].railStop) copy.stationName = String(be.stationName || '').slice(0, 24);
         if (BUILDINGS[be.type].circuitOut) {
@@ -3538,6 +3541,7 @@ export function applyAction(state, playerId, a, events) {
         if (entityAt(state, x, y)) continue;
         if (!canPlaceType(state, be.type, x, y, be.dir).ok) continue;
         const opts = { ghost: !a.instant };
+        if (BUILDINGS[be.type].belt) opts.beltTurn = normalizeBeltTurn(be.beltTurn);
         if (be.recipe) opts.recipe = be.recipe;
         if (be.stationName) opts.stationName = be.stationName;
         for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
@@ -3612,6 +3616,7 @@ export function applyAction(state, playerId, a, events) {
         const x = start.x + be.dx, y = start.y + be.dy;
         if (!inMap(x, y) || entityAt(state, x, y) || !canPlaceType(state, be.type, x, y, be.dir).ok) continue;
         const opts = { ghost: true };
+        if (BUILDINGS[be.type].belt) opts.beltTurn = normalizeBeltTurn(be.beltTurn);
         for (const k of ['recipe', 'stationName', 'signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
         addEntity(state, be.type, x, y, be.dir, opts);
         placed++;
