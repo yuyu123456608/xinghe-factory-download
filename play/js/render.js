@@ -245,6 +245,9 @@ function hashTile(x, y, s = 0) {
 }
 function lerpColor(a, b, t) { return a; }
 const GROUND_DRAW_TYPES = new Set(['belt', 'underground', 'splitter', 'wall', 'rail', 'lamp', 'combinator', 'tile', 'mine']);
+// 静态建筑分块离屏缓存：外观不随时间/工作状态变化的建筑一次性烘焙到区块画布，每帧只需贴图
+const STATIC_CHUNK_PX = 40;
+const STATIC_DRAW_TYPES = new Set(['chest', 'pole', 'wall', 'ruin', 'station', 'tile']);
 
 export class Renderer {
   constructor(canvas, game) {
@@ -271,6 +274,10 @@ export class Renderer {
     // 实体数组/电线连接缓存：状态结构或实体版本变化时才重建，避免每帧 Object.values 与 O(n²) 电线配对
     this._entsRef = null; this._entsVersion = -1; this._entsList = [];
     this._wiresRef = null; this._wiresVersion = -1; this._wirePairs = [];
+    // 静态建筑分块缓存：chunkKey -> 离屏画布；_staticChunkLists 为每个区块的静态实体列表
+    this.staticChunks = new Map();
+    this._staticChunkLists = new Map();
+    this._staticSigs = new Map();
     // 手机/平板 WebView 显存较紧：限制主画布像素比与地形分块缓存数量，避免长时间游玩后闪退
     this.isMobile = (typeof window !== 'undefined') && (
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
@@ -340,6 +347,7 @@ export class Renderer {
   // 内存压力回调：释放可从可见区域按需重建的离屏缓存，降低 Android WebView 渲染进程被回收的概率
   trimMemory() {
     for (const k of [...this.mapChunks.keys()]) this.dropChunk(k);
+    this._clearStaticChunks();
     if (this._vignette) {
       try { this._vignette.width = 0; this._vignette.height = 0; } catch (e) { /* ignore */ }
       this._vignette = null; this._vignetteKey = '';
@@ -354,7 +362,80 @@ export class Renderer {
     const st = this.game.state;
     if (!st?.map) return;
     for (const k of [...this.mapChunks.keys()]) this.dropChunk(k);
+    this._clearStaticChunks();
+    this._staticSigs.clear();
+    this._staticChunkLists = new Map();
     this.mapBuilt = true;
+  }
+  _clearStaticChunks() {
+    for (const c of this.staticChunks.values()) {
+      try { c.width = 0; c.height = 0; } catch (e) { /* ignore */ }
+    }
+    this.staticChunks.clear();
+  }
+  dropStaticChunk(key) {
+    const c = this.staticChunks.get(key);
+    if (c) { try { c.width = 0; c.height = 0; } catch (e) { /* ignore */ } }
+    this.staticChunks.delete(key);
+  }
+  maxStaticChunks() {
+    if (this.lowQuality) return this.isMobile ? 4 : 8;
+    return this.isMobile ? 8 : 16;
+  }
+  _isStaticChunkEntity(e) {
+    if (!e || e.ghost) return false;
+    const def = BUILDINGS[e.type];
+    if (!def || !STATIC_DRAW_TYPES.has(def.draw)) return false;
+    if (def.draw === 'wall' && def.gate) return false; // 大门开关状态会变化，留在动态层
+    return true;
+  }
+  // 只在实体版本变化时重建静态建筑分区；只有内容/位置/朝向/血量变化的区块才丢弃离屏缓存
+  _syncStaticChunks(ents) {
+    const cur = new Map();
+    const fnv = s => { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; };
+    for (const e of ents) {
+      if (!this._isStaticChunkEntity(e)) continue;
+      const key = this.chunkKey(e.x, e.y);
+      let rec = cur.get(key);
+      if (!rec) { rec = { list: [], hash: 2166136261 >>> 0 }; cur.set(key, rec); }
+      rec.list.push(e);
+      const wallHp = BUILDINGS[e.type]?.draw === 'wall' ? (Number(e.hp) || 0) : 0;
+      const h = fnv(e.id + '|' + e.type + '|' + (Number(e.dir) || 0) + '|' + wallHp);
+      rec.hash = (Math.imul(rec.hash ^ h, 16777619) >>> 0);
+    }
+    for (const [key, rec] of cur) {
+      if (this._staticSigs.get(key) !== rec.hash) {
+        this.dropStaticChunk(key);
+        this._staticSigs.set(key, rec.hash);
+      }
+    }
+    for (const key of [...this._staticSigs.keys()]) {
+      if (!cur.has(key)) { this._staticSigs.delete(key); this.dropStaticChunk(key); }
+    }
+    const lists = new Map();
+    for (const [key, rec] of cur) lists.set(key, rec.list);
+    this._staticChunkLists = lists;
+  }
+  getStaticChunk(cx, cy) {
+    const key = cx + ',' + cy;
+    const list = this._staticChunkLists.get(key);
+    if (!list || !list.length) return null;
+    let c = this.staticChunks.get(key);
+    if (c) { this.staticChunks.delete(key); this.staticChunks.set(key, c); return c; }
+    const size = CHUNK_TILES * STATIC_CHUNK_PX;
+    c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const sctx = c.getContext('2d');
+    sctx.scale(STATIC_CHUNK_PX, STATIC_CHUNK_PX);
+    sctx.translate(-cx * CHUNK_TILES, -cy * CHUNK_TILES);
+    const o = { g: this.game, st: this.game.state, now: 0, dt: 0, snapAge: 0, lowQuality: true, visible: () => true };
+    for (const e of list) this.drawEntity(sctx, e, o);
+    this.staticChunks.set(key, c);
+    while (this.staticChunks.size > this.maxStaticChunks()) {
+      const oldest = this.staticChunks.keys().next().value;
+      this.dropStaticChunk(oldest);
+    }
+    return c;
   }
   chunkKey(x, y) { return Math.floor(x / CHUNK_TILES) + ',' + Math.floor(y / CHUNK_TILES); }
   getChunk(cx, cy) {
@@ -652,6 +733,7 @@ export class Renderer {
     if (this._entsRef !== entObj || this._entsVersion !== ver) {
       this._entsRef = entObj; this._entsVersion = ver;
       this._entsList = Object.values(entObj);
+      this._syncStaticChunks(this._entsList);
     }
     const ents = this._entsList;
     const snapAt = Number(g.lastSnapshotTime) || 0;
@@ -667,16 +749,34 @@ export class Renderer {
     // 电路信号线
     if (st.circuits?.length) this.drawCircuitWires(ctx, ents, ctxObj);
 
+    // 静态建筑分块贴图：墙、电线杆、箱子、废墟、车站、地砖等外观不变的建筑一次性烘焙，每帧只贴可见区块
+    if (this._staticChunkLists.size) {
+      const scx0 = Math.max(0, Math.floor((g.camera.x - halfW) / CHUNK_TILES));
+      const scx1 = Math.min(Math.ceil(W / CHUNK_TILES) - 1, Math.floor((g.camera.x + halfW) / CHUNK_TILES));
+      const scy0 = Math.max(0, Math.floor((g.camera.y - halfH) / CHUNK_TILES));
+      const scy1 = Math.min(Math.ceil(H / CHUNK_TILES) - 1, Math.floor((g.camera.y + halfH) / CHUNK_TILES));
+      const spx = CHUNK_TILES * STATIC_CHUNK_PX;
+      for (let cy = scy0; cy <= scy1; cy++) for (let cx = scx0; cx <= scx1; cx++) {
+        const sc = this.getStaticChunk(cx, cy);
+        if (!sc) continue;
+        const tx = cx * CHUNK_TILES, ty = cy * CHUNK_TILES;
+        const tw = Math.min(CHUNK_TILES, W - tx), th = Math.min(CHUNK_TILES, H - ty);
+        ctx.drawImage(sc, 0, 0, tw * STATIC_CHUNK_PX, th * STATIC_CHUNK_PX, tx, ty, tw, th);
+      }
+    }
+
     // 普通实体（按类型绘制，先传送带等地面层，再高物体）
     const groundTypes = GROUND_DRAW_TYPES;
     for (const e of ents) {
       if (e.ghost) continue;
+      if (this._isStaticChunkEntity(e)) continue;
       if (groundTypes.has(BUILDINGS[e.type]?.draw) || groundTypes.has(e.type)) continue;
       if (!visible(e.x, e.y, 2.5)) continue;
       this.drawEntity(ctx, e, ctxObj);
     }
     for (const e of ents) {
       if (e.ghost) continue;
+      if (this._isStaticChunkEntity(e)) continue;
       if (!(groundTypes.has(BUILDINGS[e.type]?.draw) || groundTypes.has(e.type))) continue;
       if (e.type === 'rail' || e.type === 'train' || e.type === 'belt') continue;
       if (!visible(e.x, e.y, 2.5)) continue;

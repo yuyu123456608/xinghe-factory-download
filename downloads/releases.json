@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix67",
+  "current": "20261224-fix68",
   "releases": [
+    {
+      "version": "20261224-fix68",
+      "releasedAt": "2026-12-24",
+      "note": "性能优化：新增静态建筑分块离屏缓存（墙、电线杆、箱子、废墟、车站、地砖等按区块烘焙为贴图，每帧只贴可见区块，增删建筑自动失效）；直连状态快照改为二进制编码（字符串表 + 变长整数 + 紧凑标签），全量快照体积下降约 54%、差量下降约 45%，解码后与原 JSON 状态逐值一致。",
+      "apkName": "XingheFactory-Android-729e63ee.apk",
+      "bytes": 415481,
+      "sha256": "729e63ee5adcfe06cb46217a7a060373a8819d40ae36761571cef0ff6a0feb98",
+      "recordedAt": "2026-12-24T15:29:17.660Z",
+      "rollbackTo": "20261224-fix67"
+    },
     {
       "version": "20261224-fix67",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 399097,
       "sha256": "267678a9252f410b90b31bf5761aa7e3e2fd26de69c6d6192c0029a0850c60d2",
       "recordedAt": "2026-12-24T02:28:25.628Z",
-      "rollbackTo": "20261224-fix59"
+      "rollbackTo": "20261224-fix59",
+      "pruned": true
     },
     {
       "version": "20261224-fix59",

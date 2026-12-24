@@ -6585,6 +6585,115 @@ export function createLightSnapshotDiffer() {
   };
 }
 
+// 网络快照二进制编码：字符串表 + 变长整数 + 紧凑对象/数组标签，替代直接发送 JSON 文本。
+// 仅用于状态快照消息（含差量 fields/set/del 与全量 state），解码后得到与 JSON 完全等价的对象。
+const BIN_MAGIC = [0x53, 0x46, 0x42, 0x31]; // "SFB1"
+const _binTE = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+const _binTD = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+const _binDV = new DataView(new ArrayBuffer(8));
+export function isSnapshotBinary(raw) {
+  if (!raw) return false;
+  let u = raw instanceof Uint8Array ? raw : (raw instanceof ArrayBuffer ? new Uint8Array(raw) : (ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : null));
+  if (!u || u.length < 4) return false;
+  return u[0] === BIN_MAGIC[0] && u[1] === BIN_MAGIC[1] && u[2] === BIN_MAGIC[2] && u[3] === BIN_MAGIC[3];
+}
+export function encodeSnapshotBinary(value) {
+  const strings = [], strMap = new Map(), out = [];
+  const strIdx = s => { let i = strMap.get(s); if (i === undefined) { i = strings.length; strings.push(s); strMap.set(s, i); } return i; };
+  const writeVar = n => {
+    n = Math.max(0, Math.floor(Number(n) || 0));
+    while (n >= 0x80) { out.push((n % 128) | 0x80); n = Math.floor(n / 128); }
+    out.push(n);
+  };
+  const writeFloat = v => { _binDV.setFloat64(0, v, true); for (let i = 0; i < 8; i++) out.push(_binDV.getUint8(i)); };
+  const enc = v => {
+    if (v === null || v === undefined) { out.push(0); return; }
+    const t = typeof v;
+    if (t === 'boolean') { out.push(v ? 2 : 1); return; }
+    if (t === 'number') {
+      if (Number.isFinite(v) && Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) {
+        out.push(0x10);
+        writeVar(((v << 1) ^ (v >> 31)) >>> 0);
+      } else if (Number.isFinite(v)) { out.push(0x11); writeFloat(v); }
+      else out.push(0); // NaN/Infinity 在状态里不存在，按 null 处理
+      return;
+    }
+    if (t === 'string') { out.push(0x20); writeVar(strIdx(v)); return; }
+    if (Array.isArray(v)) {
+      out.push(0x40); writeVar(v.length);
+      for (let i = 0; i < v.length; i++) enc(v[i]);
+      return;
+    }
+    if (t === 'object') {
+      if (ArrayBuffer.isView(v) && !(v instanceof DataView)) { // 类型化数组按普通数组编码
+        out.push(0x40); writeVar(v.length);
+        for (let i = 0; i < v.length; i++) enc(v[i]);
+        return;
+      }
+      const keys = Object.keys(v);
+      let count = 0;
+      for (const k of keys) if (v[k] !== undefined && typeof v[k] !== 'function') count++;
+      out.push(0x30); writeVar(count);
+      for (const k of keys) {
+        const val = v[k];
+        if (val === undefined || typeof val === 'function') continue;
+        writeVar(strIdx(k)); enc(val);
+      }
+      return;
+    }
+    out.push(0);
+  };
+  enc(value);
+  const parts = []; let total = 0;
+  const pushBytes = arr => { parts.push(arr); total += arr.length; };
+  pushBytes(new Uint8Array(BIN_MAGIC));
+  const varBytes = n => { const a = []; n = Math.max(0, Math.floor(Number(n) || 0)); while (n >= 0x80) { a.push((n % 128) | 0x80); n = Math.floor(n / 128); } a.push(n); return new Uint8Array(a); };
+  pushBytes(varBytes(strings.length));
+  for (const s of strings) {
+    const b = _binTE ? _binTE.encode(s) : Buffer.from(s, 'utf8');
+    pushBytes(varBytes(b.length)); pushBytes(b);
+  }
+  pushBytes(varBytes(out.length));
+  pushBytes(new Uint8Array(out));
+  const res = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { res.set(p, off); off += p.length; }
+  return res;
+}
+export function decodeSnapshotBinary(raw) {
+  const u = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  if (!isSnapshotBinary(u)) return null;
+  let p = 4;
+  const readVar = () => { let n = 0, mul = 1; while (p < u.length) { const b = u[p++]; n += (b & 0x7f) * mul; if (!(b & 0x80)) break; mul *= 128; } return n; };
+  const strCount = readVar();
+  if (strCount > 1e6) return null;
+  const strings = new Array(strCount);
+  for (let i = 0; i < strCount; i++) {
+    const len = readVar();
+    const slice = u.subarray(p, p + len); p += len;
+    strings[i] = _binTD ? _binTD.decode(slice) : Buffer.from(slice).toString('utf8');
+  }
+  readVar(); // value byte length（解码不需要，仅用于结构校验）
+  const dec = () => {
+    if (p >= u.length) return null;
+    const tag = u[p++];
+    if (tag === 0) return null;
+    if (tag === 1) return false;
+    if (tag === 2) return true;
+    if (tag === 0x10) { const zz = readVar(); return (zz >>> 1) ^ -(zz & 1); }
+    if (tag === 0x11) { for (let i = 0; i < 8; i++) _binDV.setUint8(i, u[p++]); return _binDV.getFloat64(0, true); }
+    if (tag === 0x20) return strings[readVar()];
+    if (tag === 0x40) { const n = readVar(); const a = new Array(n); for (let i = 0; i < n; i++) a[i] = dec(); return a; }
+    if (tag === 0x30) {
+      const n = readVar(); const o = {};
+      for (let i = 0; i < n; i++) { const k = strings[readVar()]; o[k] = dec(); }
+      return o;
+    }
+    return null;
+  };
+  return dec();
+}
+
 // 供测试使用：直接生成一局游戏并放几个玩家
 export function createSoloGame(seed = 1, name = '测试存档', preset = 'standard') {
   const s = createGame(seed, name, preset);

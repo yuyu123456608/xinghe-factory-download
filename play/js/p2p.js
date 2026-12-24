@@ -4,6 +4,7 @@
 import {
   createGame, addPlayer, applyAction, tickGame,
   exportFullState, exportLightState, packLightState, createLightSnapshotDiffer, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
+  encodeSnapshotBinary, decodeSnapshotBinary, isSnapshotBinary,
   ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave, refreshCreativeState
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
@@ -229,10 +230,15 @@ function getClientKey() {
   } catch (e) { return 'ck-' + randToken(12); }
 }
 function parseRaw(raw) {
-  if (raw && typeof raw === 'object' && !(raw instanceof Uint8Array) && !(raw instanceof ArrayBuffer)) return raw;
+  if (raw && typeof raw === 'object' && !(raw instanceof Uint8Array) && !(raw instanceof ArrayBuffer) && !ArrayBuffer.isView(raw)) return raw;
+  // 状态快照二进制帧：以 SFB1 魔数开头，直接解码为与 JSON 等价的对象
+  if (isSnapshotBinary(raw)) {
+    try { return decodeSnapshotBinary(raw); } catch (e) { return null; }
+  }
   let text = raw;
   if (raw instanceof Uint8Array) text = new TextDecoder().decode(raw);
   else if (raw instanceof ArrayBuffer) text = new TextDecoder().decode(new Uint8Array(raw));
+  else if (ArrayBuffer.isView(raw)) text = new TextDecoder().decode(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
   if (typeof text !== 'string') return null;
   try { return JSON.parse(text); } catch (e) { return null; }
 }
@@ -1209,25 +1215,37 @@ export class P2PTransport {
     try { snap = chain.differ.next(room.state, { includeFull: anyNeedKey }); }
     catch (e) { console.warn('[P2P] 差量快照生成失败', e); return; }
     chain.seq = snap.seq;
-    let deltaRaw = null, fullRaw = null, needDelta = false;
-    const getDeltaRaw = () => (deltaRaw == null ? (deltaRaw = JSON.stringify(snap.delta)) : deltaRaw);
+    // 直连快照二进制编码：字符串表复用字段名/物品 ID，数值用变长整数，WebRTC 支持二进制帧直接发送，减少序列化体积与解析耗时
+    let deltaBin = null, fullBin = null, needDelta = false;
+    const getDeltaBin = () => (deltaBin == null ? (deltaBin = encodeSnapshotBinary(snap.delta)) : deltaBin);
+    const sendBinary = (conn, bin, fallbackObj) => {
+      try { conn.send(bin.buffer); return bin.byteLength; }
+      catch (e) {
+        const txt = JSON.stringify(fallbackObj);
+        conn.send(txt);
+        return txt.length;
+      }
+    };
+    let sentDeltaBytes = 0;
     for (const { c, needKey } of targets) {
       if (needKey) {
         if (!snap.full) continue;
         try {
-          fullRaw = fullRaw || JSON.stringify(snap.full);
-          c.conn.send(fullRaw);
+          fullBin = fullBin || encodeSnapshotBinary(snap.full);
+          sendBinary(c.conn, fullBin, snap.full);
           c.forceKey = false; c.syncedSeq = snap.seq; c.snapAt = now2;
         } catch (e) { /* 下次会继续补发 key */ }
       } else {
         needDelta = true;
         try {
-          c.conn.send(getDeltaRaw());
+          const bin = getDeltaBin();
+          sendBinary(c.conn, bin, snap.delta);
+          sentDeltaBytes = bin.byteLength;
           c.syncedSeq = snap.seq; c.snapAt = now2;
         } catch (e) { /* ignore */ }
       }
     }
-    chain.lastBytes = needDelta ? getDeltaRaw().length : (chain.lastBytes || 0);
+    chain.lastBytes = needDelta ? (sentDeltaBytes || getDeltaBin().byteLength) : (chain.lastBytes || 0);
   }
   // 中继快照：全量打包后无状态广播。公共 MQTT 可能丢包/乱序，客户端按 seq 丢弃旧包即可，缺一帧不会导致后续全部失步
   _sendRelaySnapshots(room, now2, clients) {
