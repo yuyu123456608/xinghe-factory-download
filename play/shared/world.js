@@ -1264,7 +1264,8 @@ export function initEntityState(state, e, opts = {}) {
   if (def.chest) e.inv = e.inv || {};
   if (def.logistic === 'requester') e.requests = e.requests || {};
   if (def.machine) {
-    e.recipe = e.recipe ?? (def.machine.cats.includes('smelting') ? 'iron-plate' : null);
+    if (isAutoFurnaceDef(def)) e.recipe = null;
+    else e.recipe = e.recipe ?? null;
     e.progress = e.progress || 0; e.inv = e.inv || {}; e.out = e.out || {}; e.working = false; e.sat = 1;
     if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
   }
@@ -1961,6 +1962,23 @@ export function fluidNetworkTake(state, start, type, amount) {
 }
 
 // ── 容器/机械的输入输出（供机械臂与采矿机使用）────────────────
+// 所有炉子（石炉/钢炉/电炉）不再手动选配方：按投入的原料自动匹配对应熔炼配方
+export function isAutoFurnaceDef(def) {
+  return !!(def?.machine && def.machine.cats.includes('smelting'));
+}
+export function furnaceAutoRecipes(state, def) {
+  if (!isAutoFurnaceDef(def)) return [];
+  const unlocked = state?.unlockedRecipes;
+  return Object.values(RECIPES).filter(r => {
+    if (!r || !r.ingredients?.length || !r.results?.length) return false;
+    if (!(r.machineCats || [r.cat]).some(c => def.machine.cats.includes(c) && c !== 'hand')) return false;
+    if (r.ingredients.some(g => ITEMS[g.item]?.fluid) || r.results.some(g => ITEMS[g.item]?.fluid)) return false;
+    return !unlocked || unlocked.includes(r.id);
+  }).sort((a, b) => a.id.localeCompare(b.id));
+}
+export function furnaceRecipeForItem(state, def, item) {
+  return furnaceAutoRecipes(state, def).find(r => r.ingredients.some(g => g.item === item)) || null;
+}
 export function getMachineRecipe(e) { return e.recipe ? RECIPES[e.recipe] : null; }
 export function machineAcceptsItem(e, item) {
   const def = BUILDINGS[e.type];
@@ -1971,8 +1989,9 @@ export function machineAcceptsItem(e, item) {
   if (def.reactor) return item === 'uranium-fuel-cell';
   if (def.rocketSilo && item === 'satellite') return true;
   if (def.machine) {
-    const r = getMachineRecipe(e);
     if (def.burner && fuelValue(item) > 0 && (e.fuel || 0) < (e.fuelMax || 0) * 0.8) return true;
+    if (isAutoFurnaceDef(def)) return !!furnaceRecipeForItem(null, def, item);
+    const r = getMachineRecipe(e);
     if (r && r.ingredients.some(g => g.item === item)) return true;
     return false;
   }
@@ -2028,7 +2047,7 @@ export function depositItem(state, target, item, n = 1, lane = undefined) {
     return addFuel(target, item, n);
   }
   if (def.machine) {
-    const r = getMachineRecipe(target);
+    const r = isAutoFurnaceDef(def) ? furnaceRecipeForItem(state, def, item) : getMachineRecipe(target);
     if (!r) return 0;
     const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
     if (!ing) return 0;
@@ -2161,7 +2180,7 @@ function destinationAcceptsItem(state, dst, item, lane = undefined) {
     if (fuelValue(item) > 0) return fmax > 0 && (dst.fuel || 0) < fmax * 0.42;
   }
   if (def.machine) {
-    const r = getMachineRecipe(dst);
+    const r = isAutoFurnaceDef(def) ? furnaceRecipeForItem(state, def, item) : getMachineRecipe(dst);
     if (!r) return false;
     const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
     if (!ing) return false;
@@ -2307,6 +2326,10 @@ export function entityWantsPower(state, e) {
   if (def.lamp) return !!e.lit;
   if (def.rocketSilo && e.launching) return true;
   if (def.machine) {
+    if (isAutoFurnaceDef(def)) {
+      if (e.progress > 0) return true;
+      return furnaceAutoRecipes(state, def).some(r => hasCraftIngredients(state, e, r) && canOutputRecipe(state, e, r));
+    }
     if (!e.recipe) return false;
     if (e.progress > 0) return true;
     const r = RECIPES[e.recipe];
@@ -2541,6 +2564,22 @@ function canOutputRecipe(state, e, r) {
   }
   return true;
 }
+// 炉子自动选配方：只从已解锁的熔炼配方中选当前有原料的，按游标轮询避免混放时某种原料长期被饿死
+function chooseFurnaceRecipe(state, e, def) {
+  const list = furnaceAutoRecipes(state, def);
+  if (!list.length) return null;
+  const n = list.length;
+  const start = ((Number.isFinite(e.autoCursor) ? Math.trunc(e.autoCursor) : 0) % n + n) % n;
+  for (let k = 0; k < n; k++) {
+    const idx = (start + k) % n;
+    const r = list[idx];
+    if (hasCraftIngredients(state, e, r) && canOutputRecipe(state, e, r)) {
+      e.autoCursor = (idx + 1) % n;
+      return r;
+    }
+  }
+  return null;
+}
 function produceRecipeResults(state, e, r, events, player, prodBonus = 0) {
   for (const g of r.results) {
     if (g.chance !== undefined && g.chance < 1 && nextRand(state) > g.chance) continue;
@@ -2584,7 +2623,17 @@ function updateMachine(state, e, dt, events, player) {
   if (!m || e.ghost) { e.working = false; return; }
   if (e.launching) { e.working = false; return; }
   if (def.electric && (e.sat ?? 0) <= 0.02) { e.working = false; return; }
-  const r = e.recipe ? RECIPES[e.recipe] : null;
+  const autoFurnace = isAutoFurnaceDef(def);
+  let r = null;
+  if (autoFurnace) {
+    if (e.progress > 0 && e.recipe && RECIPES[e.recipe]) r = RECIPES[e.recipe];
+    else {
+      r = chooseFurnaceRecipe(state, e, def);
+      e.recipe = r ? r.id : null;
+    }
+  } else {
+    r = e.recipe ? RECIPES[e.recipe] : null;
+  }
   if (!r) { e.working = false; return; }
   const mods = getModuleStats(state, e);
   const speedFactor = (def.electric ? (e.sat ?? 1) : 1) * mods.speed;
@@ -3115,7 +3164,6 @@ export function applyAction(state, playerId, a, events) {
       } else if (existing) return;
       if (existing && existing.ghost) removeEntityById(state, existing.id);
       const opts = { sourceItem: car };
-      if (def.machine && def.machine.cats.includes('smelting')) opts.recipe = 'iron-plate';
       if (def.belt) opts.beltTurn = normalizeBeltTurn(a.beltTurn);
       if (a.building === 'train') opts.dir = dir;
       const e = addEntity(state, a.building, a.x, a.y, dir, opts);
@@ -3199,6 +3247,10 @@ export function applyAction(state, playerId, a, events) {
       if (!e || e.ghost) return;
       const def = BUILDINGS[e.type];
       if (!def.machine) return;
+      if (isAutoFurnaceDef(def)) {
+        events.push({ type: 'toast', text: '所有炉子都会按投入的原料自动熔炼，无需选择配方', to: playerId });
+        return;
+      }
       if (a.recipe === null) {
         if (invTotal(e.inv) > 0 || invTotal(e.out) > 0) invGiveItems(state, p, e.inv);
         e.recipe = null; e.inv = {}; e.progress = 0; e.working = false; return;

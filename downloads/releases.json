@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix60",
+  "current": "20261224-fix61",
   "releases": [
+    {
+      "version": "20261224-fix61",
+      "releasedAt": "2026-12-24",
+      "note": "所有炉子（石炉/钢炉/电炉）移除生产配方选择，改为自动熔炼：按投入原料自动匹配对应产物（铁矿石→铁板、铜矿石→铜板、石料×2→石砖、铁板×5→钢板需解锁炼钢），同一座炉子中途换原料或混放不同原料均可分别处理；未解锁炼钢前不接收铁板；燃烧炉仍需燃料、电炉仍需供电；组装机等其他机器保留配方选择；传送带侧向并入等 fix60 改动保持不变。",
+      "apkName": "XingheFactory-Android-5065d6f9.apk",
+      "bytes": 399097,
+      "sha256": "5065d6f9edc84bc16f72686c0d3827dc0ab46efd20829af0c65b472afe82b501",
+      "recordedAt": "2026-12-24T03:22:07.031Z",
+      "rollbackTo": "20261224-fix60"
+    },
     {
       "version": "20261224-fix60",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 394924,
       "sha256": "165c59ba37a960ceef9009a068ca2af2a28a2ff6d70ca923ea4fb33125f4665a",
       "recordedAt": "2026-12-23T18:17:15.804Z",
-      "rollbackTo": "20261224-fix52"
+      "rollbackTo": "20261224-fix52",
+      "pruned": true
     },
     {
       "version": "20261224-fix52",

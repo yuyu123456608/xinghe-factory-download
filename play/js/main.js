@@ -9,7 +9,7 @@ import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } f
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
 import { decodeMapPack } from './map-pack.js';
-import { unpackLightState } from '../shared/world.js';
+import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem } from '../shared/world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2108,6 +2108,14 @@ function buildingCanAcceptTransfer(e, item) {
   }
   if (def.rocketSilo && item === 'satellite') return { ok: true, kind: 'item' };
   if (def.machine) {
+    if (isAutoFurnaceDef(def)) {
+      const r = furnaceRecipeForItem(G.state, def, item);
+      if (!r) return { ok: false, msg: '炉子会自动熔炼已解锁的对应原料，不接收这种物品' };
+      const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
+      if (!ing) return { ok: false, msg: '该物品不是可熔炼原料' };
+      if ((e.inv?.[item] || 0) >= ing.count * 10) return { ok: false, msg: '这种原料已经存满（上限为本次配方需求的 10 倍）' };
+      return { ok: true, kind: 'item' };
+    }
     if (!e.recipe) return { ok: false, msg: '请先在检视面板选择生产配方，再存入原料' };
     const r = RECIPES[e.recipe];
     const ing = r?.ingredients?.find(g => g.item === item && !ITEMS[g.item]?.fluid);
@@ -2150,8 +2158,9 @@ function buildingTransferRemaining(ent, item) {
     limit = Math.min(have, Math.max(0, 10 - (ent.inv?.[item] || 0)));
   } else if (def.rocketSilo && item === 'satellite') {
     limit = Math.min(have, Math.max(0, 1 - (ent.inv?.[item] || 0)));
-  } else if (def.machine && ent.recipe) {
-    const ing = RECIPES[ent.recipe]?.ingredients?.find(g => g.item === item && !ITEMS[g.item]?.fluid);
+  } else if (def.machine) {
+    const r = isAutoFurnaceDef(def) ? furnaceRecipeForItem(G.state, def, item) : (ent.recipe ? RECIPES[ent.recipe] : null);
+    const ing = r?.ingredients?.find(g => g.item === item && !ITEMS[g.item]?.fluid);
     if (ing) limit = Math.min(have, Math.max(0, ing.count * 10 - (ent.inv?.[item] || 0)));
   }
   return { ok: true, limit };
@@ -2173,7 +2182,7 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
     slotHTML = `<div class="storage-slot-title">已装入机器人</div><div class="inv-chips"><span class="inv-chip">${itemIconHTML('logistic-robot', 22)}<span>物流机器人</span><b>×${rc.logistic || 0}</b></span><span class="inv-chip">${itemIconHTML('construction-robot', 22)}<span>建设机器人</span><b>×${rc.construction || 0}</b></span></div><div class="muted small">在右下背包里把物流机器人或建设机器人存入这里即可装入。</div>`;
   } else if (def.machine && !def.rocketSilo) {
     const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
-    if (inE.length) slotHTML += `<div class="storage-slot-title">输入原料（随配方消耗）</div>${chipsPlain(inE)}`;
+    if (inE.length) slotHTML += `<div class="storage-slot-title">输入原料（${isAutoFurnaceDef(def) ? '自动熔炼' : '随配方消耗'}）</div>${chipsPlain(inE)}`;
     if (outE.length) slotHTML += `<div class="storage-slot-title">输出成品（可取出）</div>${chipsOut(outE)}`;
     if (!inE.length && !outE.length) slotHTML += '<div class="muted small">暂无物品</div>';
     if (def.burner) {
@@ -2335,6 +2344,12 @@ function buildingOverviewStatus(e, def, st) {
   }
   if (def.machine) {
     if (e.working) return `${dot('on')}运行中`;
+    if (isAutoFurnaceDef(def)) {
+      if (def.burner && (e.fuel || 0) <= 0.01) return `${dot('warn')}缺少燃料`;
+      if (def.electric && (e.sat ?? 1) <= 0.05) return `${dot('warn')}未通电`;
+      if (!e.recipe) return '等待原料';
+      return `${dot('')}待机`;
+    }
     if (!e.recipe) return '未选择配方';
     if (def.burner && (e.fuel || 0) <= 0.01) return `${dot('warn')}缺少燃料`;
     if (def.electric && (e.sat ?? 1) <= 0.05) return `${dot('warn')}未通电`;
@@ -2432,12 +2447,14 @@ function renderInspector() {
   }
   // 机器类
   if (def.machine) {
-    html += `<div class="insp-section insp-machine">${recipeSelectHTML(e, def)}`;
-    if (e.recipe) {
+    const autoFurnace = isAutoFurnaceDef(def);
+    html += `<div class="insp-section insp-machine">${autoFurnace ? '' : recipeSelectHTML(e, def)}`;
+    if (e.recipe && (!autoFurnace || (e.progress || 0) > 0)) {
       const r = RECIPES[e.recipe];
       const pct = Math.min(100, (e.progress || 0) / r.time * 100);
       html += `<div class="insp-row"><span>进度</span><b>${pct.toFixed(0)}% · 速度 ×${(def.machine.speed * (def.electric ? (e.sat ?? 1) : 1)).toFixed(2)}</b></div>${progressHTML(pct, def.electric ? 'blue' : '')}`;
-    } else html += `<div class="muted small">选择一个配方后，机械臂才能往机器里送入对应原料。</div>`;
+    } else if (autoFurnace) html += `<div class="muted small">自动熔炼：直接送入原料，炉子会按投入自动产出对应成品，混放不同原料也能分别处理。</div>`;
+    else html += `<div class="muted small">选择一个配方后，机械臂才能往机器里送入对应原料。</div>`;
     if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
     if (def.fluid) html += fluidHTML(e);
     if (e.rocketSilo) html += `<div class="insp-row"><span>火箭部件</span><b>${e.parts || 0} / 100</b></div>${progressHTML((e.parts || 0) / 100 * 100)}<div class="insp-row"><span>发射井内卫星</span><b>${(e.inv?.satellite || 0) > 0 ? '已装入（发射后送 1000 个太空科技包）' : '未装入'}</b></div><div class="muted small">制造满 100 个火箭部件后自动发射，完成通关；发射前把卫星放进发射井（可从下方存入或让机械臂送入）。</div>`;
@@ -3880,7 +3897,7 @@ function renderHelpModal(body) {
     <div class="help-card"><h4>自动化核心流程</h4><ul>
       <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子，它会自动吐出矿石；也可以让机械臂直接抓走。</li>
       <li><b>传送带：</b>每条传送带分为上、下两条独立轨道，每轨每格最多 4 件、整格最多 8 件；采矿机和玩家手动投料会自动交替投放到两轨，机械臂固定投放到远离自身的一侧轨道（同向/反向时落在传送带右侧轨道），转弯时内外轨自动对应，地下带进出口保持原轨道。点击分流器可设置输出方向（前方/左侧/右侧，可多选）、优先出口、过滤物品及过滤物品去向。</li>
-      <li><b>熔炼：</b>石炉默认配方是铁板，可在右侧面板改配方。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
+      <li><b>熔炼：</b>所有炉子（石炉、钢炉、电炉）无需也不能手动选择配方，会按投入的原料自动熔炼对应产物：铁矿石→铁板、铜矿石→铜板、石料×2→石砖、铁板×5→钢板（需解锁炼钢）；混放不同原料也会分别处理。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
       <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。向传送带投料时固定落在远离机械臂的一侧轨道；机械臂与传送带同向或反向时，落在传送带自身视角的右侧轨道。</li>
       <li><b>电力：</b>抽水机（紧邻湖水）→ 管道 → 锅炉（烧燃料）→ 管道 → 蒸汽机 → 电线杆覆盖用电建筑。太阳能板白天发电，蓄电池组储电。</li>
       <li><b>研究：</b>研究中心需要通电，机械臂把当前科技需要的科技包送进去。每 5 秒推进 5 秒进度。</li>
