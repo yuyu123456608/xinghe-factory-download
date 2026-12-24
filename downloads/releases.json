@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix59",
+  "current": "20261224-fix60",
   "releases": [
+    {
+      "version": "20261224-fix60",
+      "releasedAt": "2026-12-24",
+      "note": "恢复原版侧向并入：直行传送带保持直行形状不变，左右两侧垂直来料可直接并入靠来料一侧的轨道，两侧可同时各并入一条轨道、互不争轨；迎面撞入、弯道侧面、分流器侧面和地下入口侧面仍不接收并入。手动弯道、放置后不可改形状与蓝图/联机兼容保持不变。",
+      "apkName": "XingheFactory-Android-267678a9.apk",
+      "bytes": 399097,
+      "sha256": "267678a9252f410b90b31bf5761aa7e3e2fd26de69c6d6192c0029a0850c60d2",
+      "recordedAt": "2026-12-24T02:28:25.628Z",
+      "rollbackTo": "20261224-fix59"
+    },
     {
       "version": "20261224-fix59",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 390828,
       "sha256": "84fec80a7d6df3a0da001ecbd445d9af51a38b72aad5e340927fad35c1645521",
       "recordedAt": "2026-12-23T16:29:47.996Z",
-      "rollbackTo": "20261223-fix51"
+      "rollbackTo": "20261223-fix51",
+      "pruned": true
     },
     {
       "version": "20261223-fix51",

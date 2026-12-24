@@ -6,7 +6,7 @@ import {
 import {
   EQUIPMENT, EQUIPMENT_IDS, ARMOR_GRID, VEHICLE_GRID, ensureEquipGrid, equipFindSpot, equipAdd, equipRemove, equipmentStats
 } from './equipment.js';
-import { normalizeBeltTurn, beltExitDir } from './belt-path.js';
+import { normalizeBeltTurn, beltExitDir, BELT_LANE_OFFSET } from './belt-path.js';
 
 const W = WORLD_W, H = WORLD_H;
 const MAP_SCALE = W / 192; // 地图由 192×192 扩展到更大尺寸时，外围资源/虫巢/遗址半径按比例外扩
@@ -1453,6 +1453,30 @@ function insertBeltLane(b, item, n, lane, p = 0) {
   b.items.unshift({ it: item, n, p, l });
   return true;
 }
+// 侧向并入时按源轨道在共享边上的实际横向位置插入目标轨道中段，避免物品瞬移到目标格入口
+function laneSpaceAt(b, lane, p) {
+  for (let i = 0; i < b.items.length; i++) {
+    const it = b.items[i];
+    if (laneOf(it) === lane && Math.abs(it.p - p) < LANE_SPACING - 1e-6) return false;
+  }
+  return true;
+}
+function insertBeltLaneAt(b, item, n, lane, p) {
+  const l = lane === 1 ? 1 : 0;
+  if (!laneSpaceAt(b, l, p)) return false;
+  b.items.unshift({ it: item, n, p, l });
+  return true;
+}
+function sideLoadEntryP(targetDir, enterDir, sourceLane) {
+  const td = ((Math.round(Number(targetDir) || 0) % 4) + 4) % 4;
+  const ed = ((Math.round(Number(enterDir) || 0) % 4) + 4) % 4;
+  const off = sourceLane === 1 ? BELT_LANE_OFFSET : -BELT_LANE_OFFSET;
+  const fd = DIRS[ed], ft = DIRS[td], rd = DIRS[(ed + 1) % 4];
+  const wx = -fd.dx * 0.5 + rd.dx * off;
+  const wy = -fd.dy * 0.5 + rd.dy * off;
+  const lx = wx * ft.dx + wy * ft.dy;
+  return Math.max(0.125, Math.min(0.875, 0.5 + lx));
+}
 export function beltInsert(b, item, n = 1, p = 0, lane) {
   if (!b || !b.items) return 0;
   let l;
@@ -1475,14 +1499,24 @@ function targetOfBelt(e) {
   const d = DIRS[outDir];
   return { x: e.x + d.dx, y: e.y + d.dy, dir: outDir };
 }
-// 上游物品只能从本格入口边进入：目标朝向必须与来料行进方向一致，不允许自动拐弯
+// 传送带交接规则：
+// - 主入口：来料方向与目标朝向一致，保持原轨道进入；
+// - 侧向并入（仅直行传送带）：从左/右侧垂直汇入，固定并入对应一侧轨道，不改变目标直行形状；
+// - 迎面/背面撞入（来料方向与目标朝向相反）、弯道/分流器/地下入口的侧向一律不接收。
+// 返回 { next, forceLane }，forceLane 为 null 表示保持来源轨道。
 function canAcceptFromBelt(state, type, tx, ty, item, enterDir) {
   if (!inMap(tx, ty)) return null;
   const next = entityAt(state, tx, ty);
-  if (next && !next.ghost && (BUILDINGS[next.type].belt || BUILDINGS[next.type].underground || BUILDINGS[next.type].splitter)) {
-    if (BUILDINGS[next.type].underground && next.role !== 'entry') return null; // 出口不能从后面进料
-    if (enterDir !== undefined && beltEntityDir(next) !== (((Math.round(Number(enterDir) || 0) % 4) + 4) % 4)) return null;
-    return next;
+  if (!next || next.ghost || !(BUILDINGS[next.type].belt || BUILDINGS[next.type].underground || BUILDINGS[next.type].splitter)) return null;
+  if (BUILDINGS[next.type].underground && next.role !== 'entry') return null; // 出口不能从后面进料
+  const tdir = beltEntityDir(next);
+  if (enterDir === undefined) return { next, forceLane: null };
+  const d = ((Math.round(Number(enterDir) || 0) % 4) + 4) % 4;
+  if (d === tdir) return { next, forceLane: null };
+  // 只有普通直行传送带可以从左右两侧并入：目标保持直行，物品并入靠来料一侧的轨道
+  if (next.type === 'belt' && normalizeBeltTurn(next.beltTurn) === 0) {
+    if (d === (tdir + 1) % 4) return { next, forceLane: 0 };
+    if (d === (tdir + 3) % 4) return { next, forceLane: 1 };
   }
   return null;
 }
@@ -1549,10 +1583,15 @@ function tryPushBelt(state, b, item, n, lane) {
     targets = [t];
   }
   for (const t of targets) {
-    const next = canAcceptFromBelt(state, b.type, t.x, t.y, item.it, t.dir);
-    if (!next) continue;
-    // 传送带轨道身份跟随行进方向固定：左轨始终左轨、右轨始终右轨，弯道不再自动换轨
-    if (!insertBeltLane(next, item.it, n, l)) continue;
+    const entry = canAcceptFromBelt(state, b.type, t.x, t.y, item.it, t.dir);
+    if (!entry) continue;
+    // 主入口轨道身份跟随行进方向固定（左轨始终左轨、右轨始终右轨）；侧向并入固定落到靠来料一侧的轨道，并从共享边实际并入位置插入
+    const sideLoad = entry.forceLane === 0 || entry.forceLane === 1;
+    const destLane = sideLoad ? entry.forceLane : l;
+    const inserted = sideLoad
+      ? insertBeltLaneAt(entry.next, item.it, n, destLane, sideLoadEntryP(beltEntityDir(entry.next), t.dir, l))
+      : insertBeltLane(entry.next, item.it, n, destLane);
+    if (!inserted) continue;
     if (def.splitter) b.rr = ((Math.floor(Number(b.rr) || 0) + 1) % 12);
     return true;
   }
