@@ -220,7 +220,15 @@ function handleMessage(msg) {
       if (msg.toast && msg.text) toast(msg.text, 'warn');
       break;
     }
-    case 'state': onSnapshot(msg.state); break;
+    case 'state': {
+      if (msg.delta) { applySnapshotDelta(msg); break; }
+      if (msg.seq != null && Number.isFinite(Number(msg.seq))) {
+        if (G._stateSeq != null && Number(msg.seq) <= G._stateSeq) break;
+        G._stateSeq = Number(msg.seq);
+      }
+      onSnapshot(msg.state);
+      break;
+    }
     case 'map-chunk': applyMapChunk(msg); break;
     case 'move-remote': {
       const p = G.state?.players?.[msg.id];
@@ -322,6 +330,9 @@ function onJoined(msg) {
   G.joined = true; G.roomReqAt = 0; G.trackerHidden = false; G._trackerSig = ''; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
   G.moveSeq = 0; G._wasMoving = false; G.lastMoveSend = 0;
   G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
+  G._stateSeq = null; G._lastResyncReq = 0;
+  if (G._stateSyncTimer) { clearTimeout(G._stateSyncTimer); G._stateSyncTimer = null; }
+  G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   G.state = msg.state;
   rebuildTileMap();
   {
@@ -365,16 +376,58 @@ function onJoined(msg) {
   }
   if (G.state?.creative) toast('创造模式：无限物品、免费建造、全部科技已解锁、角色无敌', 'good');
   playSound('click');
+  if (!G.host && G.p2p) requestStateResync();
+}
+function requestStateResync() {
+  if (G.host || !G.joined || !G.p2p) return;
+  const now = performance.now();
+  if (G._lastResyncReq && now - G._lastResyncReq < 600) return;
+  G._lastResyncReq = now;
+  wsSend({ t: 'state-resync' });
+}
+function ensureStateSyncSoon() {
+  if (G._stateSyncTimer || G.host || !G.p2p) return;
+  G._stateSyncTimer = setTimeout(() => {
+    G._stateSyncTimer = null;
+    if (G.joined && !G.host && G.p2p && G._stateSeq == null) requestStateResync();
+  }, 500);
+}
+function applySnapshotDelta(msg) {
+  if (!G.state) return;
+  const seq = Number(msg.seq);
+  if (!Number.isFinite(seq)) return;
+  if (G._stateSeq == null) { ensureStateSyncSoon(); return; }
+  if (seq <= G._stateSeq) return; // 乱序/重复旧快照
+  if (msg.base !== G._stateSeq) { G._stateSeq = null; ensureStateSyncSoon(); return; }
+  const ents = G.state.entities || (G.state.entities = {});
+  let structureChanged = false;
+  const set = msg.set || {};
+  let hasSet = false;
+  for (const id in set) {
+    if (!hasSet) { hasSet = true; structureChanged = true; unpackLightState({ entities: set }); }
+    if (!Object.prototype.hasOwnProperty.call(ents, id)) structureChanged = true;
+    ents[id] = set[id];
+  }
+  for (const id of msg.del || []) {
+    if (Object.prototype.hasOwnProperty.call(ents, id)) { delete ents[id]; structureChanged = true; }
+  }
+  if (structureChanged) G._entitiesVersion = (G._entitiesVersion || 0) + 1;
+  G._stateSeq = seq;
+  applySnapshotPatch(msg.fields || {}, structureChanged);
 }
 function onSnapshot(s) {
-  if (!G.state) return;
+  if (!G.state || !s) return;
   unpackLightState(s);
+  applySnapshotPatch(s, true);
+}
+function applySnapshotPatch(patch, structureDirty = false) {
   const map = G.state.map;
   const fog = G.state.fog;
-  G.state = Object.assign({}, G.state, s);
+  G.state = Object.assign({}, G.state, patch);
   G.state.map = map;
-  G.state.fog = fog; // 迷雾只在 joined 时全量下发，之后靠 fog 增量事件更新
-  if (!fog && Array.isArray(s.fog)) G.state.fog = s.fog;
+  if (fog) G.state.fog = fog; // 迷雾只在 joined 时全量下发，之后靠 fog 增量事件更新
+  else if (Array.isArray(patch.fog)) G.state.fog = patch.fog;
+  if (structureDirty) G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   rebuildTileMap();
   const p = localPlayer();
   if (p) {
@@ -555,6 +608,8 @@ function returnToLobby() {
   G.renderer?.resetSmoothing?.();
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = '';
+  G._stateSeq = null; G._lastResyncReq = 0; G._entitiesVersion = (G._entitiesVersion || 0) + 1;
+  if (G._stateSyncTimer) { clearTimeout(G._stateSyncTimer); G._stateSyncTimer = null; }
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false;
   $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
   $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden'); $('inspector').classList.remove('storage-ui');
@@ -1316,30 +1371,31 @@ function isTileExplored(x, y) {
 }
 function updateTooltip() {
   const tip = $('tooltip');
-  if (!G.joined || G.modal || !G.state || G.pointerOverUi) { tip.classList.add('hidden'); return; }
-  if (G.hover && !G.selected && !isTileExplored(G.hover.x, G.hover.y)) { tip.classList.add('hidden'); return; }
+  const hide = () => { if (!tip.classList.contains('hidden')) tip.classList.add('hidden'); };
+  if (!G.joined || G.modal || !G.state || G.pointerOverUi) { hide(); return; }
+  if (G.hover && !G.selected && !isTileExplored(G.hover.x, G.hover.y)) { hide(); return; }
+  let html = '';
   if (G.hover && G.selected?.kind === 'item') {
     const chk = G.renderer.clientCanPlace(G.state, G.selected.building, G.hover.x, G.hover.y, G.tileMap);
     const item = ITEMS[G.selected.item];
-    tip.innerHTML = `<b>${escapeHTML(item?.name)}</b>${chk.ok ? '' : ` · <span style="color:#ff9a8c">${escapeHTML(chk.why)}</span>`}<div class="tt-sub">${escapeHTML(item?.desc || '')}</div>`;
-    tip.classList.remove('hidden');
+    html = `<b>${escapeHTML(item?.name)}</b>${chk.ok ? '' : ` · <span style="color:#ff9a8c">${escapeHTML(chk.why)}</span>`}<div class="tt-sub">${escapeHTML(item?.desc || '')}</div>`;
   } else if (G.hoverEntityId && G.state.entities[G.hoverEntityId]) {
     const e = G.state.entities[G.hoverEntityId];
     const def = BUILDINGS[e.type];
     const desc = describeEntity(e);
-    tip.innerHTML = `<b>${escapeHTML(e.ghost ? '蓝图：' + (ITEMS[def.item]?.name || def.name) : (def.name || '建筑'))}</b>${desc ? `<div class="tt-sub">${escapeHTML(desc)}</div>` : ''}`;
-    tip.classList.remove('hidden');
+    html = `<b>${escapeHTML(e.ghost ? '蓝图：' + (ITEMS[def.item]?.name || def.name) : (def.name || '建筑'))}</b>${desc ? `<div class="tt-sub">${escapeHTML(desc)}</div>` : ''}`;
   } else if (G.hover && terrainAtTile(G.hover.x, G.hover.y) === 4) {
-    tip.innerHTML = `<b>悬崖</b><div class="tt-sub">无法通行，也无法在悬崖上建造</div>`;
-    tip.classList.remove('hidden');
+    html = `<b>悬崖</b><div class="tt-sub">无法通行，也无法在悬崖上建造</div>`;
   } else if (G.hover && G.state.map.ore[G.hover.y * W + G.hover.x] > 0) {
     const ore = G.state.map.ore[G.hover.y * W + G.hover.x], amt = G.state.map.oreAmt[G.hover.y * W + G.hover.x];
     const names = { 1: '铁矿脉', 2: '铜矿脉', 3: '煤田', 4: '石矿', 5: '铀矿', 6: '原油油田', 7: '树木', 8: '鱼群' };
-    tip.innerHTML = `<b>${names[ore]}</b><div class="tt-sub">${ore === 7 ? '左键砍伐获得木材' : ore === 8 ? '水中的鱼群 · 左键捕捞获得 5 条生鱼（可用于制作蜘蛛机甲）' : ore === 6 ? '在油田上建造抽油机' : `储量约 ${amt} · 左键手动采集或放置采矿机`}</div>`;
-    tip.classList.remove('hidden');
-  } else { tip.classList.add('hidden'); return; }
+    html = `<b>${names[ore]}</b><div class="tt-sub">${ore === 7 ? '左键砍伐获得木材' : ore === 8 ? '水中的鱼群 · 左键捕捞获得 5 条生鱼（可用于制作蜘蛛机甲）' : ore === 6 ? '在油田上建造抽油机' : `储量约 ${amt} · 左键手动采集或放置采矿机`}</div>`;
+  } else { hide(); return; }
+  // 悬停期间内容不变时不重写 innerHTML，避免每帧重建 DOM 导致掉帧
+  if (G._tipHtml !== html) { G._tipHtml = html; tip.innerHTML = html; }
+  if (tip.classList.contains('hidden')) tip.classList.remove('hidden');
   const x = Math.min(G.mouse.sx + 18, window.innerWidth - 290), y = Math.min(G.mouse.sy + 20, window.innerHeight - 90);
-  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  if (G._tipX !== x || G._tipY !== y) { G._tipX = x; G._tipY = y; tip.style.left = x + 'px'; tip.style.top = y + 'px'; }
 }
 
 // ── 输入事件 ────────────────────────────────────────────────
@@ -2048,7 +2104,8 @@ function update(dt, now, rawDt) {
       G.localFace = moveAngle;
       p.face = moveAngle;
       if (Math.abs(vx) > Math.abs(vy)) p.dir = vx > 0 ? 0 : 2; else p.dir = vy > 0 ? 1 : 3;
-      if (now - G.lastMoveSend > 0.045) {
+      const moveGap = G.transport?.relayMode ? 0.095 : 0.045;
+      if (now - G.lastMoveSend > moveGap) {
         G.moveSeq++;
         wsSend({ t: 'move', x: +G.localPos.x.toFixed(3), y: +G.localPos.y.toFixed(3), dir: p.dir, face: +moveAngle.toFixed(4), seq: G.moveSeq });
         G.lastMoveSend = now;
@@ -4563,7 +4620,7 @@ if (new URLSearchParams(location.search).has('test')) {
   window.__sfTest = {
     get state() { return G.state; }, get localPos() { return G.localPos; }, get localFace() { return G.localFace; },
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
-    get p2p() { return G.p2p; }, get host() { return G.host; }, get role() { return G.transport?.role || ''; },
+    get p2p() { return G.p2p; }, get host() { return G.host; }, get stateSeq() { return G._stateSeq; }, get role() { return G.transport?.role || ''; },
     get mapProgress() { return G.mapSyncProgress; }, get renderer() { return G.renderer; },
     get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, get inputState() { return { buildDir: G.buildDir, buildTurn: G.buildTurn, buildSplitterOutputs: G.buildSplitterOutputs, bpFlipH: G.bpFlipH, bpFlipV: G.bpFlipV, pickupHeld: G.pickupHeld, shooting: G.shooting, modal: G.modal, mode: G.mode, wireColor: G.wireColor }; }, act: a => action(a), inspect: id => selectInspector(id),
     debugVehicle() {

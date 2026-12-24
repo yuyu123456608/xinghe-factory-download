@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix66",
+  "current": "20261224-fix67",
   "releases": [
+    {
+      "version": "20261224-fix67",
+      "releasedAt": "2026-12-24",
+      "note": "联机低延迟改造：直连改为差量快照（只发变化的实体字段，单帧从数百 KB 降到约 1 KB 级），中继改为无状态全量快照按需压缩与带宽自适应限速，优先 WebRTC 直连并对中继握手做补发重试，新增丢失重同步；同步优化传送带贴图缓存、实体列表/电线/夜间灯光视锥裁剪与提示浮层 DOM 更新，降低大型工厂联机时的延迟与掉帧。",
+      "apkName": "XingheFactory-Android-31fdb04a.apk",
+      "bytes": 411385,
+      "sha256": "31fdb04acaf7a20822074d53285b509a89f626deb4b2ce0da99730272f6958ea",
+      "recordedAt": "2026-12-24T14:45:18.115Z",
+      "rollbackTo": "20261224-fix66"
+    },
     {
       "version": "20261224-fix66",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 395001,
       "sha256": "dec8844d590630f86371c2020a47614d0e216152ac9538e5222dc9167103658d",
       "recordedAt": "2026-12-24T01:27:52.549Z",
-      "rollbackTo": "20261224-fix58"
+      "rollbackTo": "20261224-fix58",
+      "pruned": true
     },
     {
       "version": "20261224-fix58",

@@ -6533,6 +6533,58 @@ export function unpackLightState(state) {
   return state;
 }
 
+// 网络快照差量器：每个快照只输出发生变化的顶层字段与实体，附带删除列表与序号；
+// 首次或客户端主动请求全量时额外生成完整 key 快照。大幅降低大型工厂的带宽、序列化与解析卡顿。
+export function createLightSnapshotDiffer() {
+  let seq = 0;
+  let prevFieldStrings = new Map();
+  let prevEntStrings = new Map();
+  return {
+    get seq() { return seq; },
+    reset() { seq = 0; prevFieldStrings = new Map(); prevEntStrings = new Map(); },
+    next(state, opts = {}) {
+      const includeFull = !!opts.includeFull;
+      seq++;
+      const light = exportLightState(state);
+      const ents = light.entities || {};
+      const entSet = {};
+      const entAll = includeFull ? {} : null;
+      const curEntStrings = new Map();
+      for (const id in ents) {
+        const e = ents[id];
+        let pe = e;
+        const def = e && BUILDINGS[e.type];
+        if (def && (def.belt || def.underground || def.splitter) && Array.isArray(e.items) && e.items.length) {
+          pe = { ...e, itemsP: packBeltItemsString(e.items) };
+          delete pe.items;
+        }
+        const str = JSON.stringify(pe);
+        curEntStrings.set(id, str);
+        if (!prevEntStrings.has(id) || prevEntStrings.get(id) !== str) entSet[id] = pe;
+        if (entAll) entAll[id] = pe;
+      }
+      const del = [];
+      for (const id of prevEntStrings.keys()) if (!curEntStrings.has(id)) del.push(id);
+      const fields = {};
+      const fieldStrings = new Map();
+      const allFields = includeFull ? {} : null;
+      for (const k in light) {
+        if (k === 'entities') continue;
+        const v = light[k];
+        const str = JSON.stringify(v);
+        fieldStrings.set(k, str);
+        if (!prevFieldStrings.has(k) || prevFieldStrings.get(k) !== str) fields[k] = v;
+        if (allFields) allFields[k] = v;
+      }
+      prevEntStrings = curEntStrings;
+      prevFieldStrings = fieldStrings;
+      const delta = { t: 'state', seq, base: seq - 1, delta: true, fields, set: entSet, del };
+      const full = includeFull ? { t: 'state', seq, key: true, state: { ...allFields, entities: entAll } } : null;
+      return { seq, delta, full };
+    }
+  };
+}
+
 // 供测试使用：直接生成一局游戏并放几个玩家
 export function createSoloGame(seed = 1, name = '测试存档', preset = 'standard') {
   const s = createGame(seed, name, preset);

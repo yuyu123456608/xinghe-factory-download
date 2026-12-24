@@ -192,9 +192,9 @@ function drawBeltCurveLocal(g, itemId, turn, phase) {
   }
 }
 
-// 传送带底座贴图缓存：把双轨底座、流动箭头和护栏按 12 个动画相位预渲染，满带时每格只画一张图
+// 传送带底座贴图缓存：把双轨底座、流动箭头和护栏按 8 个动画相位预渲染，满带时每格只画一张图
 const _beltTileSpriteCache = new Map();
-const BELT_PHASES = 12;
+const BELT_PHASES = 8;
 function beltTileSprite(itemId, phase) {
   const key = itemId + '|' + phase;
   if (_beltTileSpriteCache.has(key)) return _beltTileSpriteCache.get(key);
@@ -210,7 +210,8 @@ function beltTileSprite(itemId, phase) {
 
 // 屏幕像素级传送带底座缓存：按“物品|朝向|动画相位|设备像素尺寸”预渲染，满带时按 1:1 贴图直接落屏，不再旋转缩放
 const _beltPixelSpriteCache = new Map();
-const BELT_PIXEL_CACHE_MAX = 192;
+// 8 相位 × 4 朝向 × 4 弯道形态 × 3 档传送带 ≈ 384 张，上限 512 可容纳整套组合，避免大型工厂下反复淘汰重建贴图
+const BELT_PIXEL_CACHE_MAX = 512;
 function beltPixelSprite(itemId, dir, turn, phase, size) {
   const key = itemId + '|' + dir + '|' + turn + '|' + phase + '|' + size;
   const hit = _beltPixelSpriteCache.get(key);
@@ -243,6 +244,7 @@ function hashTile(x, y, s = 0) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 function lerpColor(a, b, t) { return a; }
+const GROUND_DRAW_TYPES = new Set(['belt', 'underground', 'splitter', 'wall', 'rail', 'lamp', 'combinator', 'tile', 'mine']);
 
 export class Renderer {
   constructor(canvas, game) {
@@ -266,6 +268,9 @@ export class Renderer {
     this._beltItemShadow = [];
     this._beltItemHi = [];
     this._beltItemText = [];
+    // 实体数组/电线连接缓存：状态结构或实体版本变化时才重建，避免每帧 Object.values 与 O(n²) 电线配对
+    this._entsRef = null; this._entsVersion = -1; this._entsList = [];
+    this._wiresRef = null; this._wiresVersion = -1; this._wirePairs = [];
     // 手机/平板 WebView 显存较紧：限制主画布像素比与地形分块缓存数量，避免长时间游玩后闪退
     this.isMobile = (typeof window !== 'undefined') && (
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
@@ -642,9 +647,15 @@ export class Renderer {
     if (g.selected || g.mode !== 'normal') this.drawGrid(ctx, minX, maxX, minY, maxY);
 
     // 实体列表
-    const ents = Object.values(st.entities || {});
+    const entObj = st.entities || {};
+    const ver = Number(g._entitiesVersion) || 0;
+    if (this._entsRef !== entObj || this._entsVersion !== ver) {
+      this._entsRef = entObj; this._entsVersion = ver;
+      this._entsList = Object.values(entObj);
+    }
+    const ents = this._entsList;
     const snapAt = Number(g.lastSnapshotTime) || 0;
-    const snapAge = snapAt > 0 ? Math.max(0, Math.min(0.35, now - snapAt / 1000)) : 0;
+    const snapAge = snapAt > 0 ? Math.max(0, Math.min(0.42, now - snapAt / 1000)) : 0;
     const ctxObj = { g, st, now, dt, snapAge, visible, lowRes: true, lowQuality: lq };
     // 酸液弹落点预警：画在地面层，让玩家能看清落点并提前走开
     for (const s of st.acidShots || []) if (visible(s.tx, s.ty, 1)) this.drawAcidWarning(ctx, s, ctxObj);
@@ -657,7 +668,7 @@ export class Renderer {
     if (st.circuits?.length) this.drawCircuitWires(ctx, ents, ctxObj);
 
     // 普通实体（按类型绘制，先传送带等地面层，再高物体）
-    const groundTypes = new Set(['belt', 'underground', 'splitter', 'wall', 'rail', 'lamp', 'combinator', 'tile', 'mine']);
+    const groundTypes = GROUND_DRAW_TYPES;
     for (const e of ents) {
       if (e.ghost) continue;
       if (groundTypes.has(BUILDINGS[e.type]?.draw) || groundTypes.has(e.type)) continue;
@@ -800,22 +811,45 @@ export class Renderer {
   }
 
   // ── 电线 ────────────────────────────────────────────────
-  drawPowerWires(ctx, ents) {
-    const poles = ents.filter(e => !e.ghost && BUILDINGS[e.type]?.pole);
-    if (poles.length < 2) return;
+  drawPowerWires(ctx, ents, o) {
+    const g = this.game, entObj = g.state?.entities || {};
+    const ver = Number(g._entitiesVersion) || 0;
+    if (this._wiresRef !== entObj || this._wiresVersion !== ver) {
+      const poles = [];
+      for (const e of ents) {
+        if (!e.ghost && BUILDINGS[e.type]?.pole) poles.push(e);
+      }
+      const pairs = [];
+      for (let i = 0; i < poles.length; i++) {
+        const a = poles[i];
+        const wa = BUILDINGS[a.type]?.pole?.wire || 0;
+        if (!wa) continue;
+        const ax = a.x + 0.5, ay = a.y + 0.5;
+        for (let j = i + 1; j < poles.length; j++) {
+          const b = poles[j];
+          const wb = BUILDINGS[b.type]?.pole?.wire || 0;
+          if (!wb) continue;
+          const bx = b.x + 0.5, by = b.y + 0.5;
+          const dx = ax - bx, dy = ay - by;
+          const d = Math.hypot(dx, dy);
+          if (d > Math.min(wa, wb) + 0.5) continue;
+          pairs.push([ax, ay, bx, by, (ax + bx) / 2, (ay + by) / 2 + Math.min(0.45, d * 0.05)]);
+        }
+      }
+      this._wirePairs = pairs;
+      this._wiresRef = entObj;
+      this._wiresVersion = ver;
+    }
+    const pairs = this._wirePairs;
+    if (!pairs || pairs.length < 1) return;
     ctx.save(); ctx.lineCap = 'round';
-    for (let i = 0; i < poles.length; i++) for (let j = i + 1; j < poles.length; j++) {
-      const a = poles[i], b = poles[j];
-      const wa = BUILDINGS[a.type]?.pole?.wire || 0, wb = BUILDINGS[b.type]?.pole?.wire || 0;
-      if (!wa || !wb) continue;
-      const ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5;
-      const d = Math.hypot(ax - bx, ay - by);
-      if (d > Math.min(wa, wb) + 0.5) continue;
-      const mx = (ax + bx) / 2, my = (ay + by) / 2 + Math.min(0.45, d * 0.05);
+    for (let i = 0; i < pairs.length; i++) {
+      const w = pairs[i];
+      if (!o.visible(w[0], w[1], 9) && !o.visible(w[2], w[3], 9)) continue;
       ctx.strokeStyle = 'rgba(8,12,16,.8)'; ctx.lineWidth = 0.055;
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(mx, my, bx, by); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w[0], w[1]); ctx.quadraticCurveTo(w[4], w[5], w[2], w[3]); ctx.stroke();
       ctx.strokeStyle = 'rgba(190,140,86,.7)'; ctx.lineWidth = 0.022;
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(mx, my, bx, by); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w[0], w[1]); ctx.quadraticCurveTo(w[4], w[5], w[2], w[3]); ctx.stroke();
     }
     ctx.restore();
   }
@@ -2270,9 +2304,11 @@ export class Renderer {
         else if (e.type === 'lab' && e.working) { r = 2.3; col = '110,200,255'; }
         else if (e.type === 'rocket-silo') { r = 4.5; col = '255,190,100'; }
         if (!r) continue;
-        const grad = ctx.createRadialGradient(e.x + 0.5, e.y + 0.5, 0.1, e.x + 0.5, e.y + 0.5, r);
-        grad.addColorStop(0, `rgba(${col},${0.32 * (dark / 0.5)})`); grad.addColorStop(1, `rgba(${col},0)`);
-        ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(e.x + 0.5, e.y + 0.5, r, 0, 6.28); ctx.fill();
+        // 只给视野附近的灯源创建径向渐变，避免夜晚密集工厂整图光源每帧全部重建导致掉帧
+        if (!o.visible(e.x + 0.5, e.y + 0.5, r + 1)) continue;
+        const gg = ctx.createRadialGradient(e.x + 0.5, e.y + 0.5, 0.1, e.x + 0.5, e.y + 0.5, r);
+        gg.addColorStop(0, `rgba(${col},${0.32 * (dark / 0.5)})`); gg.addColorStop(1, `rgba(${col},0)`);
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(e.x + 0.5, e.y + 0.5, r, 0, 6.28); ctx.fill();
       }
       // 玩家头灯
       const p = st.players[g.playerId]; const lp = g.localPos || p;

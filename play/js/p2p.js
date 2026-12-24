@@ -3,7 +3,7 @@
 // 对上层 main.js 暴露与 WebSocket 相同的 send / onmessage 接口。
 import {
   createGame, addPlayer, applyAction, tickGame,
-  exportFullState, exportLightState, packLightState, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
+  exportFullState, exportLightState, packLightState, createLightSnapshotDiffer, rebuildTileMap, inMap, terrainAt, dist, isBlockedTerrain,
   ensurePlayerMagazines, movePlayerOrVehicle, migrateLegacySave, refreshCreativeState
 } from '../shared/world.js';
 import { MAP_PRESETS, WORLD_W, WORLD_H } from '../shared/data.js';
@@ -496,10 +496,25 @@ export async function listLocalSaves() {
 
 function hasDuplicateAttempt(room, attemptKey, exceptId) {
   if (!attemptKey) return false;
+  // 同一轮加入请求在多个中继桥/重试中可能重复到达；只拦截来自其他通道（不同 id）的重复请求，同一通道重发要允许补发 joined
+  const seen = room.seenAttempts && room.seenAttempts.get(attemptKey);
+  if (seen && seen.cid !== exceptId) return true;
   for (const [cid, cl] of room.clients.entries()) {
     if (cid !== exceptId && cl && cl.attemptKey === attemptKey) return true;
   }
   return false;
+}
+function markAttemptAccepted(room, attemptKey, cid) {
+  if (!attemptKey) return;
+  if (!room.seenAttempts) room.seenAttempts = new Map();
+  room.seenAttempts.set(attemptKey, { cid: cid || '', at: Date.now() });
+  if (room.seenAttempts.size > 240) {
+    const now = Date.now();
+    for (const [k, v] of room.seenAttempts) {
+      if (room.seenAttempts.size <= 160) break;
+      if (now - (v && v.at || 0) > 30000) room.seenAttempts.delete(k);
+    }
+  }
 }
 function claimPlayer(room, clientId, name, clientKey = '', resume = false) {
   const state = room.state;
@@ -672,6 +687,9 @@ export class P2PTransport {
         if (this.role === 'host') this._hostSaveNow(this.localId);
         else if (this.role === 'client') this._clientSendToHost({ t: 'save-now' });
         return;
+      case 'state-resync':
+        if (this.role === 'client') this._clientSendToHost({ t: 'state-resync' });
+        return;
       case 'leave-room':
         if (this.role === 'host') this._closeRoom('房主已关闭房间', true);
         else if (this.role === 'client') this._leaveClient();
@@ -735,6 +753,8 @@ export class P2PTransport {
         code: genCode(), saveId, state, clients: new Map(), localId,
         pendingEvents: [], tickCount: 0, dirty: true, lastSave: Date.now(),
         lastTickAt: Date.now(), lastSnapshotAt: Date.now(),
+        directChain: { differ: createLightSnapshotDiffer(), seq: 0, lastBytes: 0 },
+        relayChain: { differ: createLightSnapshotDiffer(), seq: 0, lastBytes: 0 },
         timer: null, closed: false, isNew, relayBridges: [], relayTopic: relayTopic(''),
       };
       room.relayTopic = relayTopic(room.code);
@@ -821,9 +841,11 @@ export class P2PTransport {
   }
 
   _relayHostSendRaw(room, env) {
-    if (!room || room.closed || !room.relayBridges || !room.relayBridges.length) return;
+    if (!room || room.closed || !room.relayBridges || !room.relayBridges.length) return false;
     const text = JSON.stringify(env);
-    for (const b of room.relayBridges.slice()) { try { b.publish(text); } catch (e) { /* ignore */ } }
+    let sent = false;
+    for (const b of room.relayBridges.slice()) { try { if (b.publish(text)) sent = true; } catch (e) { /* ignore */ } }
+    return sent;
   }
   async _relayHostSendPayload(room, to, payload) {
     if (!room || room.closed) return;
@@ -836,6 +858,21 @@ export class P2PTransport {
     try { gz = await gzipTextToB64(JSON.stringify(payload)); } catch (e) { gz = null; }
     if (gz) this._relayHostSendRaw(room, { from: 'host', to, gz });
     else this._relayHostSendRaw(room, { from: 'host', to, payload });
+  }
+  async _sendRelayJoined(room, client, resume) {
+    if (!room || room.closed || !room.clients.has(client.id)) return;
+    client.joinedSentAt = Date.now();
+    client.ready = false;
+    try {
+      await this._relayHostSendPayload(room, client.id, {
+        t: 'joined', code: room.code, playerId: client.id, host: false, resume: !!resume,
+        roomName: room.state.name, state: this._joinStatePayload(room.state), saveId: room.saveId
+      });
+    } catch (e) { return; }
+    if (room.closed || !room.clients.has(client.id)) return;
+    // 加入包发送完成前不向该客户端广播快照，避免公共中继在握手阶段被快照流量挤丢 joined
+    client.ready = true;
+    if (!resume) return this._sendMapChunks(room, client, payload => this._relayHostSendPayload(room, client.id, payload), 35);
   }
   _onRelayHostMessage(room, text) {
     if (this.room !== room || room.closed) return;
@@ -850,32 +887,42 @@ export class P2PTransport {
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
       const attemptKey = String(msg.attemptKey || '').slice(0, 140);
       const resume = !!msg.resume;
-      if (hasDuplicateAttempt(room, attemptKey, cid)) return; // 同一轮 WebRTC/中继竞速的第二条通道，忽略即可
+      if (hasDuplicateAttempt(room, attemptKey, cid)) return; // 同一轮 WebRTC/中继竞速的另一条通道，忽略即可
       const p = claimPlayer(room, cid, name, msg.clientKey, resume);
-      client = { id: cid, name, conn: null, relay: true, lastSeen: Date.now(), rtt: 180, snapAt: 0, attemptKey };
+      markAttemptAccepted(room, attemptKey, cid);
+      client = { id: cid, name, conn: null, relay: true, ready: false, lastSeen: Date.now(), rtt: 180, snapAt: Date.now(), attemptKey, joinedAck: false, joinedResendAt: 0, mapResume: resume };
       room.clients.set(cid, client);
       room.dirty = true;
-      this._relayHostSendPayload(room, cid, {
-        t: 'joined', code: room.code, playerId: cid, host: false, resume,
-        roomName: room.state.name, state: this._joinStatePayload(room.state), saveId: room.saveId
-      }).then(() => { if (!resume) return this._sendMapChunks(room, client, payload => this._relayHostSendPayload(room, cid, payload), 35); });
+      this._sendRelayJoined(room, client, resume);
       room.pendingEvents.push({ type: 'toast-all', text: `${p.name} 进入了世界` });
       return;
     }
     if (!client.relay) return;
     client.lastSeen = Date.now();
-    switch (msg.t) {
-      case 'action': this._hostApplyAction(client.id, msg.action); break;
-      case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
-      case 'presence': client.rtt = Math.max(0, Math.min(5000, Number(msg.rtt) || 0)); break;
-      case 'save-now':
-        writeLocalSave(room.state).then(() => {
-          this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档已保存到房主浏览器' });
-        }).catch(() => this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档保存失败' }));
-        break;
-      case 'leave-room': this._dropRelayClient(room, client.id, true); break;
-      case 'ping': this._relayHostSendPayload(room, client.id, { t: 'pong', ts: msg.ts }); break;
-      default: break;
+    if (msg.t !== 'join-room') {
+      client.joinedAck = true;
+      switch (msg.t) {
+        case 'action': this._hostApplyAction(client.id, msg.action); break;
+        case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
+        case 'presence': client.rtt = Math.max(0, Math.min(5000, Number(msg.rtt) || 0)); break;
+        case 'state-resync':
+          if (!client.resyncAt || Date.now() - client.resyncAt > 300) { client.resyncAt = Date.now(); client.snapAt = 0; }
+          break;
+        case 'save-now':
+          writeLocalSave(room.state).then(() => {
+            this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档已保存到房主浏览器' });
+          }).catch(() => this._relayHostSendPayload(room, client.id, { t: 'toast', text: '存档保存失败' }));
+          break;
+        case 'leave-room': this._dropRelayClient(room, client.id, true); break;
+        case 'ping': this._relayHostSendPayload(room, client.id, { t: 'pong', ts: msg.ts }); break;
+        default: break;
+      }
+      return;
+    }
+    // 同一通道重复 join-room：通常是上次 joined 在公共 MQTT 上丢包，客户端没收到回执；未收到客户端任何后续消息前按节流补发加入包
+    if (!client.joinedAck && Date.now() - (client.joinedSentAt || 0) > 2500) {
+      client.joinedResendAt = Date.now();
+      this._sendRelayJoined(room, client, !!msg.resume);
     }
   }
   _dropRelayClient(room, cid, byebye) {
@@ -967,8 +1014,21 @@ export class P2PTransport {
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
       const attemptKey = String(msg.attemptKey || '').slice(0, 140);
       const resume = !!msg.resume;
-      if (hasDuplicateAttempt(room, attemptKey, id)) { try { conn.close(); } catch (e) { /* ignore */ } return; }
+      let duplicate = hasDuplicateAttempt(room, attemptKey, id);
+      if (duplicate) {
+        // 中继通道先受理但客户端还没收到 joined（可能已丢包），此时直连通道到达应优先接管
+        for (const [cid, cl] of room.clients.entries()) {
+          if (cl && cl.relay && cl.attemptKey === attemptKey && !cl.joinedAck) {
+            room.clients.delete(cid);
+            if (room.seenAttempts) room.seenAttempts.delete(attemptKey);
+            duplicate = false;
+            break;
+          }
+        }
+      }
+      if (duplicate) { try { conn.close(); } catch (e) { /* ignore */ } return; }
       const p = claimPlayer(room, id, name, msg.clientKey, resume);
+      markAttemptAccepted(room, attemptKey, id);
       client = { id, name, conn, lastSeen: Date.now(), rtt: 60, snapAt: 0, attemptKey };
       conn._sfClient = client;
       room.clients.set(id, client);
@@ -986,6 +1046,9 @@ export class P2PTransport {
       case 'action': this._hostApplyAction(client.id, msg.action); break;
       case 'move': this._hostMove(client.id, msg.x, msg.y, msg.dir, msg.face, msg.seq); break;
       case 'presence': client.rtt = Math.max(0, Math.min(5000, Number(msg.rtt) || 0)); break;
+      case 'state-resync':
+        if (!client.resyncAt || Date.now() - client.resyncAt > 300) { client.resyncAt = Date.now(); client.forceKey = true; }
+        break;
       case 'save-now':
         writeLocalSave(room.state).then(() => {
           connSend(conn, { t: 'toast', text: '存档已保存到房主浏览器' });
@@ -1098,38 +1161,19 @@ export class P2PTransport {
       const m = { t: 'events', events };
       this._emit(m); this._broadcastRemote(room, m);
     }
-    // 本机 20Hz 快照；远端按网络质量动态降频：直连正常 45ms / 弱网 140ms，中继正常 160ms / 弱网 320ms
+    // 本机 20Hz 全量快照（只供本机渲染，不做网络序列化）
     if (now - (room.lastLocalSnapAt || 0) >= 45) {
       room.lastLocalSnapAt = now;
       this._emit({ t: 'state', state: exportLightState(room.state) });
     }
+    // 直连（WebRTC 可靠有序通道）用差量快照；中继（公共 MQTT 尽力而为、可能丢包）继续用无状态全量快照，丢包也不会失步
     const now2 = Date.now();
-    const due = [];
-    for (const c of room.clients.values()) {
-      const weak = (c.rtt || 0) > 350;
-      const interval = c.relay ? (weak ? 320 : 160) : (weak ? 140 : 45);
-      if (now2 - (c.snapAt || 0) >= interval) due.push(c);
-    }
-    if (due.length) {
-      const m = { t: 'state', state: packLightState(room.state) };
-      let raw = null;
-      for (const c of due) {
-        if (c.relay) {
-          if (!room._relaySnapSentAt || room._relaySnapSentAt !== now2) {
-            this._relayHostSendRaw(room, { from: 'host', payload: m });
-            room._relaySnapSentAt = now2;
-          }
-          c.snapAt = now2;
-          continue;
-        }
-        const buffered = c.conn?.dataChannel?.bufferedAmount || 0;
-        if (buffered > 512 * 1024) continue; // 严重拥塞时丢弃视觉快照，保留动作/移动优先通道
-        try {
-          raw = raw || JSON.stringify(m);
-          c.conn.send(raw);
-          c.snapAt = now2;
-        } catch (e) { /* ignore */ }
-      }
+    const clients = [...room.clients.values()];
+    if (clients.length) {
+      const directClients = clients.filter(c => !c.relay && c.conn);
+      const relayClients = clients.filter(c => c.relay);
+      this._sendSnapshotGroup(room, now2, room.directChain, directClients);
+      this._sendRelaySnapshots(room, now2, relayClients);
     }
     this._noteFuelBackup(room);
     if (room.dirty && room.fastSaveAt && Date.now() >= room.fastSaveAt) {
@@ -1137,13 +1181,94 @@ export class P2PTransport {
       this._saveRoomAsync(room);
     } else if (room.dirty && Date.now() - room.lastSave > 8000) this._saveRoomAsync(room);
   }
+  _snapInterval(c, chain) {
+    const weak = (c.rtt || 0) > 350;
+    const base = c.relay ? (weak ? 320 : 160) : (weak ? 140 : 45);
+    // 按上一份差量大小自适应限速：大型工厂的差量仍然较大时降低频率，防止上行带宽和客户端解析被压满
+    const targetBps = c.relay ? 55000 : 160000;
+    const size = Number(chain?.lastBytes) || 0;
+    return Math.max(base, Math.min(c.relay ? 450 : 180, Math.ceil(size * 1000 / targetBps)));
+  }
+  // 直连差量快照：只发给 WebRTC 客户端。通道可靠有序，丢包由下层重传；拥塞跳过后客户端序号落后会自动补发全量 key
+  _sendSnapshotGroup(room, now2, chain, clients) {
+    if (!chain || !clients.length) return;
+    const prevSeq = chain.seq;
+    const targets = [];
+    let anyNeedKey = false;
+    for (const c of clients) {
+      const buffered = c.conn?.dataChannel?.bufferedAmount || 0;
+      if (buffered > 256 * 1024) continue;
+      const needKey = !!c.forceKey || c.syncedSeq !== prevSeq;
+      if (needKey) anyNeedKey = true;
+      targets.push({ c, needKey });
+    }
+    if (!targets.length) return;
+    const due = targets.some(({ c }) => now2 - (c.snapAt || 0) >= this._snapInterval(c, chain));
+    if (!due && !anyNeedKey) return;
+    let snap;
+    try { snap = chain.differ.next(room.state, { includeFull: anyNeedKey }); }
+    catch (e) { console.warn('[P2P] 差量快照生成失败', e); return; }
+    chain.seq = snap.seq;
+    let deltaRaw = null, fullRaw = null, needDelta = false;
+    const getDeltaRaw = () => (deltaRaw == null ? (deltaRaw = JSON.stringify(snap.delta)) : deltaRaw);
+    for (const { c, needKey } of targets) {
+      if (needKey) {
+        if (!snap.full) continue;
+        try {
+          fullRaw = fullRaw || JSON.stringify(snap.full);
+          c.conn.send(fullRaw);
+          c.forceKey = false; c.syncedSeq = snap.seq; c.snapAt = now2;
+        } catch (e) { /* 下次会继续补发 key */ }
+      } else {
+        needDelta = true;
+        try {
+          c.conn.send(getDeltaRaw());
+          c.syncedSeq = snap.seq; c.snapAt = now2;
+        } catch (e) { /* ignore */ }
+      }
+    }
+    chain.lastBytes = needDelta ? getDeltaRaw().length : (chain.lastBytes || 0);
+  }
+  // 中继快照：全量打包后无状态广播。公共 MQTT 可能丢包/乱序，客户端按 seq 丢弃旧包即可，缺一帧不会导致后续全部失步
+  _sendRelaySnapshots(room, now2, clients) {
+    if (!clients.length) return;
+    const chain = room.relayChain;
+    const dueClients = clients.filter(c => c.ready && now2 - (c.snapAt || 0) >= this._snapInterval(c, chain));
+    if (!dueClients.length) return;
+    if (room._relayGzBusy) return;
+    let msg;
+    try {
+      msg = { t: 'state', seq: ++chain.seq, state: packLightState(room.state) };
+    } catch (e) { console.warn('[P2P] 中继快照生成失败', e); return; }
+    const raw = JSON.stringify(msg);
+    chain.lastBytes = raw.length;
+    for (const c of dueClients) c.snapAt = now2;
+    if (raw.length <= 48 * 1024) {
+      this._relayHostSendRaw(room, { from: 'host', payload: msg });
+      return;
+    }
+    // 大型存档压缩后广播，避免公共中继带宽被整包快照打满；压缩期间跳过新快照即可（下一份仍是独立全量）
+    room._relayGzBusy = true;
+    gzipTextToB64(raw).then(gz => {
+      room._relayGzBusy = false;
+      if (room.closed) return;
+      if (gz) this._relayHostSendRaw(room, { from: 'host', gz });
+      else this._relayHostSendRaw(room, { from: 'host', payload: msg });
+    }).catch(() => {
+      room._relayGzBusy = false;
+      try { this._relayHostSendRaw(room, { from: 'host', payload: msg }); } catch (e) { /* ignore */ }
+    });
+  }
   _closeRoom(reason, notifyLocal) {
     const room = this.room;
     if (!room || room.closed) {
       if (notifyLocal) this._emit({ t: 'room-closed', reason });
       return;
     }
-    this._relayHostSendRaw(room, { from: 'host', payload: { t: 'room-closed', reason } });
+    const relays = (room.relayBridges || []).slice();
+    // 关房通知在公共 MQTT 上也可能丢包：先发一次，再补发两次后关闭桥接，确保客户端能回到大厅
+    const closeMsg = { from: 'host', payload: { t: 'room-closed', reason } };
+    this._relayHostSendRaw(room, closeMsg);
     room.closed = true;
     clearInterval(room.timer);
     room.timer = null;
@@ -1154,7 +1279,12 @@ export class P2PTransport {
       try { c.conn.send(JSON.stringify({ t: 'room-closed', reason })); } catch (e) { /* ignore */ }
       try { c.conn.close(); } catch (e) { /* ignore */ }
     }
-    for (const b of (room.relayBridges || []).slice()) { try { b.close(); } catch (e) { /* ignore */ } }
+    for (const b of relays) {
+      const envText = JSON.stringify(closeMsg);
+      setTimeout(() => { try { b.publish(envText); } catch (e) { /* ignore */ } }, 90);
+      setTimeout(() => { try { b.publish(envText); } catch (e) { /* ignore */ } }, 180);
+      setTimeout(() => { try { b.close(); } catch (e) { /* ignore */ } }, 320);
+    }
     room.relayBridges = [];
     room.clients.clear();
     this._stopClientPresence();
@@ -1240,6 +1370,8 @@ export class P2PTransport {
     if (this.role !== 'connecting') return;
     this._peerDone = true; this._peerFailMsg = message || '';
     this._cancelPeerJoin();
+    // WebRTC 已确定不可用时立即释放中继加入请求，不必等完优先直连的宽限期
+    try { this._relayAttempt?.release?.(); } catch (e) { /* ignore */ }
     if (!this._relayDone && !this._reconnectInfo) this._emit({ t: 'join-progress', text: 'WebRTC 直连失败，正在尝试备用中继线路…', toast: true });
     this._maybeJoinFail();
   }
@@ -1270,7 +1402,7 @@ export class P2PTransport {
     const a = this._relayAttempt; this._relayAttempt = null;
     if (!a) return;
     a.closed = true;
-    clearTimeout(a.timer); clearInterval(a.helloIv);
+    clearTimeout(a.timer); clearTimeout(a.graceTimer); clearInterval(a.helloIv);
     for (const b of a.bridges) { try { b.close(); } catch (e) { /* ignore */ } }
   }
   _resetRelayClient(delayCloseMs = 0) {
@@ -1304,6 +1436,8 @@ export class P2PTransport {
   }
   _handleRelayClientPayload(m) {
     if (!m || typeof m !== 'object' || !this.relayMode) return;
+    // 已经在中继房间内：忽略房主因重复 join-room 补发的 joined，避免重置本地已加载状态
+    if (m.t === 'joined' || m.t === 'joined-gz') return;
     if (m.t === 'pong') {
       if (Number.isFinite(Number(m.ts))) this.rtt = Math.max(0, Date.now() - Number(m.ts));
       this._emit(m);
@@ -1324,12 +1458,12 @@ export class P2PTransport {
     const baseCid = 'r-' + Date.now().toString(36) + '-' + randToken(4);
     const topic = relayTopic(code);
     const bridges = [], entries = [];
-    let closed = false, helloIv = null, chosen = null;
-    const attempt = { token, bridges, closed, timer: null, helloIv: null };
+    let closed = false, helloIv = null, chosen = null, helloReleased = false;
+    const attempt = { token, bridges, closed, timer: null, helloIv: null, graceTimer: null };
     this._relayAttempt = attempt;
     const cleanupAttempt = () => {
       closed = true; attempt.closed = true;
-      clearTimeout(attempt.timer); clearInterval(helloIv);
+      clearTimeout(attempt.timer); clearTimeout(attempt.graceTimer); clearInterval(helloIv);
       for (const b of bridges) { try { b.close(); } catch (e) { /* ignore */ } }
       if (this._relayAttempt === attempt) this._relayAttempt = null;
     };
@@ -1339,12 +1473,26 @@ export class P2PTransport {
       this._onRelayJoinFail(msg);
     };
     const publishHello = () => {
+      if (!helloReleased) return;
       for (const e of entries) {
         const env = JSON.stringify({ from: e.cid, payload: { t: 'join-room', code, name, clientKey, resume: !!resume, attemptKey: `${clientKey || ''}:${this._joinNonce || ''}` } });
         try { e.b.publish(env); } catch (err) { /* ignore */ }
       }
     };
-    attempt.timer = setTimeout(() => finishFail('连接超时：房号错误、房主不在线或网络不可用'), 15000);
+    const releaseHello = () => {
+      if (helloReleased || closed || token !== this._relayToken) return;
+      helloReleased = true;
+      clearTimeout(attempt.graceTimer); attempt.graceTimer = null;
+      if (!entries.length) return;
+      publishHello();
+      if (!helloIv) { helloIv = setInterval(publishHello, 700); attempt.helloIv = helloIv; }
+    };
+    attempt.release = releaseHello;
+    attempt.timer = setTimeout(() => finishFail('连接超时：房号错误、房主不在线或网络不可用'), 24000);
+    // 优先给 WebRTC 直连留出握手时间：直连通常延迟远低于公共 MQTT 中继；
+    // 宽限期后才发布中继加入请求，直连提前失败则立即释放中继，两者兼顾低延迟与连通性。
+    if (this._peerDone) releaseHello();
+    else attempt.graceTimer = setTimeout(() => { if (token === this._relayToken && !closed) releaseHello(); }, 1500);
     const onHostText = (b, bridgeCid) => raw => {
       this._relayEnqueue(async () => {
         if (token !== this._relayToken) return;
@@ -1366,7 +1514,7 @@ export class P2PTransport {
         if (m.t === 'joined') {
           chosen = b;
           closed = true; attempt.closed = true;
-          clearTimeout(attempt.timer); clearInterval(helloIv);
+          clearTimeout(attempt.timer); clearTimeout(attempt.graceTimer); clearInterval(helloIv);
           if (this._relayAttempt === attempt) this._relayAttempt = null;
           for (const other of bridges) if (other !== b) { try { other.close(); } catch (e) { /* ignore */ } }
           this._relayDone = true; this._peerDone = true;
@@ -1400,10 +1548,12 @@ export class P2PTransport {
         if (closed || token !== this._relayToken) { b.close(); return; }
         bridges.push(b);
         entries.push({ b, cid: bridgeCid });
-        publishHello();
-        if (!helloIv) {
-          helloIv = setInterval(publishHello, 700);
-          attempt.helloIv = helloIv;
+        if (helloReleased) {
+          publishHello();
+          if (!helloIv) {
+            helloIv = setInterval(publishHello, 700);
+            attempt.helloIv = helloIv;
+          }
         }
       }).catch(() => {});
     }
@@ -1542,11 +1692,15 @@ export class P2PTransport {
     this._cancelRelayJoin();
     const peer = this.peer;
     const conn = this.conn;
-    if (this._relayBridge) {
-      try { this._relayBridge.publish(JSON.stringify({ from: this._relayCid, payload: { t: 'leave-room' } })); } catch (e) { /* ignore */ }
+    const relayBridge = this._relayBridge, relayCid = this._relayCid;
+    if (relayBridge) {
+      // 公共 MQTT 可能丢包，离开通知连发 3 次再断开，保证房主及时把角色标记离线
+      for (let i = 0; i < 3; i++) setTimeout(() => {
+        try { relayBridge.publish(JSON.stringify({ from: relayCid, payload: { t: 'leave-room' } })); } catch (e) { /* ignore */ }
+      }, i * 60);
     }
     try { if (conn) conn.send(JSON.stringify({ t: 'leave-room' })); } catch (e) { /* ignore */ }
-    this._resetRelayClient(220);
+    this._resetRelayClient(260);
     this.peer = null; this.conn = null;
     this.role = 'lobby'; this.localId = null; this.localCode = null;
     this._peerDone = false; this._relayDone = false;
