@@ -444,6 +444,7 @@ function onRoomClosed(reason) {
 }
 function returnToLobby() {
   setJoinBusy(false); setJoinStatus('');
+  G.renderer?.resetSmoothing?.();
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = '';
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false;

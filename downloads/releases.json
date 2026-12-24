@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix63",
+  "current": "20261224-fix64",
   "releases": [
+    {
+      "version": "20261224-fix64",
+      "releasedAt": "2026-12-24",
+      "note": "工业动画本地平滑与拾取提示清理：机械臂摆臂/收回、传送带物品移动、炉子与其他机器进度条、采矿机进度、地面物品落地和堆叠数量变化改为在两次 20Hz 状态快照之间按帧插值，不再一拍一拍地抽帧（堵带时保持 0.25 的轨道间距不叠压）；地面物品新落地有短促弹出过渡；删除自动与手动拾取时居中弹出的“已拾取 xxx ×N”提示，拾取音效和背包入账保持不变。",
+      "apkName": "XingheFactory-Android-2e95d313.apk",
+      "bytes": 407289,
+      "sha256": "2e95d3137a072c9c0d0f1432509383cc814abf909be27aa801ad2acd07de119e",
+      "recordedAt": "2026-12-24T09:35:43.976Z",
+      "rollbackTo": "20261224-fix63"
+    },
     {
       "version": "20261224-fix63",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 407292,
       "sha256": "a503f9416d8efd420eea83d7e420436abcd110395b8714f3ea1740ef0b0138b7",
       "recordedAt": "2026-12-23T20:28:03.029Z",
-      "rollbackTo": "20261224-fix55"
+      "rollbackTo": "20261224-fix55",
+      "pruned": true
     },
     {
       "version": "20261224-fix55",

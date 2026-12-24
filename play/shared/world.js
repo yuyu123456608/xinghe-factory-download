@@ -2691,6 +2691,7 @@ function produceRecipeResults(state, e, r, events, player, prodBonus = 0) {
 function updateMachine(state, e, dt, events, player) {
   const def = BUILDINGS[e.type];
   const m = def.machine;
+  e.progressRate = 0;
   if (!m || e.ghost) { e.working = false; return; }
   if (e.launching) { e.working = false; return; }
   if (def.electric && (e.sat ?? 0) <= 0.02) { e.working = false; return; }
@@ -2716,7 +2717,9 @@ function updateMachine(state, e, dt, events, player) {
     e.progress = 0.0001;
   }
   if (def.burner && !burnFuel(e, dt)) { e.working = false; return; }
-  e.progress += dt * m.speed * speedFactor;
+  const progressRate = m.speed * speedFactor;
+  e.progress += dt * progressRate;
+  e.progressRate = progressRate;
   e.working = true;
   if (e.progress >= r.time) {
     if (canOutputRecipe(state, e, r)) {
@@ -2962,6 +2965,7 @@ function minerOutputOne(state, e, item) {
 }
 function updateMiner(state, e, dt, events, player) {
   const def = BUILDINGS[e.type];
+  e.progressRate = 0;
   if (!def.miner || e.ghost) return;
   const mods = getModuleStats(state, e);
   const target = minerOreTarget(state, e);
@@ -2979,11 +2983,12 @@ function updateMiner(state, e, dt, events, player) {
   if (def.burner) { if ((e.fuel || 0) <= 0 || !burnFuel(e, dt)) { e.working = false; return; } }
   else {
     if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
-    const power = (e.sat ?? 1) * dt * mods.speed;
-    e.progress += power * def.miner.speed;
+    const rate = (e.sat ?? 1) * mods.speed * def.miner.speed;
+    e.progress += dt * rate;
+    e.progressRate = rate;
     e.working = true;
   }
-  if (def.burner) { e.progress += dt * def.miner.speed * mods.speed; e.working = true; }
+  if (def.burner) { const rate = def.miner.speed * mods.speed; e.progress += dt * rate; e.progressRate = rate; e.working = true; }
   const tm = getTechMods(state);
   const prodChance = (mods.productivity || 0) + (tm.minerProd || 0);
   while (e.progress >= 1) {
@@ -3015,6 +3020,7 @@ function labHasPacks(e, techId) {
   return Object.keys(need).every(sc => (e.inv[sc] || 0) >= need[sc]);
 }
 function updateLabs(state, e, dt, events) {
+  e.progressRate = 0;
   if (e.ghost) return;
   const def = BUILDINGS[e.type];
   if (!def.lab) return;
@@ -3030,7 +3036,9 @@ function updateLabs(state, e, dt, events) {
     for (const sc of Object.keys(tech.unitCost)) invRemove(e.inv, sc, tech.unitCost[sc]);
     e.progress = 0.0001;
   }
-  e.progress += dt * (e.sat ?? 1) * mods.speed * labSpeedMult;
+  const labRate = (e.sat ?? 1) * mods.speed * labSpeedMult;
+  e.progress += dt * labRate;
+  e.progressRate = labRate;
   e.working = true;
   if (e.progress >= cycle) {
     e.progress = 0;
@@ -3255,7 +3263,6 @@ function pickupGroundStack(state, index, p, events, playerId) {
   } else invAdd(p.inv, g.item, n);
   state.groundItems.splice(index, 1);
   events?.push({ type: 'sfx', name: 'insert' });
-  events?.push({ type: 'toast', text: `已拾取 ${ITEMS[g.item]?.name || g.item} ×${n}`, to: playerId });
   return n;
 }
 
@@ -3279,7 +3286,6 @@ function updateGroundItems(state, dt, events) {
       }
       state.groundItems.splice(i, 1);
       events.push({ type: 'sfx', name: 'insert' });
-      events.push({ type: 'toast', text: `已拾取 ${ITEMS[g.item]?.name || g.item} ×${n}`, to: pid });
       break;
     }
   }

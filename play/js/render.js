@@ -44,7 +44,20 @@ function beltItemSprite(itemId) {
 
 // 传送带双轨 UI：每格两条独立轨道（上轨/下轨），双排流动箭头 + 中央隔条 + 两侧金属护栏
 const BELT_ITEM_SIZE = 0.31;
+const BELT_LANE_SPACING = 0.25;
 const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack']);
+// 传送带物品在两次 20Hz 快照之间按带速本地外推；同一轨道保持最小间距，堵带时不会叠在一起
+export function beltVisualP(items, i, move) {
+  if (!(move > 0)) return items[i].p;
+  const it = items[i], lane = it.l === 1 ? 1 : 0;
+  let ahead = 1;
+  for (let j = i + 1; j < items.length; j++) {
+    const nx = items[j];
+    if ((nx.l === 1 ? 1 : 0) !== lane) continue;
+    if (nx.p > it.p + 1e-6) { ahead = Math.max(it.p, Math.min(1, nx.p + move) - BELT_LANE_SPACING); break; }
+  }
+  return Math.max(it.p, Math.min(1, it.p + move, ahead));
+}
 // 预放置方向提示线：灰色细线 + 端点圆点，随建筑朝向旋转
 const GHOST_DIR_LINE_COLOR = 'rgba(176,190,204,.9)';
 function beltAnimPhase(def, now, lowQuality) {
@@ -238,6 +251,10 @@ export class Renderer {
     this.game = game;
     this.mapChunks = new Map(); // key "cx,cy" -> 离屏画布；Map 的插入顺序兼作 LRU
     this.remoteRender = new Map(); // 队友位置平滑：快照到达后在帧间插值，避免 20Hz 一跳一跳
+    this._inserterSmooth = new Map(); // 机械臂摆臂/回收平滑
+    this._groundFx = new Map(); // 地面物品落地/堆叠变化平滑
+    this._groundFxSeeded = false;
+    this._groundFxFrame = 0;
     this.mapBuilt = false;
     this.fogReady = false;
     this.fogCanvas = null;
@@ -257,6 +274,40 @@ export class Renderer {
     this.dpr = Math.min(this.isMobile ? 1.25 : 2, window.devicePixelRatio || 1);
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+  resetSmoothing() {
+    this.remoteRender.clear();
+    this._inserterSmooth.clear();
+    this._groundFx.clear();
+    this._groundFxSeeded = false;
+    this._groundFxFrame = 0;
+  }
+  // 机器进度插值：快照里带 progressRate，在两次快照之间按真实帧时间平滑推进
+  visualProgress(e, o, limit = 1) {
+    const base = Math.max(0, Number(e?.progress) || 0);
+    if (!e?.working) return Math.min(limit, base);
+    const rate = Number(e?.progressRate);
+    const age = Number(o?.snapAge) || 0;
+    const add = Number.isFinite(rate) && rate > 0 ? rate * age : 0;
+    return Math.min(limit, base + add);
+  }
+  // 机械臂摆臂：持物时按 timer 连续外推，放下后平滑收回，不再跟着 20Hz 快照跳格
+  smoothInserter(e, o) {
+    const ins = BUILDINGS[e.type]?.inserter;
+    let s = this._inserterSmooth.get(e.id);
+    if (!s) { s = { k: 0 }; this._inserterSmooth.set(e.id, s); }
+    if (!ins) return s;
+    const dt = Number.isFinite(o?.dt) ? Math.max(0, Math.min(0.05, o.dt)) : 0.016;
+    if (e.held) {
+      const speed = ins.fuel ? 1 : Math.max(0, Math.min(1.5, Number(e.sat ?? 1) || 1));
+      const timer = Math.max(0, Number(e.timer) || 0) + (Number(o?.snapAge) || 0) * speed;
+      const target = Math.max(0, Math.min(1, timer / (ins.cycle || 0.5)));
+      if (target >= s.k) s.k = target;
+      else s.k = Math.max(target, s.k - Math.max(dt * 16, (s.k - target) * Math.min(1, dt * 28)));
+    } else {
+      s.k = Math.max(0, s.k - dt * 7.5);
+    }
+    return s;
   }
   resize() {
     const c = this.canvas;
@@ -592,7 +643,9 @@ export class Renderer {
 
     // 实体列表
     const ents = Object.values(st.entities || {});
-    const ctxObj = { g, st, now, dt, visible, lowRes: true, lowQuality: lq };
+    const snapAt = Number(g.lastSnapshotTime) || 0;
+    const snapAge = snapAt > 0 ? Math.max(0, Math.min(0.35, now - snapAt / 1000)) : 0;
+    const ctxObj = { g, st, now, dt, snapAge, visible, lowRes: true, lowQuality: lq };
     // 酸液弹落点预警：画在地面层，让玩家能看清落点并提前走开
     for (const s of st.acidShots || []) if (visible(s.tx, s.ty, 1)) this.drawAcidWarning(ctx, s, ctxObj);
 
@@ -628,8 +681,28 @@ export class Renderer {
     // 蓝图幽灵
     for (const e of ents) if (e.ghost && visible(e.x, e.y, 1.5)) this.drawGhost(ctx, e.type, e.x + 0.5, e.y + 0.5, e.dir, ctxObj, 0.55, { beltTurn: e.beltTurn, splitterOutputs: e.splitterOutputs });
 
-    // 丢在地上的物品
-    for (const gi of st.groundItems || []) if (gi && visible(gi.x, gi.y, 1.2)) this.drawGroundItem(ctx, gi, ctxObj);
+    // 丢在地上的物品：新落地/堆叠数量变化时做短促的弹出过渡，避免直接跳出来
+    if (!this._groundFxSeeded) {
+      for (const gi of st.groundItems || []) if (gi) this._groundFx.set(gi.id, { spawnAt: -1e9, count: Math.max(1, Number(gi.count) || 1), countAt: -1e9 });
+      this._groundFxSeeded = true;
+    }
+    for (const gi of st.groundItems || []) {
+      if (!gi) continue;
+      const inView = visible(gi.x, gi.y, 1.2);
+      const count = Math.max(1, Number(gi.count) || 1);
+      let fx = this._groundFx.get(gi.id);
+      if (!fx) {
+        fx = { spawnAt: inView ? now : -1e9, count, countAt: inView ? now : -1e9 };
+        this._groundFx.set(gi.id, fx);
+      } else if (fx.count !== count) {
+        fx.count = count; fx.countAt = inView ? now : -1e9;
+      }
+      if (inView) this.drawGroundItem(ctx, gi, ctxObj, fx);
+    }
+    if (++this._groundFxFrame % 180 === 0) {
+      const live = new Set((st.groundItems || []).filter(Boolean).map(gi => gi.id));
+      for (const id of this._groundFx.keys()) if (!live.has(id)) this._groundFx.delete(id);
+    }
 
     // 酸液滩（地面持续伤害区域）
     for (const p of st.acidPuddles || []) if (p && visible(p.x, p.y, 2.5)) this.drawAcidPuddle(ctx, p, ctxObj);
@@ -828,10 +901,11 @@ export class Renderer {
     if (!items || !items.length) return;
     const turn = normalizeBeltTurn(e.beltTurn);
     const s = BELT_ITEM_SIZE;
+    const move = (Number(BUILDINGS[e.type]?.speed) || 1.875) * (Number(o?.snapAge) || 0);
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       const l = it.l === 1 ? 1 : 0;
-      const pt = beltLanePoint(turn, l, it.p);
+      const pt = beltLanePoint(turn, l, beltVisualP(items, i, move));
       const icon = beltItemSprite(it.it);
       const ang = Math.atan2(pt.ty, pt.tx);
       if (icon) {
@@ -910,11 +984,13 @@ export class Renderer {
       if (!items || !items.length) continue;
       const dir = ((e.dir % 4) + 4) % 4;
       const turn = normalizeBeltTurn(e.beltTurn);
+      const move = (Number(BUILDINGS[e.type]?.speed) || 1.875) * (Number(o?.snapAge) || 0);
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
+        const vp = beltVisualP(items, i, move);
         let wx, wy;
         if (turn) {
-          const lp = beltLanePoint(turn, it.l === 1 ? 1 : 0, it.p);
+          const lp = beltLanePoint(turn, it.l === 1 ? 1 : 0, vp);
           const wp = beltLocalToWorld(e, lp.x, lp.y);
           wx = wp.x; wy = wp.y;
           const cx = halfWpx + (wx - camx) * scalePx;
@@ -924,10 +1000,10 @@ export class Renderer {
           continue;
         }
         const off = it.l === 1 ? BELT_LANE_OFFSET : -BELT_LANE_OFFSET;
-        if (dir === 0) { wx = e.x + it.p; wy = e.y + 0.5 + off; }
-        else if (dir === 1) { wx = e.x + 0.5 - off; wy = e.y + it.p; }
-        else if (dir === 2) { wx = e.x + 1 - it.p; wy = e.y + 0.5 - off; }
-        else { wx = e.x + 0.5 + off; wy = e.y + 1 - it.p; }
+        if (dir === 0) { wx = e.x + vp; wy = e.y + 0.5 + off; }
+        else if (dir === 1) { wx = e.x + 0.5 - off; wy = e.y + vp; }
+        else if (dir === 2) { wx = e.x + 1 - vp; wy = e.y + 0.5 - off; }
+        else { wx = e.x + 0.5 + off; wy = e.y + 1 - vp; }
         const cx = halfWpx + (wx - camx) * scalePx;
         const cy = halfHpx + (wy - camy) * scalePx;
         const x = Math.round(cx - itemPx / 2), y = Math.round(cy - itemPx / 2);
@@ -1032,9 +1108,7 @@ export class Renderer {
     ctx.fillStyle = shade(col, 0.75); ctx.beginPath(); ctx.arc(-0.05, 0, 0.2, 0, 6.28); ctx.fill(); ctx.strokeStyle = shade(col, 1.2); ctx.lineWidth = 0.04; ctx.stroke();
     ctx.fillStyle = '#10151a'; ctx.beginPath(); ctx.arc(-0.05, 0, 0.07, 0, 6.28); ctx.fill();
     const len = 0.38 + (ins.reach - 1) * 0.26;
-    let k = 0;
-    if (e.held) k = Math.min(1, e.timer / ins.cycle);
-    else k = 0;
+    const k = this.smoothInserter(e, o).k;
     const hx = -len + k * len * 2, hy = k > 0 && k < 1 ? -Math.sin(k * Math.PI) * 0.06 : 0;
     ctx.strokeStyle = '#141a20'; ctx.lineWidth = 0.13; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(-0.05, 0); ctx.lineTo(hx, hy); ctx.stroke();
@@ -1212,7 +1286,7 @@ export class Renderer {
     // 状态灯与燃料
     ctx.fillStyle = e.working ? '#7ce38a' : '#7a4a3a'; ctx.beginPath(); ctx.arc(-0.3, -0.3, 0.06, 0, 6.28); ctx.fill();
     if (def.burner) { ctx.fillStyle = '#231f1b'; ctx.fillRect(-0.3, 0.3, 0.5, 0.07); ctx.fillStyle = '#ffb24a'; ctx.fillRect(-0.3, 0.3, 0.5 * Math.min(1, (e.fuel || 0) / (e.fuelMax || 1)), 0.07); }
-    if (e.progress > 0) { ctx.fillStyle = '#7ce38a'; ctx.fillRect(-0.42, -0.48, 0.84 * Math.min(1, e.progress), 0.05); }
+    if (e.progress > 0) { ctx.fillStyle = '#7ce38a'; ctx.fillRect(-0.42, -0.48, 0.84 * this.visualProgress(e, o, 1), 0.05); }
     ctx.restore();
   }
   drawPumpjack(ctx, e, o) {
@@ -1253,7 +1327,7 @@ export class Renderer {
     roundRect(ctx, 0.18, -0.5, 0.14, 0.25, 0.03); ctx.fillStyle = shade(col, 0.55); ctx.fill(); ctx.strokeStyle = shade(col, 0.35); ctx.lineWidth = 0.03; ctx.stroke();
     // 配方与进度条
     this.drawRecipeBadge(ctx, e, -0.3, -0.3, 0.22);
-    if (e.progress > 0 && e.recipe) { const r = RECIPES[e.recipe]; const p = Math.min(1, e.progress / r.time); ctx.fillStyle = '#1d252c'; ctx.fillRect(-0.38, 0.39, 0.76, 0.06); ctx.fillStyle = def.id === 'electric-furnace' ? '#69c6ff' : '#ffc14d'; ctx.fillRect(-0.38, 0.39, 0.76 * p, 0.06); }
+    if (e.progress > 0 && e.recipe) { const r = RECIPES[e.recipe]; const p = Math.min(1, this.visualProgress(e, o, r.time) / r.time); ctx.fillStyle = '#1d252c'; ctx.fillRect(-0.38, 0.39, 0.76, 0.06); ctx.fillStyle = def.id === 'electric-furnace' ? '#69c6ff' : '#ffc14d'; ctx.fillRect(-0.38, 0.39, 0.76 * p, 0.06); }
     if (e.recipe) { ctx.save(); ctx.translate(0.3, -0.2); ctx.fillStyle = ITEM_COLORS[RECIPES[e.recipe].results[0]?.item] || '#ccd'; ctx.beginPath(); ctx.arc(0, 0, 0.065, 0, 6.28); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 0.025; ctx.stroke(); ctx.restore(); }
     ctx.restore();
   }
@@ -1279,7 +1353,7 @@ export class Renderer {
     ctx.fillStyle = (e.sat ?? 1) > 0.05 ? '#5fc6ff' : '#6b4a3c'; ctx.beginPath(); ctx.arc(0.32, -0.32, 0.055, 0, 6.28); ctx.fill();
     // 配方角标
     if (e.recipe) { const res = RECIPES[e.recipe].results[0]; ctx.save(); ctx.translate(0, 0.12); ctx.fillStyle = ITEM_COLORS[res?.item] || '#ccd'; roundRect(ctx, -0.13, -0.13, 0.26, 0.26, 0.05); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 0.025; ctx.stroke(); ctx.restore(); }
-    if (e.recipe && e.progress > 0) { const p = Math.min(1, e.progress / RECIPES[e.recipe].time); ctx.fillStyle = '#1b232b'; roundRect(ctx, -0.36, 0.37, 0.72, 0.075, 0.03); ctx.fill(); ctx.fillStyle = '#6fd88a'; roundRect(ctx, -0.36, 0.37, 0.72 * p, 0.075, 0.03); ctx.fill(); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; const p = Math.min(1, this.visualProgress(e, o, rt) / rt); ctx.fillStyle = '#1b232b'; roundRect(ctx, -0.36, 0.37, 0.72, 0.075, 0.03); ctx.fill(); ctx.fillStyle = '#6fd88a'; roundRect(ctx, -0.36, 0.37, 0.72 * p, 0.075, 0.03); ctx.fill(); }
     else if (!e.recipe) { ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = 'bold 0.28px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('?', 0, 0.08); }
     ctx.restore();
   }
@@ -1294,7 +1368,7 @@ export class Renderer {
     }
     ctx.strokeStyle = '#c0ccd5'; ctx.lineWidth = 0.04; ctx.beginPath(); ctx.moveTo(-0.1, -0.1); ctx.lineTo(0.28, -0.02); ctx.stroke();
     if (e.working) { ctx.fillStyle = o.lowQuality ? 'rgba(255,150,60,.65)' : `rgba(255,150,60,${0.55 + Math.sin(o.now * 8) * 0.25})`; ctx.beginPath(); ctx.arc(0.28, 0.08, 0.06, 0, 6.28); ctx.fill(); }
-    if (e.recipe && e.progress > 0) { const p = Math.min(1, e.progress / RECIPES[e.recipe].time); ctx.fillStyle = '#16202a'; roundRect(ctx, -0.4, 0.36, 0.8, 0.07, 0.03); ctx.fill(); ctx.fillStyle = '#c984ff'; roundRect(ctx, -0.4, 0.36, 0.8 * p, 0.07, 0.03); ctx.fill(); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; const p = Math.min(1, this.visualProgress(e, o, rt) / rt); ctx.fillStyle = '#16202a'; roundRect(ctx, -0.4, 0.36, 0.8, 0.07, 0.03); ctx.fill(); ctx.fillStyle = '#c984ff'; roundRect(ctx, -0.4, 0.36, 0.8 * p, 0.07, 0.03); ctx.fill(); }
     ctx.restore();
   }
   drawChemical(ctx, e, o) {
@@ -1307,7 +1381,7 @@ export class Renderer {
     }
     ctx.strokeStyle = '#aab8c4'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.moveTo(-0.3, 0.26); ctx.lineTo(0.3, 0.26); ctx.moveTo(0, -0.28); ctx.lineTo(0, 0.26); ctx.stroke();
     if (e.working) { ctx.fillStyle = `rgba(190,130,255,${0.55 + Math.sin(o.now * 6 + e.id) * 0.25})`; ctx.beginPath(); ctx.arc(0.18, 0.04, 0.09, 0, 6.28); ctx.fill(); }
-    if (e.recipe && e.progress > 0) { const p = Math.min(1, e.progress / RECIPES[e.recipe].time); ctx.fillStyle = '#1a222b'; roundRect(ctx, -0.38, 0.38, 0.76, 0.065, 0.03); ctx.fill(); ctx.fillStyle = '#6fd88a'; roundRect(ctx, -0.38, 0.38, 0.76 * p, 0.065, 0.03); ctx.fill(); }
+    if (e.recipe && e.progress > 0) { const rt = RECIPES[e.recipe].time; const p = Math.min(1, this.visualProgress(e, o, rt) / rt); ctx.fillStyle = '#1a222b'; roundRect(ctx, -0.38, 0.38, 0.76, 0.065, 0.03); ctx.fill(); ctx.fillStyle = '#6fd88a'; roundRect(ctx, -0.38, 0.38, 0.76 * p, 0.065, 0.03); ctx.fill(); }
     ctx.restore();
   }
   drawLab(ctx, e, o) {
@@ -1320,7 +1394,7 @@ export class Renderer {
     ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0, 0.02, 0.3, 0, 6.283); ctx.fill();
     ctx.strokeStyle = '#d5e0e8'; ctx.lineWidth = 0.045; ctx.beginPath(); ctx.arc(0, 0.02, 0.21, 0.4, 2.7); ctx.stroke();
     // 进度环
-    if (e.progress > 0) { ctx.strokeStyle = '#7ee0a0'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.arc(0, 0.02, 0.3, -Math.PI / 2, -Math.PI / 2 + 6.283 * Math.min(1, e.progress / 5)); ctx.stroke(); }
+    if (e.progress > 0) { ctx.strokeStyle = '#7ee0a0'; ctx.lineWidth = 0.055; ctx.beginPath(); ctx.arc(0, 0.02, 0.3, -Math.PI / 2, -Math.PI / 2 + 6.283 * Math.min(1, this.visualProgress(e, o, 5) / 5)); ctx.stroke(); }
     ctx.fillStyle = e.working ? '#8ff0a5' : '#6b5b4a'; ctx.beginPath(); ctx.arc(0.3, 0.26, 0.05, 0, 6.28); ctx.fill();
     ctx.restore();
   }
@@ -1907,12 +1981,24 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(220,255,150,.85)'; ctx.lineWidth = 0.035; ctx.beginPath(); ctx.arc(s.x, s.y, 0.095, 0, 6.28); ctx.stroke();
     ctx.restore();
   }
-  drawGroundItem(ctx, gi, o) {
+  drawGroundItem(ctx, gi, o, fx = null) {
     const item = ITEMS[gi.item];
     if (!item) return;
-    const pulse = 0.5 + 0.5 * Math.sin((o.now || 0) * 3.2 + (Number(gi.id.replace?.(/^\D+/, '') || 0)));
+    const pulse = 0.5 + 0.5 * Math.sin((o.now || 0) * 3.2 + (Number(String(gi.id).replace?.(/^\D+/, '') || 0)));
+    let scale = 1, lift = 0, alpha = 1;
+    if (fx) {
+      const spawnAge = (o.now || 0) - fx.spawnAt;
+      if (spawnAge >= 0 && spawnAge < 0.22) {
+        const u = spawnAge / 0.22, ease = 1 - Math.pow(1 - u, 3);
+        scale = 0.55 + 0.45 * ease; lift = -0.18 * (1 - ease); alpha = 0.3 + 0.7 * ease;
+      }
+      const countAge = (o.now || 0) - fx.countAt;
+      if (countAge >= 0 && countAge < 0.18) scale *= 1 + 0.13 * Math.sin(Math.PI * countAge / 0.18);
+    }
     ctx.save();
-    ctx.translate(gi.x, gi.y);
+    ctx.globalAlpha *= alpha;
+    ctx.translate(gi.x, gi.y + lift);
+    ctx.scale(scale, scale);
     ctx.fillStyle = 'rgba(0,0,0,.32)';
     ctx.beginPath(); ctx.ellipse(0, 0.23, 0.32, 0.13, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = `rgba(255,216,120,${0.22 + pulse * 0.32})`;
