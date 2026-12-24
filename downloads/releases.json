@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix64",
+  "current": "20261224-fix65",
   "releases": [
+    {
+      "version": "20261224-fix65",
+      "releasedAt": "2026-12-24",
+      "note": "拾取提示原位替换：恢复自动与手动拾取地面物品时的“已拾取 xxx ×N”提示；所有顶部居中提示改为同一位置只显示最新一条——新提示出现时立即删除上一条并在原位置显示新提示，不再向下堆叠遮挡视野；上一条提示的淡出与移除计时同步取消，不会残留旧提示或提前消失。",
+      "apkName": "XingheFactory-Android-a4bb3ec5.apk",
+      "bytes": 407289,
+      "sha256": "a4bb3ec53f2f2131694b02ed6bfa50ab90dfbab50f6ef54961185f0adfe4d6cd",
+      "recordedAt": "2026-12-24T11:29:24.973Z",
+      "rollbackTo": "20261224-fix64"
+    },
     {
       "version": "20261224-fix64",
       "releasedAt": "2026-12-24",
@@ -79,7 +89,8 @@
       "bytes": 394924,
       "sha256": "89edce368bd8f9d68d166a5282b4ecde126d600c20f6a4fd54811ebae2a9be2b",
       "recordedAt": "2026-12-23T21:07:11.867Z",
-      "rollbackTo": "20261224-fix56"
+      "rollbackTo": "20261224-fix56",
+      "pruned": true
     },
     {
       "version": "20261224-fix56",

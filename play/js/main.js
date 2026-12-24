@@ -63,11 +63,16 @@ function toast(text, kind = '') {
   const now = Date.now();
   if (G.toastTimes[text] && now - G.toastTimes[text] < 800) return;
   G.toastTimes[text] = now;
+  const box = $('toasts');
+  // 同一位置只保留最新一条：新提示到来时立即移除上一条，再在原位显示新提示
+  clearTimeout(G.toastFadeTimer);
+  clearTimeout(G.toastTimer);
+  box.replaceChildren();
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = text;
-  $('toasts').appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(-6px)'; el.style.transition = 'all .3s'; }, 2600);
-  setTimeout(() => el.remove(), 3000);
+  box.appendChild(el);
+  G.toastFadeTimer = setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(-6px)'; el.style.transition = 'all .3s'; }, 2600);
+  G.toastTimer = setTimeout(() => el.remove(), 3000);
 }
 function wsSend(obj) {
   if (G.ws && G.ws.readyState === 1) { try { G.ws.send(JSON.stringify(obj)); } catch (e) { /* ignore */ } return true; }

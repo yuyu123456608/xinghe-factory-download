@@ -3263,6 +3263,7 @@ function pickupGroundStack(state, index, p, events, playerId) {
   } else invAdd(p.inv, g.item, n);
   state.groundItems.splice(index, 1);
   events?.push({ type: 'sfx', name: 'insert' });
+  events?.push({ type: 'toast', text: `已拾取 ${ITEMS[g.item]?.name || g.item} ×${n}`, to: playerId });
   return n;
 }
 
@@ -3286,6 +3287,7 @@ function updateGroundItems(state, dt, events) {
       }
       state.groundItems.splice(i, 1);
       events.push({ type: 'sfx', name: 'insert' });
+      events.push({ type: 'toast', text: `已拾取 ${ITEMS[g.item]?.name || g.item} ×${n}`, to: pid });
       break;
     }
   }
