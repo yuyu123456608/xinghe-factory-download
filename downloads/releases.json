@@ -5,10 +5,10 @@
       "version": "20261225-fix76",
       "releasedAt": "2026-12-25",
       "note": "修复存档码/蓝图码上传提示“Storage limit reached”：不再向已写满的 MantleDB 公共 namespace 写入，新码改用 TextDB.dev 主存储并在失败时自动切换 TextDB.online 备用存储；旧版 MantleDB 分享码仍可正常读取导入。",
-      "apkName": "XingheFactory-Android-cfe7dc02.apk",
+      "apkName": "XingheFactory-Android-dcceccb9.apk",
       "bytes": 444153,
-      "sha256": "cfe7dc02b5e5772974a70eb890fe9de861de42fc1cc643db2e197f0be66cc482",
-      "recordedAt": "2026-12-24T20:38:10.407Z",
+      "sha256": "dcceccb90056c4be31183f34aef3b0aa11f3d65b05d5693136b56fcd83ce8f00",
+      "recordedAt": "2026-12-24T20:50:39.817Z",
       "rollbackTo": "20261224-fix75"
     },
     {

@@ -184,21 +184,21 @@ const TEXTDB_DEV = {
     const body = JSON.stringify(value);
     assertEntrySize(body);
     let lastErr = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       const r = await requestJson(`${TEXTDB_DEV_BASE}/${encodeURIComponent(key)}`, {
         method: 'POST',
         // 必须只写 text/plain：带 charset 参数时 TextDB.dev 会返回 500
         headers: { 'Content-Type': 'text/plain' },
         body
-      });
+      }, 10000);
       if (r.ok) return;
       lastErr = r.error || '上传失败';
       if (!isRetryableStatus(r.status)) break;
-      if (attempt < 2) await sleep(700 + attempt * 800);
+      if (attempt < 1) await sleep(700);
     }
     throw new Error(lastErr);
   },
-  async get(key, { timeout = 18000, attempts = 3 } = {}) {
+  async get(key, { timeout = 12000, attempts = 2 } = {}) {
     let lastErr = '';
     for (let attempt = 0; attempt < attempts; attempt++) {
       const r = await requestJson(`${TEXTDB_DEV_BASE}/${encodeURIComponent(key)}?t=${Date.now()}_${attempt}`, { method: 'GET' }, timeout);
@@ -226,12 +226,12 @@ const TEXTDB_ONLINE = {
     form.set('key', key);
     form.set('value', body);
     let lastErr = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       const r = await requestJson(`${TEXTDB_ONLINE_BASE}/update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: form.toString()
-      }, 35000);
+      }, 25000);
       if (r.ok) {
         if (r.data && Number(r.data.status) === 1) return;
         // 200 但 status 不为 1 通常是写入被限流/拒绝，换下一个存储或直接报错
@@ -239,11 +239,11 @@ const TEXTDB_ONLINE = {
       }
       lastErr = r.error || '上传失败';
       if (!isRetryableStatus(r.status)) break;
-      if (attempt < 2) await sleep(700 + attempt * 800);
+      if (attempt < 1) await sleep(700);
     }
     throw new Error(lastErr);
   },
-  async get(key, { timeout = 20000, attempts = 3 } = {}) {
+  async get(key, { timeout = 15000, attempts = 2 } = {}) {
     let lastErr = '';
     for (let attempt = 0; attempt < attempts; attempt++) {
       const r = await requestJson(`${TEXTDB_ONLINE_BASE}/${encodeURIComponent(key)}?t=${Date.now()}_${attempt}`, { method: 'GET' }, timeout);
@@ -285,7 +285,7 @@ async function readShareMeta(compact) {
   const errors = [];
   for (const provider of STORAGE_PROVIDERS) {
     try {
-      const meta = await provider.get(storageKey(compact, 'meta'), { timeout: 9000, attempts: 2 });
+      const meta = await provider.get(storageKey(compact, 'meta'), { timeout: 7000, attempts: 2 });
       if (meta && typeof meta === 'object') return { meta, source: { type: 'provider', provider } };
     } catch (e) { errors.push(e); }
   }
