@@ -17,7 +17,7 @@ const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // ── 建筑占格（e.x/e.y 保存左上角格，炉子/矿机/组装机等 2×2、3×3 建筑按占格参与碰撞、交互与渲染）──
-export const LAYOUT_VERSION = 2;
+export const LAYOUT_VERSION = 3;
 export function footprintOf(eOrType) {
   const type = typeof eOrType === 'string' ? eOrType : eOrType?.type;
   const def = BUILDINGS[type];
@@ -995,7 +995,7 @@ export function getTileMap(state) {
   if (!state._tileMap) rebuildTileMap(state);
   return state._tileMap;
 }
-// 旧存档（fix57～fix69 全部 1×1 布局）升级到 2×2/3×3 占格：优先把多格建筑搬到最近的空地，实在放不下才拆除并返还物品
+// 旧存档（fix57～fix70 的 1×1 或仅 2×2/3×3 布局）升级到完整 Factorio 占格：优先把多格建筑搬到最近的空地，实在放不下才拆除并返还物品
 export function migrateFootprintLayout(state) {
   if (!state || (Number(state.layoutVersion) || 0) >= LAYOUT_VERSION) return { changed: false, refunded: [], relocated: [] };
   if (!state.entities) state.entities = {};
@@ -1058,7 +1058,7 @@ export function migrateFootprintLayout(state) {
     const baseX = oldX - Math.floor((w - 1) / 2), baseY = oldY - Math.floor((h - 1) / 2);
     let use = canFit(e, baseX, baseY, false) ? { x: baseX, y: baseY } : null;
     if (!use) {
-      for (let r = 1; r <= 8 && !use; r++) {
+      for (let r = 1; r <= 12 && !use; r++) {
         for (let oy = -r; oy <= r && !use; oy++) for (let ox = -r; ox <= r && !use; ox++) {
           if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
           const tx = baseX + ox, ty = baseY + oy;
@@ -1070,7 +1070,7 @@ export function migrateFootprintLayout(state) {
     if (!use) {
       if (canFit(e, baseX, baseY, true)) use = { x: baseX, y: baseY };
       else {
-        for (let r = 1; r <= 8 && !use; r++) {
+        for (let r = 1; r <= 12 && !use; r++) {
           for (let oy = -r; oy <= r && !use; oy++) for (let ox = -r; ox <= r && !use; ox++) {
             if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
             const tx = baseX + ox, ty = baseY + oy;
@@ -3007,9 +3007,13 @@ function reactorActive(r) {
   return r.working === true || r.burnLeft > 0 || (r.inv?.['uranium-fuel-cell'] || 0) > 0;
 }
 function reactorNeighborCount(state, r) {
+  const seen = new Set();
   let n = 0;
-  for (const d of DIRS) {
-    const o = entityAt(state, r.x + d.dx, r.y + d.dy);
+  // 多格反应堆：沿整个占格外沿寻找相邻反应堆，每个相邻反应堆只计一次
+  for (const t of entityAdjacentTiles(r)) {
+    const o = entityAt(state, t.x, t.y);
+    if (!o || o.ghost || o.id === r.id || seen.has(o.id)) continue;
+    seen.add(o.id);
     if (reactorActive(o)) n++;
   }
   return n;
@@ -3072,8 +3076,8 @@ function updateHeatExchangers(state, dt, events) {
     let qhead = 0;
     while (qhead < queue.length) {
       const cur = queue[qhead++]; comp.push(cur);
-      for (const d of DIRS) {
-        const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
+      for (const t of entityAdjacentTiles(cur)) {
+        const n = entityAt(state, t.x, t.y);
         if (!n || !nodeIds.has(n.id) || visited.has(n.id)) continue;
         visited.add(n.id); queue.push(n);
       }
@@ -3085,24 +3089,20 @@ function updateHeatExchangers(state, dt, events) {
     for (let i = 0; i < activeReactors.length; i++) {
       const r = activeReactors[i];
       const rd = BUILDINGS[r.type].reactor;
-      let adj = 0;
-      for (const d of DIRS) {
-        const n = entityAt(state, r.x + d.dx, r.y + d.dy);
-        if (n && !n.ghost && BUILDINGS[n.type]?.reactor && n.working) adj++;
-      }
+      const adj = reactorNeighborCount(state, r);
       r.neighborCount = adj;
       r.powerMW = (rd.powerMW || 40) * (1 + adj * (rd.neighborBonus ?? 1));
       totalMW += r.powerMW;
     }
     const slots = Math.floor(totalMW / 10 + 1e-6);
     if (slots <= 0) continue;
-    // 收集紧贴热网（反应堆或热管）的换热器，按总热量配额分配
+    // 收集紧贴热网（反应堆或热管）外沿的换热器，按总热量配额分配
     const candidates = [];
     const seenEx = new Set();
     for (let ci = 0; ci < comp.length; ci++) {
       const cur = comp[ci];
-      for (const d of DIRS) {
-        const n = entityAt(state, cur.x + d.dx, cur.y + d.dy);
+      for (const t of entityAdjacentTiles(cur)) {
+        const n = entityAt(state, t.x, t.y);
         if (!n || n.ghost || !exchIds.has(n.id) || heatedExch.has(n.id) || seenEx.has(n.id)) continue;
         seenEx.add(n.id); candidates.push(n);
       }

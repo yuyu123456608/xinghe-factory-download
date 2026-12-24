@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix70",
+  "current": "20261224-fix71",
   "releases": [
+    {
+      "version": "20261224-fix71",
+      "releasedAt": "2026-12-25",
+      "note": "补全全部建筑占格：在 2×2/3×3 基础上恢复锅炉 2×3、换热器 3×2、蒸汽机/蒸汽涡轮 3×5、机器人指令中心 4×4、火炮炮塔 4×4、炼油厂 5×5、核反应堆 5×5、货运着陆平台 5×5、火箭发射井 9×9；旧存档自动迁移并按新占格重建碰撞，建筑仍保留通用贴边流体接口与自动熔炼逻辑。",
+      "apkName": "XingheFactory-Android-2e512bed.apk",
+      "bytes": 423673,
+      "sha256": "2e512bed47eb3cc47b5727caf456faaed47d7e4f8880a223e814dcf17a62e13b",
+      "recordedAt": "2026-12-24T17:42:56.328Z",
+      "rollbackTo": "20261224-fix70"
+    },
     {
       "version": "20261224-fix70",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 403193,
       "sha256": "9fd712c91e94eb2c85cc377b9cf9f7471dfc60846d8436f15574e8cc991ea816",
       "recordedAt": "2026-12-24T08:51:33.064Z",
-      "rollbackTo": "20261224-fix62"
+      "rollbackTo": "20261224-fix62",
+      "pruned": true
     },
     {
       "version": "20261224-fix62",

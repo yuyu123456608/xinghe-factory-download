@@ -371,14 +371,17 @@ D('ruin-lab', { name: '废弃实验室', draw: 'ruin', ruin: { kind: 'lab', desc
 D('tombstone', { name: '墓碑', draw: 'tombstone', tombstone: true, hp: 500, noPlace: true });
 
 // 建筑占格（只恢复炉子/矿机/组装机/电炉/实验室/信标/太阳能/储罐/电线杆/炮塔等 2×2 与 3×3 建筑大小）
+// Factorio 2.0 建筑实际占格（含非方形尺寸）；只影响占格大小与外形，不改变原建筑的流体接口与生产逻辑
 export const BUILDING_FOOTPRINTS = {
   'stone-furnace': [2, 2], 'steel-furnace': [2, 2], 'electric-furnace': [3, 3],
   'assembling-machine-1': [3, 3], 'assembling-machine-2': [3, 3], 'assembling-machine-3': [3, 3],
   'burner-mining-drill': [2, 2], 'electric-mining-drill': [3, 3], 'pumpjack': [3, 3],
-  'chemical-plant': [3, 3], 'centrifuge': [3, 3], 'lab': [3, 3],
-  'beacon': [3, 3], 'radar': [3, 3], 'solar-panel': [3, 3], 'storage-tank': [3, 3],
-  'accumulator': [2, 2], 'substation': [2, 2],
-  'gun-turret': [2, 2], 'laser-turret': [2, 2], 'flamethrower-turret': [2, 2]
+  'oil-refinery': [5, 5], 'chemical-plant': [3, 3], 'centrifuge': [3, 3], 'lab': [3, 3],
+  'beacon': [3, 3], 'rocket-silo': [9, 9], 'cargo-landing-pad': [5, 5],
+  'roboport': [4, 4], 'radar': [3, 3], 'solar-panel': [3, 3], 'accumulator': [2, 2], 'substation': [2, 2],
+  'boiler': [2, 3], 'steam-engine': [3, 5], 'steam-turbine': [3, 5], 'heat-exchanger': [3, 2],
+  'nuclear-reactor': [5, 5], 'storage-tank': [3, 3],
+  'gun-turret': [2, 2], 'laser-turret': [2, 2], 'flamethrower-turret': [2, 2], 'artillery-turret': [4, 4]
 };
 for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
   if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
