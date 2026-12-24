@@ -19,6 +19,74 @@ const chestSlotsUsed = inv => Object.entries(inv || {}).reduce((s, [k, n]) => s 
 const TECH_FOR_RECIPE = {};
 for (const [tid, tech] of Object.entries(TECHS)) for (const rid of tech.unlock) TECH_FOR_RECIPE[rid] = tech.name;
 
+// ── 可自定义键位 ──────────────────────────────────────────────
+const KEYBIND_STORAGE = 'sf_keybinds';
+const KEY_ACTIONS = [
+  { id: 'moveUp', label: '向上移动', group: '移动与战斗', def: 'KeyW' },
+  { id: 'moveDown', label: '向下移动', group: '移动与战斗', def: 'KeyS' },
+  { id: 'moveLeft', label: '向左移动', group: '移动与战斗', def: 'KeyA' },
+  { id: 'moveRight', label: '向右移动', group: '移动与战斗', def: 'KeyD' },
+  { id: 'shoot', label: '开火', group: '移动与战斗', def: 'Space' },
+  { id: 'pickup', label: '按住拾取物品', group: '移动与战斗', def: 'KeyF' },
+  { id: 'rotate', label: '顺时针旋转', group: '建造操作', def: 'KeyR' },
+  { id: 'flipH', label: '水平翻转', group: '建造操作', def: 'KeyH' },
+  { id: 'flipV', label: '垂直翻转', group: '建造操作', def: 'KeyV' },
+  { id: 'beltTurn', label: '切换传送带弯道', group: '建造操作', def: 'KeyC' },
+  { id: 'pick', label: '拾取建筑', group: '建造操作', def: 'KeyQ' },
+  { id: 'placeOne', label: '放下 1 个物品', group: '建造操作', def: 'KeyZ' },
+  { id: 'inventory', label: '打开背包 / 手搓', group: '界面', def: 'KeyE' },
+  { id: 'tasks', label: '打开任务面板', group: '界面', def: 'KeyJ' },
+  { id: 'tech', label: '打开科技树', group: '界面', def: 'KeyT' },
+  { id: 'blueprints', label: '打开蓝图库', group: '界面', def: 'KeyB' },
+  { id: 'map', label: '打开 / 关闭大地图', group: '界面', def: 'KeyM' },
+  { id: 'chat', label: '打开聊天', group: '界面', def: 'Enter' },
+  { id: 'vehicle', label: '进入 / 离开载具', group: '其他', def: 'Tab' },
+  { id: 'wireGreen', label: '绿线接线模式', group: '其他', alt: true, def: 'KeyG' },
+  { id: 'wireRed', label: '红线接线模式', group: '其他', alt: true, def: 'KeyR' }
+];
+const KEY_DEFAULT_BINDS = Object.freeze(Object.fromEntries(KEY_ACTIONS.map(a => [a.id, a.def])));
+const IGNORED_KEY_CODES = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'Escape', 'OSLeft', 'OSRight']);
+const KEY_NAMES = {
+  Space: '空格', Enter: 'Enter', Tab: 'Tab', Backspace: '退格', Delete: 'Del', Insert: 'Ins', Home: 'Home', End: 'End',
+  PageUp: 'PgUp', PageDown: 'PgDn', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  CapsLock: '大写锁定', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', NumpadAdd: '小键盘+', NumpadSubtract: '小键盘-',
+  NumpadMultiply: '小键盘*', NumpadDivide: '小键盘/', NumpadDecimal: '小键盘.', NumpadEnter: '小键盘Enter'
+};
+function keyName(code) {
+  if (!code) return '未绑定';
+  if (KEY_NAMES[code]) return KEY_NAMES[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return '小键盘' + code.slice(6);
+  return code;
+}
+function keyActionLabel(actionId) {
+  const a = KEY_ACTIONS.find(x => x.id === actionId);
+  if (!a) return keyName(actionId);
+  return (a.alt ? 'Alt+' : '') + keyName(G.keybinds[actionId]);
+}
+function loadKeybinds() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(KEYBIND_STORAGE) || 'null'); } catch (_) { raw = null; }
+  const result = {}, usedPlain = new Set(), usedAlt = new Set();
+  for (const a of KEY_ACTIONS) {
+    let code = raw && typeof raw === 'object' && typeof raw[a.id] === 'string' ? raw[a.id] : '';
+    if (!code || IGNORED_KEY_CODES.has(code) || !/^[A-Za-z0-9]+$/.test(code)) code = a.def;
+    const used = a.alt ? usedAlt : usedPlain;
+    if (used.has(code)) code = a.def;
+    if (used.has(code)) code = '';
+    result[a.id] = code; used.add(code);
+  }
+  return result;
+}
+function saveKeybinds() { try { localStorage.setItem(KEYBIND_STORAGE, JSON.stringify(G.keybinds)); } catch (_) { /* ignore */ } }
+function actionForEvent(e) {
+  const alt = !!e.altKey;
+  return KEY_ACTIONS.find(a => !!a.alt === alt && G.keybinds[a.id] === e.code) || null;
+}
+function plainActionForCode(code) { return KEY_ACTIONS.find(a => !a.alt && G.keybinds[a.id] === code) || null; }
+
 const BUILD_TABS = DATA_BUILD_TABS.map(t => ({
   id: t.id, name: t.id,
   items: PLACE_ITEMS.filter(p => p.tab === t.id && p.item).map(p => p.item).filter((v, i, a) => a.indexOf(v) === i)
@@ -52,7 +120,8 @@ const G = {
   blueprintView: 'all', recentBlueprints: [], lastImportPreview: null,
   blueprintInstant: false, updateBlocked: false, _updateWatchersInstalled: false, _lastUpdateCheckAt: 0,
   bpTab: 'mine', bpFilter: 'all', _bpCatalog: null, _bpCatalogLoading: false,
-  hintDefault: 'WASD 移动 · 左键放置/采集 · 右键拆除 · R 旋转 · Shift+R 逆时针 · H/V 翻转 · F 拾取 · Z 放 1 个 · C 弯道 · 空格射击 · Tab 载具 · M 地图 · E 背包 · T 科技 · B 蓝图 · Enter 聊天'
+  keybinds: loadKeybinds(), keyCapture: null,
+  hintDefault: ''
 };
 
 // ── 小工具 ──────────────────────────────────────────────────
@@ -1166,8 +1235,14 @@ function cycleBuildBeltTurn() {
   G.buildTurn = (G.buildTurn + 1) % 3;
   playSound('click'); updateHint(); return true;
 }
+function moveKeySummary() {
+  const k = G.keybinds;
+  if (k.moveUp === 'KeyW' && k.moveLeft === 'KeyA' && k.moveDown === 'KeyS' && k.moveRight === 'KeyD') return 'WASD';
+  return [k.moveUp, k.moveLeft, k.moveDown, k.moveRight].map(keyName).join('/');
+}
 function updateHint() {
-  let text = G.touchMode ? '左下摇杆移动 · 点场景交互/建造 · 右下按钮拆除、旋转、交互、取消' : G.hintDefault;
+  let text = G.touchMode ? '左下摇杆移动 · 点场景交互/建造 · 右下按钮拆除、旋转、交互、取消'
+    : `${moveKeySummary()} 移动 · 左键放置/采集 · 右键拆除 · ${keyActionLabel('rotate')} 旋转 · Shift+${keyActionLabel('rotate')} 逆时针 · ${keyActionLabel('flipH')}/${keyActionLabel('flipV')} 翻转 · ${keyActionLabel('pickup')} 拾取 · ${keyActionLabel('placeOne')} 放 1 个 · ${keyActionLabel('beltTurn')} 弯道 · ${keyActionLabel('shoot')}射击 · ${keyActionLabel('vehicle')} 载具 · ${keyActionLabel('map')} 地图 · ${keyActionLabel('inventory')} 背包 · ${keyActionLabel('tech')} 科技 · ${keyActionLabel('blueprints')} 蓝图 · ${keyActionLabel('chat')} 聊天`;
   const hintP = localPlayer();
   const hintVeh = hintP?.vehicleId ? G.state?.entities?.[hintP.vehicleId] : null;
   const hintVdef = hintVeh ? BUILDINGS[hintVeh.type] : null;
@@ -1175,19 +1250,20 @@ function updateHint() {
     const vname = hintVdef.name || '载具';
     text = G.touchMode
       ? `驾驶「${vname}」 · 左下摇杆移动 · 右下开火按钮射击 · 点击载具打开面板可下车`
-      : `驾驶「${vname}」 · WASD/方向键移动 · 空格开火 · Tab 离开载具 · 点击载具打开面板选择「离开载具」`;
+      : `驾驶「${vname}」 · ${moveKeySummary()}/方向键移动 · ${keyActionLabel('shoot')} 开火 · ${keyActionLabel('vehicle')} 离开载具 · 点击载具打开面板选择「离开载具」`;
   } else if (G.buildCapture) text = '蓝图框选：按住左键拖出一个矩形，松开后保存为共享蓝图 · 右键或 Esc 取消';
   else if (G.mode === 'wire') text = `电路接线（${G.wireColor === 'red' ? '红线' : '绿线'}）：依次点击两个建筑连接或断开 · 右键或 Esc 取消`;
   else if (G.selected?.kind === 'item') {
     const def = BUILDINGS[G.selected.building];
     const isBelt = !!def?.belt;
-    const turnText = isBelt ? ` · ${G.touchMode ? '“弯道”' : 'C'} 切换形状（当前 ${beltTurnLabel(G.buildTurn)}）` : '';
+    const turnText = isBelt ? ` · ${G.touchMode ? '“弯道”' : keyActionLabel('beltTurn')} 切换形状（当前 ${beltTurnLabel(G.buildTurn)}）` : '';
     if (G.touchMode) {
       text = G.touchPlacePreview
         ? `预放置「${ITEMS[G.selected.item]?.name}」 · 再次点击同一格放置 · 右下“旋转”可调整方向（当前 ${DIRS[G.buildDir].name}）${turnText} · “取消”按钮取消`
         : `放置「${ITEMS[G.selected.item]?.name}」 · 先点击场景预览位置，再点同一格放置 · 右下“旋转”按钮（当前 ${DIRS[G.buildDir].name}）${turnText} · “取消”按钮取消`;
     } else {
-      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · R 顺时针 / Shift+R 逆时针（当前 ${DIRS[G.buildDir].name}）· H/V 翻转${turnText} · Z 放 1 个 · 右键或 Esc 取消`;
+      const rot = keyActionLabel('rotate');
+      text = `放置「${ITEMS[G.selected.item]?.name}」 · 左键放置 · ${rot} 顺时针 / Shift+${rot} 逆时针（当前 ${DIRS[G.buildDir].name}）· ${keyActionLabel('flipH')}/${keyActionLabel('flipV')} 翻转${turnText} · ${keyActionLabel('placeOne')} 放 1 个 · 右键或 Esc 取消`;
     }
     if (def?.train) text += ' · 只能放在铁轨上';
     else if (def?.miner) text += ' · 只能放在矿脉上';
@@ -1195,16 +1271,17 @@ function updateHint() {
     if (G.preEdit) text += ' · 预编辑模式不消耗材料，生成待建蓝图';
   } else if (G.selected?.kind === 'use') {
     const it = ITEMS[G.selected.item];
-    const dropHint = G.touchMode ? '' : ' · Z 放 1 个到地面/容器';
+    const dropHint = G.touchMode ? '' : ` · ${keyActionLabel('placeOne')} 放 1 个到地面/容器`;
     text = G.selected.item === 'repair-pack' ? `修复包：左键点击受损建筑修复 50 点耐久${dropHint} · 右键或 Esc 取消` : `使用「${it?.name || G.selected.item}」：左键点击目标位置${dropHint} · 右键或 Esc 取消`;
   } else if (G.selected?.kind === 'blueprint') {
     const bp = G.state.blueprints[G.selected.id];
-    const flipHint = G.touchMode ? '' : ` · H 水平翻转（${G.bpFlipH ? '开' : '关'}） / V 垂直翻转（${G.bpFlipV ? '开' : '关'}）`;
+    const flipHint = G.touchMode ? '' : ` · ${keyActionLabel('flipH')} 水平翻转（${G.bpFlipH ? '开' : '关'}） / ${keyActionLabel('flipV')} 垂直翻转（${G.bpFlipV ? '开' : '关'}）`;
     text = `放置蓝图「${bp?.name || ''}」 · 左键生成蓝图幽灵（先建机器人指令中心） · 按住 Shift 左键直接消耗材料建造${flipHint} · 右键或 Esc 取消`;
   } else if (G.hover) {
     const he = entityAtTile(G.hover.x, G.hover.y);
     if (he && !he.ghost && BUILDINGS[he.type] && !BUILDINGS[he.type].ruin && !BUILDINGS[he.type].tombstone) {
-      text = `${G.touchMode ? '右下“旋转”按钮' : '按 R 顺时针 / Shift+R 逆时针旋转'}已放置的「${BUILDINGS[he.type].name || '建筑'}」${G.touchMode ? '' : ' · H/V 水平/垂直翻转'} · 点“交互”打开界面`;
+      const rot = keyActionLabel('rotate');
+      text = `${G.touchMode ? '右下“旋转”按钮' : `按 ${rot} 顺时针 / Shift+${rot} 逆时针旋转`}已放置的「${BUILDINGS[he.type].name || '建筑'}」${G.touchMode ? '' : ` · ${keyActionLabel('flipH')}/${keyActionLabel('flipV')} 水平/垂直翻转`} · 点“交互”打开界面`;
     }
   }
   $('hintText').textContent = text;
@@ -1536,11 +1613,43 @@ function updateMouseFromEventFromHover() {
   if (!G.hover) return;
   G.mouse.wx = G.hover.x + 0.5; G.mouse.wy = G.hover.y + 0.5;
 }
+function assignKeybinding(actionId, code) {
+  const action = KEY_ACTIONS.find(a => a.id === actionId);
+  if (!action || IGNORED_KEY_CODES.has(code) || !/^[A-Za-z0-9]+$/.test(code)) return false;
+  if (action.alt && code === 'KeyC') { toast('Alt+C 是铜线自动连接提示的保留键，请换一个键', 'warn'); return false; }
+  const prev = G.keybinds[actionId] || '';
+  const dup = KEY_ACTIONS.find(a => a.id !== actionId && !!a.alt === !!action.alt && G.keybinds[a.id] === code);
+  G.keybinds[actionId] = code;
+  if (dup) G.keybinds[dup.id] = prev;
+  G.keyCapture = null;
+  saveKeybinds();
+  updateHint();
+  if (G.modal === 'settings') renderModal('settings');
+  toast(dup ? `键位已互换：${action.label} ↔ ${dup.label}` : `键位已更新：${action.label} → ${action.alt ? 'Alt+' : ''}${keyName(code)}`, 'good');
+  return true;
+}
+function resetAllKeybinds() {
+  G.keybinds = { ...KEY_DEFAULT_BINDS };
+  G.keyCapture = null;
+  saveKeybinds();
+  updateHint();
+  if (G.modal === 'settings') renderModal('settings');
+  toast('键位已恢复默认', 'good');
+}
 function initInput() {
   window.addEventListener('keydown', e => {
     if (!G.joined) return;
+    if (G.keyCapture && G.modal === 'settings') {
+      if (e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      if (e.code === 'Escape') { G.keyCapture = null; renderModal('settings'); return; }
+      if (IGNORED_KEY_CODES.has(e.code)) return;
+      assignKeybinding(G.keyCapture, e.code);
+      return;
+    }
     if (e.target?.id === 'chatInput') return;
-    if (e.code === 'KeyM' && !isTyping()) {
+    const act = actionForEvent(e);
+    if (act?.id === 'map' && !isTyping()) {
       if (G.bigMapOpen) closeBigMap(); else openBigMap();
       e.preventDefault(); return;
     }
@@ -1564,34 +1673,42 @@ function initInput() {
       try { ae.blur(); } catch (_) { /* ignore */ }
     }
     const k = e.code;
-    // Alt+C / Alt+G / Alt+R：铜线 / 绿线 / 红线连接模式。本作电力自动成网，铜线无需手动连接。
+    // Alt+C：铜线无需手动连接提示；Alt+G / Alt+R（可改键）进入绿线 / 红线模式
     if (e.altKey) {
-      if (k === 'KeyC') { e.preventDefault(); toast('本作电力线自动连接，无需手动拉铜线；电路线请用 Alt+G 绿线 / Alt+R 红线', 'warn'); return; }
-      if (k === 'KeyG') { e.preventDefault(); startWire('green'); return; }
-      if (k === 'KeyR') { e.preventDefault(); startWire('red'); return; }
+      if (k === 'KeyC') { e.preventDefault(); toast(`本作电力线自动连接，无需手动拉铜线；电路线请用 ${keyActionLabel('wireGreen')} 绿线 / ${keyActionLabel('wireRed')} 红线`, 'warn'); return; }
+      if (act?.id === 'wireGreen') { e.preventDefault(); startWire('green'); return; }
+      if (act?.id === 'wireRed') { e.preventDefault(); startWire('red'); return; }
+      return;
     }
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
+    if (act) {
+      switch (act.id) {
+        case 'moveUp': case 'moveDown': case 'moveLeft': case 'moveRight':
+          G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
+        case 'shoot': G.shooting = true; e.preventDefault(); return;
+        case 'pickup': G.pickupHeld = true; G.pickupTimer = 0; sendPickupHover(); e.preventDefault(); return;
+        case 'vehicle': e.preventDefault(); toggleVehicleByKey(); return;
+        case 'rotate': rotateSelectedOrEntity(e.shiftKey); e.preventDefault(); return;
+        case 'flipH': if (flipSelectedOrEntity('h')) e.preventDefault(); return;
+        case 'flipV': if (flipSelectedOrEntity('v')) e.preventDefault(); return;
+        case 'beltTurn': if (cycleBuildBeltTurn()) e.preventDefault(); return;
+        case 'pick': pickAtHover(); return;
+        case 'placeOne': dropOneHeldItem(); e.preventDefault(); return;
+        case 'inventory': toggleModal('inventory'); e.preventDefault(); return;
+        case 'tasks': toggleModal('tasks'); e.preventDefault(); return;
+        case 'tech': toggleModal('tech'); e.preventDefault(); return;
+        case 'blueprints': toggleModal('blueprints'); e.preventDefault(); return;
+        case 'chat': openChatInput(); e.preventDefault(); return;
+      }
+    }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
       G.keys.add(k); G.cameraLocked = false; e.preventDefault(); return;
     }
-    if (k === 'Tab') { e.preventDefault(); toggleVehicleByKey(); return; }
-    if (k === 'KeyR') { rotateSelectedOrEntity(e.shiftKey); e.preventDefault(); return; }
-    if (k === 'KeyH') { if (flipSelectedOrEntity('h')) e.preventDefault(); return; }
-    if (k === 'KeyV') { if (flipSelectedOrEntity('v')) e.preventDefault(); return; }
-    if (k === 'KeyC') { if (cycleBuildBeltTurn()) e.preventDefault(); return; }
-    if (k === 'KeyQ') { pickAtHover(); return; }
-    if (k === 'KeyF') { G.pickupHeld = true; G.pickupTimer = 0; sendPickupHover(); e.preventDefault(); return; }
-    if (k === 'KeyZ') { dropOneHeldItem(); e.preventDefault(); return; }
-    if (k === 'KeyE') { toggleModal('inventory'); e.preventDefault(); return; }
-    if (k === 'KeyT') { toggleModal('tech'); e.preventDefault(); return; }
-    if (k === 'KeyB') { toggleModal('blueprints'); e.preventDefault(); return; }
-    if (k === 'KeyJ') { toggleModal('tasks'); e.preventDefault(); return; }
-    if (k === 'Space') { G.shooting = true; e.preventDefault(); return; }
-    if (k === 'Enter') { openChatInput(); e.preventDefault(); return; }
   });
   window.addEventListener('keyup', e => {
     G.keys.delete(e.code);
-    if (e.code === 'Space') G.shooting = false;
-    if (e.code === 'KeyF') G.pickupHeld = false;
+    const act = plainActionForCode(e.code);
+    if (act?.id === 'shoot') G.shooting = false;
+    if (act?.id === 'pickup') G.pickupHeld = false;
   });
   window.addEventListener('blur', () => { G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick(); });
 
@@ -2092,8 +2209,9 @@ function update(dt, now, rawDt) {
   if (p && !p.dead && !G.modal && !typing) {
     // 八方向移动：同时按下相邻两个方向键（例如 W+A 或 ↑+←）会沿对角线移动，斜向速度同样归一化
     const k = G.keys;
-    let vx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + (G.touch.moveX || 0);
-    let vy = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) + (G.touch.moveY || 0);
+    const kd = id => k.has(G.keybinds[id]);
+    let vx = (kd('moveRight') || k.has('ArrowRight') ? 1 : 0) - (kd('moveLeft') || k.has('ArrowLeft') ? 1 : 0) + (G.touch.moveX || 0);
+    let vy = (kd('moveDown') || k.has('ArrowDown') ? 1 : 0) - (kd('moveUp') || k.has('ArrowUp') ? 1 : 0) + (G.touch.moveY || 0);
     let mag = Math.hypot(vx, vy);
     if (mag > 0.18) {
       if (mag > 1) { vx /= mag; vy /= mag; mag = 1; }
@@ -3487,7 +3605,7 @@ function openModal(type, opts = {}) {
     else if (!opts.keepTransfer) G.invTab = 'backpack';
   }
   G.modal = type; G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick();
-  G._searchComposing = '';
+  G._searchComposing = ''; G.keyCapture = null;
   $('modalBody').scrollTop = 0; $('modalBody').scrollLeft = 0;
   if (type === 'tech') { G._techScroll = null; G._techCenterTo = G.techSelected || G.state?.research?.current || null; }
   document.body.classList.add('modal-open');
@@ -3505,7 +3623,7 @@ function closeModal() {
   if (ae && $('modal').contains(ae) && typeof ae.blur === 'function') ae.blur();
   if (G._techPanCleanup) { G._techPanCleanup(); G._techPanCleanup = null; }
   cancelTransferDrag(false);
-  G.modal = null; G.invTransferTarget = null; document.body.classList.remove('modal-open'); $('modal').classList.add('hidden');
+  G.modal = null; G.invTransferTarget = null; G.keyCapture = null; document.body.classList.remove('modal-open'); $('modal').classList.add('hidden');
   document.querySelector('#modal .modal-card')?.classList.remove('tech-modal-wide');
   if ($('qtyDialog') && !$('qtyDialog').classList.contains('hidden')) closeQuantityDialog(null);
   if (G.joined) { G.lastInspector = 0; }
@@ -3635,7 +3753,7 @@ function restoreScrollState(root, saved) {
   }
 }
 function renderModal(type) {
-  const titles = { inventory: G.invTab === 'craft' ? '手搓制作' : '背包', tasks: '任务面板', tech: '科技树', blueprints: '蓝图库', help: '操作说明与系统介绍' };
+  const titles = { inventory: G.invTab === 'craft' ? '手搓制作' : '背包', tasks: '任务面板', tech: '科技树', blueprints: '蓝图库', help: '操作说明与系统介绍', settings: '设置' };
   $('modalTitle').textContent = titles[type] || '面板';
   $('modal')?.classList.toggle('inv-modal', type === 'inventory');
   const modalCard = document.querySelector('#modal .modal-card');
@@ -3643,6 +3761,7 @@ function renderModal(type) {
   modalCard?.classList.toggle('inv-modal-compact', type === 'inventory');
   modalCard?.classList.toggle('task-modal', type === 'tasks');
   modalCard?.classList.toggle('help-modal', type === 'help');
+  modalCard?.classList.toggle('settings-modal', type === 'settings');
   if (type !== 'inventory') { const st = $('invSideTabs'); if (st) st.innerHTML = ''; }
   const body = $('modalBody');
   const keepScroll = type === 'tech' ? null : captureScrollState(body);
@@ -3651,6 +3770,7 @@ function renderModal(type) {
   else if (type === 'tech') renderTechModal(body);
   else if (type === 'blueprints') renderBlueprintsModal(body);
   else if (type === 'help') renderHelpModal(body);
+  else if (type === 'settings') renderSettingsModal(body);
   hydrateIcons(body);
   if (keepScroll) restoreScrollState(body, keepScroll);
   if (type === 'blueprints') drawAllBlueprintPreviews();
@@ -4114,9 +4234,59 @@ function copyTextFallback(text, okMsg) {
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(fallback);
   else fallback();
 }
+function renderSettingsModal(body) {
+  const q = G.quality || localStorage.getItem('sf_quality') || 'high';
+  const volPct = Math.round(clamp(Number(G.soundVolume) || 0, 0, 1) * 100);
+  const groups = [...new Set(KEY_ACTIONS.map(a => a.group))];
+  const captureAction = G.keyCapture ? KEY_ACTIONS.find(a => a.id === G.keyCapture) : null;
+  const keyRows = groups.map(group => `
+    <div class="keybind-group">
+      <div class="keybind-group-title">${group}</div>
+      ${KEY_ACTIONS.filter(a => a.group === group).map(a => {
+        const capturing = G.keyCapture === a.id;
+        return `<div class="keybind-row${capturing ? ' capturing' : ''}">
+          <span class="keybind-name">${a.label}</span>
+          <button type="button" class="keybind-key${capturing ? ' capturing' : ''}" data-key-rebind="${a.id}">${capturing ? '按下新键…' : (a.alt ? 'Alt+' : '') + keyName(G.keybinds[a.id])}</button>
+        </div>`;
+      }).join('')}
+    </div>`).join('');
+  body.innerHTML = `<div class="settings-layout">
+    <div class="settings-side">
+      <section class="settings-card">
+        <div class="settings-card-head"><h4>声音</h4><span class="settings-card-note">实时合成音效</span></div>
+        <div class="settings-row">
+          <div><div class="settings-row-title">开启音效</div><div class="settings-row-sub">关闭后所有按钮、建造与战斗音效静音</div></div>
+          <label class="settings-switch"><input type="checkbox" id="soundToggle" ${G.soundOn ? 'checked' : ''}><span class="settings-switch-track"><i></i></span></label>
+        </div>
+        <div class="settings-row settings-row-range">
+          <div class="settings-row-line"><span class="settings-row-title">音量</span><span class="settings-range-value" id="soundVolText">${volPct}%</span></div>
+          <input type="range" id="soundRange" min="0" max="1" step="0.05" value="${G.soundVolume}" aria-label="音效音量">
+        </div>
+      </section>
+      <section class="settings-card">
+        <div class="settings-card-head"><h4>画质</h4></div>
+        <div class="settings-row settings-row-quality">
+          <select id="qualitySelect" class="settings-select" aria-label="画质档位">
+            <option value="high" ${q !== 'low' ? 'selected' : ''}>高画质</option>
+            <option value="low" ${q === 'low' ? 'selected' : ''}>低画质</option>
+          </select>
+          <div class="settings-row-sub" id="qualityDesc">${q === 'low' ? '关闭烟雾、传送带箭头与机器动画，降低地形缓存和显存占用。' : '保留完整动画、烟雾与高分辨率地形，画面更细腻。'}</div>
+        </div>
+      </section>
+    </div>
+    <section class="settings-card settings-keys-card">
+      <div class="settings-card-head">
+        <div><h4>键位</h4><span class="settings-capture-hint">${captureAction ? `正在设置「${captureAction.label}」：请按下新按键，Esc 取消` : '点击按键后按下新键；与已有键位冲突时会自动互换'}</span></div>
+        <button type="button" class="btn sm" data-key-reset-all>恢复默认</button>
+      </div>
+      <div class="keybind-groups">${keyRows}</div>
+    </section>
+  </div>`;
+}
 function renderHelpModal(body) {
   body.innerHTML = `<div class="help-grid">
     <div class="help-card"><h4>基本操作</h4><ul>
+      <li><b>操作：</b>以下为默认键位，点击顶栏「设置」可自定义全部键位。</li>
       <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或方向键移动，镜头自动跟随角色。</li>
       <li><kbd>R</kbd> 顺时针旋转、<kbd>Shift</kbd>+<kbd>R</kbd> 逆时针旋转待放置建筑或鼠标下的已放置建筑；<kbd>H</kbd>/<kbd>V</kbd> 水平/垂直翻转待放置建筑、鼠标下的已放置建筑，或翻转手持蓝图的整张布局。手持蓝图时 <kbd>H</kbd>/<kbd>V</kbd> 也会分别开关水平/垂直翻转。</li>
       <li><kbd>Q</kbd> 拾取鼠标下的建筑类型；<kbd>F</kbd> 拾取鼠标下的地面物品或传送带上的物品，按住可连续拾取（地面整组拾取、传送带每次 1 个）；<kbd>Z</kbd> 把当前手持的 1 个物品放进鼠标下的传送带/机器/箱子，或放到空地。</li>
@@ -4170,17 +4340,13 @@ function renderHelpModal(body) {
       <li><b>同名角色：</b>同名角色再次进入会接管上次的背包与位置。</li>
     </ul>
     <div class="help-card"><h4>画质与性能 / 问题反馈</h4><ul>
-      <li><b>画质档位：</b>低画质会关闭烟雾、传送带滚动箭头与机器旋转/火焰闪烁动画，大地图只绘制视口内的实体，适合长时间游玩或低配手机；高画质保留完整动画。</li>
+      <li><b>画质与音效：</b>点击顶栏“设置”可调整画质、音效开关与音量，也可以修改全部操作键位；低画质会关闭烟雾、传送带滚动箭头与机器旋转/火焰闪烁动画，大地图只绘制视口内的实体，适合长时间游玩或低配手机；高画质保留完整动画。</li>
       <li><b>自动保存：</b>房间每 8 秒自动保存；超过 24KB 的存档自动 gzip 压缩落盘，读取时自动识别，无需手动迁移。</li>
       <li><b>问题反馈：</b>复制下方诊断信息并附上问题描述发给开发者即可定位问题（不含账号密码）。</li>
     </ul>
-    <div class="cond-row" style="grid-template-columns:1fr auto"><select id="qualitySelect"><option value="high" ${(localStorage.getItem('sf_quality') || 'high') !== 'low' ? 'selected' : ''}>高画质（完整动画）</option><option value="low" ${localStorage.getItem('sf_quality') === 'low' ? 'selected' : ''}>低画质（关闭烟雾/动画）</option></select><button class="btn sm" id="copyDiagBtn">一键复制设备/版本/网络信息</button></div>
+    <div class="cond-row" style="grid-template-columns:1fr auto"><span class="settings-help-link">画质、声音与键位已移至顶栏「设置」</span><button class="btn sm" id="copyDiagBtn">一键复制设备/版本/网络信息</button></div>
     <textarea id="feedbackText" class="sm-input" rows="4" readonly placeholder="点击“生成反馈信息”后会在这里显示诊断文本"></textarea>
     <div class="insp-btns"><button class="btn sm accent" id="fillFeedbackBtn">生成反馈信息</button></div></div>
-    <div style="display:flex;gap:14px;align-items:center;margin-top:10px;flex-wrap:wrap">
-      <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6"><input type="checkbox" id="soundToggle" ${G.soundOn ? 'checked' : ''}> 开启音效</label>
-      <label style="display:flex;align-items:center;gap:6px;color:#cbd9e6">音量 <input type="range" id="soundRange" min="0" max="1" step="0.05" value="${G.soundVolume}" style="width:120px;padding:0"></label>
-    </div></div>
   </div>`;
 }
 function initModalEvents() {
@@ -4198,6 +4364,16 @@ function initModalEvents() {
       return;
     }
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.keyRebind) {
+      ensureAudio(); playSound('click');
+      G.keyCapture = b.dataset.keyRebind;
+      renderModal('settings');
+      return;
+    }
+    if (b.dataset.keyResetAll !== undefined) {
+      ensureAudio(); resetAllKeybinds();
+      return;
+    }
     if (b.id === 'copyDiagBtn' || b.id === 'fillFeedbackBtn') {
       const text = collectDiagnosticsText();
       const ta = $('feedbackText');
@@ -4355,7 +4531,10 @@ function initModalEvents() {
     e.target.dispatchEvent(new Event('input', { bubbles: true }));
   });
   body.addEventListener('input', e => {
-    if (e.target.id === 'soundRange') { G.soundVolume = Number(e.target.value); localStorage.setItem('sf_vol', G.soundVolume); }
+    if (e.target.id === 'soundRange') {
+      G.soundVolume = Number(e.target.value); localStorage.setItem('sf_vol', G.soundVolume);
+      const volText = $('soundVolText'); if (volText) volText.textContent = Math.round(G.soundVolume * 100) + '%';
+    }
     if (e.target.id === 'invSearchInput') {
       G.invSearch = e.target.value;
       if (G._searchComposing === e.target.id || e.isComposing) return;
@@ -4417,6 +4596,8 @@ function initModalEvents() {
         // 切到低画质后清空旧清晰度地形缓存，按新比例重建并释放显存
         G.renderer.buildMap();
       }
+      const qd = $('qualityDesc');
+      if (qd) qd.textContent = q === 'low' ? '关闭烟雾、传送带箭头与机器动画，降低地形缓存和显存占用。' : '保留完整动画、烟雾与高分辨率地形，画面更细腻。';
       toast(q === 'low' ? '已切换到低画质：关闭烟雾与动画' : '已切换到高画质：完整动画', 'good');
     }
       if (e.target.matches && e.target.matches('select, input[type=checkbox], input[type=radio], input[type=range]')) {
@@ -4638,7 +4819,7 @@ if (new URLSearchParams(location.search).has('test')) {
     get code() { return G.code; }, get playerId() { return G.playerId; }, get ready() { return !!G.ready; },
     get p2p() { return G.p2p; }, get host() { return G.host; }, get stateSeq() { return G._stateSeq; }, get role() { return G.transport?.role || ''; },
     get mapProgress() { return G.mapSyncProgress; }, get renderer() { return G.renderer; },
-    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, get inputState() { return { buildDir: G.buildDir, buildTurn: G.buildTurn, buildSplitterOutputs: G.buildSplitterOutputs, bpFlipH: G.bpFlipH, bpFlipV: G.bpFlipV, pickupHeld: G.pickupHeld, shooting: G.shooting, modal: G.modal, mode: G.mode, wireColor: G.wireColor }; }, act: a => action(a), inspect: id => selectInspector(id),
+    get transport() { return G.transport; }, get modal() { return G.modal; }, get selected() { return G.selected; }, get hover() { return G.hover; }, get touchMode() { return G.touchMode; }, get touchPlacePreview() { return G.touchPlacePreview; }, get pointerOverUi() { return G.pointerOverUi; }, get joined() { return G.joined; }, get zoom() { return G.zoom; }, get bigMap() { return { zoom: G.bigMap.zoom, cx: G.bigMap.cx, cy: G.bigMap.cy, open: G.bigMapOpen }; }, get playerName() { return G.playerName; }, get keybinds() { return { ...G.keybinds }; }, get keyCapture() { return G.keyCapture; }, get keys() { return [...G.keys]; }, get inputState() { return { buildDir: G.buildDir, buildTurn: G.buildTurn, buildSplitterOutputs: G.buildSplitterOutputs, bpFlipH: G.bpFlipH, bpFlipV: G.bpFlipV, pickupHeld: G.pickupHeld, shooting: G.shooting, modal: G.modal, mode: G.mode, wireColor: G.wireColor }; }, act: a => action(a), inspect: id => selectInspector(id),
     debugVehicle() {
       const p = localPlayer(); const vid = p?.vehicleId || null;
       const veh = vid ? G.state?.entities?.[vid] : null;

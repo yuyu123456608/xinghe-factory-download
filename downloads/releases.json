@@ -1,6 +1,16 @@
 {
-  "current": "20261224-fix74",
+  "current": "20261224-fix75",
   "releases": [
+    {
+      "version": "20261224-fix75",
+      "releasedAt": "2026-12-25",
+      "note": "新增独立「设置」面板：集中调整声音开关与音量、画质档位，并支持自定义全部 21 个键盘操作键位（冲突自动互换、支持恢复默认与本地持久化）；画质与音量说明同步更新，原帮助弹窗中的声音/画质控件已迁移到设置并保留反馈入口。",
+      "apkName": "XingheFactory-Android-0085ac8c.apk",
+      "bytes": 440057,
+      "sha256": "0085ac8c19828398c97ceeddc2bee8f6812fd6ee10deb6d9505dcd0fe6c92a71",
+      "recordedAt": "2026-12-24T19:58:57.746Z",
+      "rollbackTo": "20261224-fix74"
+    },
     {
       "version": "20261224-fix74",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 411385,
       "sha256": "31fdb04acaf7a20822074d53285b509a89f626deb4b2ce0da99730272f6958ea",
       "recordedAt": "2026-12-24T14:45:18.115Z",
-      "rollbackTo": "20261224-fix66"
+      "rollbackTo": "20261224-fix66",
+      "pruned": true
     },
     {
       "version": "20261224-fix66",
