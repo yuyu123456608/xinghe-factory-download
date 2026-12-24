@@ -9,7 +9,7 @@ import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } f
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
 import { decodeMapPack } from './map-pack.js';
-import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask } from '../shared/world.js';
+import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask, fuelValue, fuelSlotStackLimit, fuelRoom, furnaceInputLimit } from '../shared/world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2095,6 +2095,19 @@ function invChips(inv, emptyText = '空') {
   if (!entries.length) return `<span class="muted small">${emptyText}</span>`;
   return `<div class="inv-chips">${entries.slice(0, 24).map(([k, v]) => `<span class="inv-chip" title="${escapeHTML(ITEMS[k]?.name || k)}">${itemIconHTML(k, 22)}<span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>×${v}</b></span>`).join('')}</div>`;
 }
+function fuelStatusInfo(e) {
+  const item = e?.fuelItem || 'coal';
+  const fv = fuelValue(item) || 4000000;
+  const max = fuelSlotStackLimit(e, item);
+  const energy = Math.max(0, e?.fuel || 0);
+  const pct = clamp(Math.round(energy / Math.max(1, max * fv) * 100), 0, 100);
+  const count = energy > 0 ? Math.max(1, Math.ceil(energy / fv - 1e-9)) : 0;
+  return { item, max, pct, count, text: `${count} / ${max} 个 · ${pct}%` };
+}
+function fuelRowHTML(e, label = '燃料') {
+  const f = fuelStatusInfo(e);
+  return `<div class="insp-row"><span>${label}</span><b>${f.text}</b></div>${progressHTML(f.pct)}`;
+}
 function fuelButtonsHTML(e, byId = false) {
   const p = localPlayer(); if (!p) return '';
   const fuels = Object.entries(p.inv).filter(([k, v]) => v > 0 && ITEMS[k]?.fuel > 0);
@@ -2157,6 +2170,10 @@ function buildingCanAcceptTransfer(e, item) {
       : { ok: false, msg: '机器人指令中心只接收物流机器人和建设机器人' };
   }
   if ((ITEMS[item]?.fuel || 0) > 0 && (def.burner || def.inserter?.fuel || e.type === 'train')) {
+    if (fuelRoom(e, item) <= 0) {
+      const cur = e.fuelItem && e.fuelItem !== item ? `这一格已有${ITEMS[e.fuelItem]?.name || e.fuelItem}` : '1 格已装满';
+      return { ok: false, msg: `燃料槽只能放 1 格${ITEMS[item]?.name || item}（最多 ${fuelSlotStackLimit(e, item)} 个），${cur}` };
+    }
     return { ok: true, kind: 'fuel' };
   }
   if (def.belt || def.underground || def.splitter) {
@@ -2187,7 +2204,8 @@ function buildingCanAcceptTransfer(e, item) {
       if (!r) return { ok: false, msg: '炉子会自动熔炼已解锁的对应原料，不接收这种物品' };
       const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
       if (!ing) return { ok: false, msg: '该物品不是可熔炼原料' };
-      if ((e.inv?.[item] || 0) >= ing.count * 10) return { ok: false, msg: '这种原料已经存满（上限为本次配方需求的 10 倍）' };
+      const cap = furnaceInputLimit(item);
+      if ((e.inv?.[item] || 0) >= cap) return { ok: false, msg: `原料槽已满（1 格最多 ${cap} 个${ITEMS[item]?.name || item}）` };
       return { ok: true, kind: 'item' };
     }
     if (!e.recipe) return { ok: false, msg: '请先在检视面板选择生产配方，再存入原料' };
@@ -2210,17 +2228,7 @@ function buildingTransferRemaining(ent, item) {
   const def = BUILDINGS[ent.type] || {};
   let limit = have;
   if (info.kind === 'fuel') {
-    const fmax = ent.fuelMax || (ent.type === 'train' ? 200e6 : def.burner ? def.burner.usage * 20 : def.inserter?.fuel ? def.inserter.energy * 20 : 0);
-    const fv = ITEMS[item]?.fuel || 0;
-    if (fmax <= 0 || fv <= 0) return { ok: true, limit: 0 };
-    let fuel = ent.fuel || 0, n = 0;
-    while (n < have && n < 500) {
-      const room = fmax - fuel;
-      if (room < fv * 0.25) break;
-      fuel = Math.min(fmax, fuel + fv);
-      n++;
-    }
-    limit = n;
+    limit = Math.min(have, fuelRoom(ent, item));
   } else if (info.kind === 'robot') {
     const kind = item === 'logistic-robot' ? 'logistic' : 'construction';
     limit = Math.min(have, Math.max(0, 50 - (ent.robotCounts?.[kind] || 0)));
@@ -2235,7 +2243,10 @@ function buildingTransferRemaining(ent, item) {
   } else if (def.machine) {
     const r = isAutoFurnaceDef(def) ? furnaceRecipeForItem(G.state, def, item) : (ent.recipe ? RECIPES[ent.recipe] : null);
     const ing = r?.ingredients?.find(g => g.item === item && !ITEMS[g.item]?.fluid);
-    if (ing) limit = Math.min(have, Math.max(0, ing.count * 10 - (ent.inv?.[item] || 0)));
+    if (ing) {
+      const cap = isAutoFurnaceDef(def) ? furnaceInputLimit(item) : ing.count * 10;
+      limit = Math.min(have, Math.max(0, cap - (ent.inv?.[item] || 0)));
+    }
   }
   return { ok: true, limit };
 }
@@ -2256,12 +2267,12 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
     slotHTML = `<div class="storage-slot-title">已装入机器人</div><div class="inv-chips"><span class="inv-chip">${itemIconHTML('logistic-robot', 22)}<span>物流机器人</span><b>×${rc.logistic || 0}</b></span><span class="inv-chip">${itemIconHTML('construction-robot', 22)}<span>建设机器人</span><b>×${rc.construction || 0}</b></span></div><div class="muted small">在右下背包里把物流机器人或建设机器人存入这里即可装入。</div>`;
   } else if (def.machine && !def.rocketSilo) {
     const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
-    if (inE.length) slotHTML += `<div class="storage-slot-title">输入原料（${isAutoFurnaceDef(def) ? '自动熔炼' : '随配方消耗'}）</div>${chipsPlain(inE)}`;
-    if (outE.length) slotHTML += `<div class="storage-slot-title">输出成品（可取出）</div>${chipsOut(outE)}`;
+    if (inE.length) slotHTML += `<div class="storage-slot-title">输入原料（${isAutoFurnaceDef(def) ? '1 格原料槽，自动熔炼' : '随配方消耗'}）</div>${chipsPlain(inE)}`;
+    if (outE.length) slotHTML += `<div class="storage-slot-title">输出成品（${isAutoFurnaceDef(def) ? '1 格产物槽，' : ''}可取出）</div>${chipsOut(outE)}`;
     if (!inE.length && !outE.length) slotHTML += '<div class="muted small">暂无物品</div>';
     if (def.burner) {
-      const fuelPct = clamp(Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100), 0, 100);
-      slotHTML += `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${fuelPct}%</b></div><div class="progress-line"><div data-fuel-bar style="width:${fuelPct}%"></div></div>`;
+      const fs = fuelStatusInfo(e);
+      slotHTML += `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${fs.text}</b></div><div class="progress-line"><div data-fuel-bar style="width:${fs.pct}%"></div></div>`;
     }
   } else if (def.reactor) {
     const inE = invEntriesOf(e.inv), outE = invEntriesOf(e.out);
@@ -2287,8 +2298,8 @@ function buildingStoragePaneHTML(e, { dropZone = false, dragFrom = '' } = {}) {
       : '发射井里还没有卫星，在右下背包里把卫星存入这里。';
     slotHTML = invE.length ? `<div class="storage-slot-title">内部物品（可取出）</div>${chipsOut(invE)}` : `<div class="muted small">${emptyText}</div>`;
   } else if (def.burner || def.inserter?.fuel || e.type === 'train') {
-    const pct = clamp(Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100), 0, 100);
-    slotHTML = `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${pct}%</b></div><div class="progress-line"><div data-fuel-bar style="width:${pct}%"></div></div>${def.boiler ? '<div class="muted small">暂无物品</div>' : '<div class="muted small">在右下背包里把煤炭、木材等可燃物存入这里。</div>'}`;
+    const fs = fuelStatusInfo(e);
+    slotHTML = `<div class="insp-row"><span>燃料槽</span><b data-fuel-pct>${fs.text}</b></div><div class="progress-line"><div data-fuel-bar style="width:${fs.pct}%"></div></div>${def.boiler ? '<div class="muted small">暂无物品</div>' : '<div class="muted small">在右下背包里把煤炭、木材等可燃物存入这里（1 格，煤炭最多 50 个）。</div>'}`;
   } else {
     slotHTML = '<div class="muted small">这个建筑没有可存取的物品。</div>';
   }
@@ -2527,9 +2538,9 @@ function renderInspector() {
       const r = RECIPES[e.recipe];
       const pct = Math.min(100, (e.progress || 0) / r.time * 100);
       html += `<div class="insp-row"><span>进度</span><b>${pct.toFixed(0)}% · 速度 ×${(def.machine.speed * (def.electric ? (e.sat ?? 1) : 1)).toFixed(2)}</b></div>${progressHTML(pct, def.electric ? 'blue' : '')}`;
-    } else if (autoFurnace) html += `<div class="muted small">自动熔炼：直接送入原料，炉子会按投入自动产出对应成品，混放不同原料也能分别处理。</div>`;
+    } else if (autoFurnace) html += `<div class="muted small">自动熔炼：直接送入原料，炉子会按投入自动产出对应成品，混放不同原料也能分别处理。原料槽与产物槽各 1 格，按物品堆叠上限封顶（如铁矿石 50、铁板 100），燃料槽 1 格最多 50 个煤炭。</div>`;
     else html += `<div class="muted small">选择一个配方后，机械臂才能往机器里送入对应原料。</div>`;
-    if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
+    if (def.burner) html += fuelRowHTML(e) + fuelButtonsHTML(e);
     if (def.fluid) html += fluidHTML(e);
     if (e.rocketSilo) html += `<div class="insp-row"><span>火箭部件</span><b>${e.parts || 0} / 100</b></div>${progressHTML((e.parts || 0) / 100 * 100)}<div class="insp-row"><span>发射井内卫星</span><b>${(e.inv?.satellite || 0) > 0 ? '已装入（发射后送 1000 个太空科技包）' : '未装入'}</b></div><div class="muted small">制造满 100 个火箭部件后自动发射，完成通关；发射前把卫星放进发射井（可从下方存入或让机械臂送入）。</div>`;
     html += `</div>${storageTransferHTML(e)}${modulesHTML(e, def)}${circuitPresetHTML(e, def)}`;
@@ -2538,7 +2549,7 @@ function renderInspector() {
   else if (def.inserter) {
     const ins = def.inserter;
     html += `<div class="insp-section"><div class="insp-row"><span>搬运周期</span><b>${ins.cycle} 秒 · 每趟 ${ins.stack} 个</b></div><div class="insp-row"><span>抓取距离</span><b>身后 ${ins.reach} 格 → 身前 ${ins.reach} 格</b></div><div class="insp-row"><span>手上物品</span><b>${e.held ? `${escapeHTML(ITEMS[e.held.it]?.name || e.held.it)} ×${e.held.n}` : '空'}</b></div>`;
-    if (ins.fuel) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
+    if (ins.fuel) html += fuelRowHTML(e) + fuelButtonsHTML(e);
     html += `</div>`;
     if (ins.fuel) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入燃烧机械臂即可补充燃料。');
     html += `<div class="insp-section"><div class="insp-section-title">电路条件（接入红/绿线后生效）</div>
@@ -2591,8 +2602,8 @@ function renderInspector() {
     const ore = oreAtTile(e.x, e.y);
     const names = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿' };
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
-    if (def.burner) html += `<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}`;
-    html += `<div class="muted small">采矿机会自动把矿石吐到它面朝方向的 1 格内（传送带、箱子或能接收该矿石的机器），也可以让机械臂从采矿机里抓取。</div></div><div class="insp-section"><div class="insp-section-title">输出缓冲</div>${invChips(e.out, '暂无产出')}</div>`;
+    if (def.burner) html += fuelRowHTML(e) + fuelButtonsHTML(e);
+    html += `<div class="muted small">采矿机会把挖到的矿物直接输出到正面 1 格：传送带、箱子、炉子等能接收该矿物的容器，或直接掉在正面地面（每格最多叠 1 组，如铁矿石 50 个）。正面被堵住或装满时采矿机会停工。采矿机没有内部矿物缓冲，不能用机械臂或手从采矿机里取矿。</div></div>`;
     if (def.burner) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
     html += circuitPresetHTML(e, def);
   } else if (def.pumpjack) {
@@ -2622,7 +2633,7 @@ function renderInspector() {
   }
   // 流体与发电
   else if (def.boiler) {
-    html += `<div class="insp-section insp-boiler"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}<div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e)}</div>${storageTransferHTML(e)}${circuitPresetHTML(e, def)}`;
+    html += `<div class="insp-section insp-boiler"><div class="insp-row"><span>效率</span><b>水 60/秒 → 蒸汽 60/秒 · 1.8 兆瓦</b></div>${fluidHTML(e)}${fuelRowHTML(e)}${fuelButtonsHTML(e)}</div>${storageTransferHTML(e)}${circuitPresetHTML(e, def)}`;
   } else if (def.steamEngine) {
     const se = def.steamEngine || { power: 900000, steam: 30 };
     html += `<div class="insp-section"><div class="insp-row"><span>额定功率</span><b>${(se.power / 1e6).toFixed(2)} 兆瓦（耗蒸汽 ${se.steam}/秒）</b></div><div class="insp-row"><span>当前发电</span><b>${Math.round((e.produced || 0) / 1000)} 千瓦</b></div>${fluidHTML(e)}<div class="muted small">消耗蒸汽发电，必须通过电线杆并入电网。蒸汽来自锅炉（燃煤）或核反应堆经换热器产生的蒸汽。</div></div>`;
@@ -2953,6 +2964,7 @@ function storagePaneLiveSig(e) {
   return JSON.stringify([
     invEntriesOf(e.inv), invEntriesOf(e.out), e.robotCounts || null,
     Array.isArray(e.items) ? e.items.map(it => [it.it, it.n || 1]) : null,
+    e.fuel || 0, e.fuelMax || 0, e.fuelItem || null,
     e.fluids || null, e.role || null
   ]);
 }
@@ -2961,9 +2973,9 @@ function liveUpdateTransferUI() {
   if (G.modal !== 'inventory' || G.invTab === 'craft') return;
   const ent = modalTransferEntity(); if (!ent) return;
   const pane = document.querySelector('#modalBody .building-pane'); if (!pane) return;
-  const pct = clamp(Math.round((ent.fuel || 0) / (ent.fuelMax || 1) * 100), 0, 100);
-  pane.querySelectorAll('[data-fuel-pct]').forEach(el => { const t = pct + '%'; if (el.textContent !== t) el.textContent = t; });
-  pane.querySelectorAll('[data-fuel-bar]').forEach(el => { const w = pct + '%'; if (el.style.width !== w) el.style.width = w; });
+  const fs = fuelStatusInfo(ent);
+  pane.querySelectorAll('[data-fuel-pct]').forEach(el => { if (el.textContent !== fs.text) el.textContent = fs.text; });
+  pane.querySelectorAll('[data-fuel-bar]').forEach(el => { const w = fs.pct + '%'; if (el.style.width !== w) el.style.width = w; });
   const sig = storagePaneLiveSig(ent);
   if (pane.dataset.liveSig === sig) return;
   const tmp = document.createElement('div');
@@ -3972,7 +3984,7 @@ function renderHelpModal(body) {
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”与“弯道”（手持传送带时切换直行/左拐/右拐）。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
     <div class="help-card"><h4>自动化核心流程</h4><ul>
-      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子，它会自动吐出矿石；也可以让机械臂直接抓走。</li>
+      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子/炉子，它会自动把矿石直接输出进去（也可直接掉在正前方地面）；正面堵住或装满时停工。采矿机没有内部矿物槽，不能用机械臂或手从里面取矿。</li>
       <li><b>传送带：</b>每条传送带分为上、下两条独立轨道，每轨每格最多 4 件、整格最多 8 件；采矿机和玩家手动投料会自动交替投放到两轨，机械臂固定投放到远离自身的一侧轨道（同向/反向时落在传送带右侧轨道），转弯时内外轨自动对应，地下带进出口保持原轨道。点击分流器可设置输出方向（前方/左侧/右侧，可多选）、优先出口、过滤物品及过滤物品去向。</li>
       <li><b>熔炼：</b>所有炉子（石炉、钢炉、电炉）无需也不能手动选择配方，会按投入的原料自动熔炼对应产物：铁矿石→铁板、铜矿石→铜板、石料×2→石砖、铁板×5→钢板（需解锁炼钢）；混放不同原料也会分别处理。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
       <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。向传送带投料时固定落在远离机械臂的一侧轨道；机械臂与传送带同向或反向时，落在传送带自身视角的右侧轨道。</li>

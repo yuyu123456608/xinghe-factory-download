@@ -1246,6 +1246,19 @@ export function containerCapacityText(e) {
 }
 export function containerName(e) { return e.train ? '列车车厢' : (BUILDINGS[e.type]?.name ?? '容器'); }
 
+// 旧存档迁移：采矿机过去的内部产物缓冲改为掉在正面地面（不丢矿）
+function flushLegacyMinerOut(state, e) {
+  const items = Object.entries(e.out || {}).filter(([, v]) => v > 0);
+  if (!items.length) return;
+  if (!Array.isArray(state.groundItems)) state.groundItems = [];
+  const d = DIRS[e.dir & 3] || DIRS[0];
+  let fx = e.x + d.dx, fy = e.y + d.dy;
+  if (!inMap(fx, fy)) { fx = e.x; fy = e.y; }
+  for (const [item, n] of items) {
+    state.groundItems.push({ id: 'g' + (state.nextId++), item, count: n, ammo: null, x: fx + 0.5, y: fy + 0.5, pickupDelay: 1.2, age: 0 });
+  }
+}
+
 export function initEntityState(state, e, opts = {}) {
   const def = BUILDINGS[e.type];
   if (!def) return;
@@ -1256,9 +1269,24 @@ export function initEntityState(state, e, opts = {}) {
   if (def.belt) e.beltTurn = normalizeBeltTurn(e.beltTurn);
   if (def.underground || def.pipeGround) { e.role = e.role || 'entry'; e.pairId = e.pairId || null; }
   if (def.moduleSlots && !Array.isArray(e.modules)) e.modules = [];
+  const usesFuel = !!(def.burner || def.inserter?.fuel || e.type === 'train');
+  if (usesFuel) {
+    e.fuel = e.fuel || 0;
+    // 原版：燃料槽 1 格，最多堆叠 50 个煤炭（每格按该燃料的堆叠上限）；旧存档没有 fuelItem 时按煤炭迁移
+    if (e.fuel > 0 && !e.fuelItem) {
+      e.fuelItem = 'coal';
+      const fv = fuelValue('coal') || 4e6;
+      const cap = fuelSlotStackLimit(e, 'coal') * fv;
+      e.fuel = Math.min(cap, Math.max(1, Math.ceil(e.fuel / fv - 1e-9)) * fv);
+    }
+    if (e.fuel <= 0) e.fuelItem = null;
+    const fuelItem = e.fuelItem || 'coal';
+    const cap = fuelCapEnergy(e, fuelItem);
+    if (e.fuelItem) e.fuelMax = cap;
+    else if (!e.fuelMax) e.fuelMax = cap;
+  }
   if (def.inserter) {
     e.held = null; e.timer = 0; e.working = false; e.sat = 1;
-    if (def.inserter.fuel) { e.fuel = e.fuel || 0; e.fuelMax = e.fuelMax || def.inserter.energy * 20; }
     e.condSignal = e.condSignal || ''; e.condOp = e.condOp || '>'; e.condValue = e.condValue ?? 0;
   }
   if (def.chest) e.inv = e.inv || {};
@@ -1267,14 +1295,14 @@ export function initEntityState(state, e, opts = {}) {
     if (isAutoFurnaceDef(def)) e.recipe = null;
     else e.recipe = e.recipe ?? null;
     e.progress = e.progress || 0; e.inv = e.inv || {}; e.out = e.out || {}; e.working = false; e.sat = 1;
-    if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
   }
   if (def.miner) {
-    e.progress = e.progress || 0; e.out = e.out || {}; e.working = false; e.sat = 1;
-    if (def.burner) { e.fuel = e.fuel || 0; e.fuelMax = def.burner.usage * 20; }
+    e.progress = e.progress || 0; e.working = false; e.sat = 1;
+    // 原版采矿机没有内部矿物槽：旧存档里遗留的输出缓冲改掉到正面地面，避免丢矿
+    if (e.out && invTotal(e.out) > 0) flushLegacyMinerOut(state, e);
+    delete e.out;
   }
   if (def.fluid) e.fluids = e.fluids || {};
-  if (def.burner && !def.machine && !def.miner) { e.fuel = e.fuel || 0; e.fuelMax = e.fuelMax || def.burner.usage * 20; }
   if (def.boiler) { e.working = false; e.sat = 1; }
   if (def.steamEngine) { e.produced = 0; e.sat = 1; }
   if (e.type === 'offshore-pump') e.sat = 1;
@@ -1401,28 +1429,51 @@ export function refundEntityToPlayer(e, player) {
 
 // ── 燃料 ────────────────────────────────────────────────────
 export function fuelValue(item) { return ITEMS[item]?.fuel || 0; }
+// 原版燃料槽固定 1 格：煤炭/矿石等按物品堆叠上限（煤炭 50）；列车沿用 50 煤的总容量
+export function fuelSlotStackLimit(e, item) {
+  if (e?.type === 'train') return 50;
+  return itemStackSize(item);
+}
+export function fuelCapEnergy(e, item) {
+  if (e?.type === 'train') return 200e6;
+  return fuelSlotStackLimit(e, item) * (fuelValue(item) || 0);
+}
 export function fuelMaxFor(e) {
   const def = BUILDINGS[e.type];
   if (e.type === 'train') return 200e6;
-  if (def.burner) return def.burner.usage * 20;
-  if (def.inserter?.fuel) return def.inserter.energy * 20;
-  if (def.machine?.fuel) return def.burner.usage * 20;
+  if (def?.burner || def?.inserter?.fuel || def?.machine?.fuel) return fuelCapEnergy(e, 'coal');
   return 0;
+}
+export function fuelItemCount(e, item = null) {
+  if (!e || !((e.fuel || 0) > 0)) return 0;
+  const kind = item || e.fuelItem || 'coal';
+  const fv = fuelValue(kind);
+  if (fv <= 0) return 0;
+  return Math.max(1, Math.ceil((e.fuel || 0) / fv - 1e-9));
+}
+// 燃料槽此刻还能放入多少个这种燃料（不同燃料不能混进同一格）
+export function fuelRoom(e, item) {
+  const fv = fuelValue(item);
+  if (!e || fv <= 0) return 0;
+  const cap = fuelCapEnergy(e, item);
+  if ((e.fuel || 0) <= 0) return Math.floor(cap / fv + 1e-9);
+  if (e.fuelItem && e.fuelItem !== item) return 0;
+  return Math.max(0, Math.floor((cap - (e.fuel || 0)) / fv + 1e-9));
 }
 export function canTakeFuel(e, item) { return fuelValue(item) > 0 && (BUILDINGS[e.type]?.burner || BUILDINGS[e.type]?.inserter?.fuel || e.type === 'train'); }
 export function addFuel(e, item, count = 1) {
-  let left = count;
-  while (left > 0) {
-    const max = e.fuelMax || fuelMaxFor(e);
-    const room = max - (e.fuel || 0);
-    if (room <= 0) break;
-    const fv = fuelValue(item);
-    if (fv <= 0) break;
-    if (room < fv * 0.25) break;
-    e.fuel = Math.min(max, (e.fuel || 0) + fv);
-    left--;
-  }
-  return count - left;
+  const fv = fuelValue(item);
+  if (fv <= 0 || count <= 0) return 0;
+  if ((e.fuel || 0) <= 0) { e.fuel = 0; e.fuelItem = item; }
+  else if (!e.fuelItem) e.fuelItem = item;
+  else if (e.fuelItem !== item) return 0;
+  const cap = fuelCapEnergy(e, item);
+  const room = Math.max(0, Math.floor((cap - (e.fuel || 0)) / fv + 1e-9));
+  const put = Math.min(count, room);
+  if (put <= 0) return 0;
+  e.fuel = Math.min(cap, (e.fuel || 0) + put * fv);
+  e.fuelMax = cap;
+  return put;
 }
 export function burnFuel(e, dt) {
   const def = BUILDINGS[e.type];
@@ -1430,6 +1481,7 @@ export function burnFuel(e, dt) {
   if (!usage) return false;
   if ((e.fuel || 0) <= 0) return false;
   e.fuel = Math.max(0, e.fuel - usage * dt);
+  if (e.fuel <= 1e-6) { e.fuel = 0; e.fuelItem = null; }
   return true;
 }
 
@@ -1966,6 +2018,9 @@ export function fluidNetworkTake(state, start, type, amount) {
 export function isAutoFurnaceDef(def) {
   return !!(def?.machine && def.machine.cats.includes('smelting'));
 }
+// 原版炉子：原料槽 1 格、产物槽 1 格，均按物品堆叠上限（铁矿石 50、铁板 100 等）
+export function furnaceInputLimit(item) { return itemStackSize(item); }
+export function furnaceOutputLimit(item) { return itemStackSize(item); }
 export function furnaceAutoRecipes(state, def) {
   if (!isAutoFurnaceDef(def)) return [];
   const unlocked = state?.unlockedRecipes;
@@ -1989,17 +2044,17 @@ export function machineAcceptsItem(e, item) {
   if (def.reactor) return item === 'uranium-fuel-cell';
   if (def.rocketSilo && item === 'satellite') return true;
   if (def.machine) {
-    if (def.burner && fuelValue(item) > 0 && (e.fuel || 0) < (e.fuelMax || 0) * 0.8) return true;
+    if (def.burner && fuelValue(item) > 0) return fuelRoom(e, item) > 0;
     if (isAutoFurnaceDef(def)) return !!furnaceRecipeForItem(null, def, item);
     const r = getMachineRecipe(e);
     if (r && r.ingredients.some(g => g.item === item)) return true;
     return false;
   }
   if (def.miner) {
-    if (def.burner && fuelValue(item) > 0) return true;
+    if (def.burner && fuelValue(item) > 0) return fuelRoom(e, item) > 0;
     return false;
   }
-  if (def.boiler) return fuelValue(item) > 0;
+  if (def.boiler) return fuelValue(item) > 0 && fuelRoom(e, item) > 0;
   return false;
 }
 export function depositItem(state, target, item, n = 1, lane = undefined) {
@@ -2043,15 +2098,16 @@ export function depositItem(state, target, item, n = 1, lane = undefined) {
     if (take <= 0) return 0;
     invAdd(target.inv, item, take); return take;
   }
-  if (def.burner && fuelValue(item) > 0 && (target.fuel || 0) < (target.fuelMax || fuelMaxFor(target)) * 0.9) {
-    return addFuel(target, item, n);
+  if (def.burner && fuelValue(item) > 0) {
+    return fuelRoom(target, item) > 0 ? addFuel(target, item, n) : 0;
   }
   if (def.machine) {
     const r = isAutoFurnaceDef(def) ? furnaceRecipeForItem(state, def, item) : getMachineRecipe(target);
     if (!r) return 0;
     const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
     if (!ing) return 0;
-    const maxKeep = ing.count * 10;
+    // 原版炉子原料槽 1 格：按该物品堆叠上限（铁矿石/铜矿石/石料 50，铁板 100 等）；其他机器沿用配方需求 10 倍
+    const maxKeep = isAutoFurnaceDef(def) ? furnaceInputLimit(item) : ing.count * 10;
     const have = target.inv[item] || 0;
     const take = Math.min(n, Math.max(0, maxKeep - have));
     if (take <= 0) return 0;
@@ -2176,15 +2232,15 @@ function destinationAcceptsItem(state, dst, item, lane = undefined) {
   if (def.reactor) return item === 'uranium-fuel-cell' && (dst.inv?.[item] || 0) < 10;
   if (def.rocketSilo && item === 'satellite') return (dst.inv?.[item] || 0) < 1;
   if (def.burner) {
-    const fmax = dst.fuelMax || fuelMaxFor(dst);
-    if (fuelValue(item) > 0) return fmax > 0 && (dst.fuel || 0) < fmax * 0.42;
+    if (fuelValue(item) > 0) return fuelRoom(dst, item) > 0;
   }
   if (def.machine) {
     const r = isAutoFurnaceDef(def) ? furnaceRecipeForItem(state, def, item) : getMachineRecipe(dst);
     if (!r) return false;
     const ing = r.ingredients.find(g => g.item === item && !ITEMS[g.item]?.fluid);
     if (!ing) return false;
-    return (dst.inv?.[item] || 0) < ing.count * 10;
+    const limit = isAutoFurnaceDef(def) ? furnaceInputLimit(item) : ing.count * 10;
+    return (dst.inv?.[item] || 0) < limit;
   }
   return false;
 }
@@ -2209,13 +2265,17 @@ function sourceTakeableItems(src) {
   else if (def.turret) { for (const it of [def.turret.ammo2, def.turret.ammo]) if (src.inv?.[it] > 0) list.push({ it, n: src.inv[it] }); }
   return list;
 }
+// 机械臂优先给燃料槽没满的燃烧建筑补燃料（原版会把 1 格燃料槽补满）
+function orderedFuelNeeded(dst) {
+  if (!dst) return false;
+  return fuelRoom(dst, dst.fuelItem || 'coal') > 0;
+}
 function pickInserterItem(state, src, dst, lane = undefined) {
   if (!src || !dst || dst.ghost) return null;
   const cands = sourceTakeableItems(src);
   if (!cands.length) return null;
   const dstDef = BUILDINGS[dst.type];
-  const fmax = dstDef?.burner ? (dst.fuelMax || fuelMaxFor(dst)) : 0;
-  const fuelLow = fmax > 0 && (dst.fuel || 0) < fmax * 0.4;
+  const fuelLow = !!dstDef?.burner && orderedFuelNeeded(dst);
   const ordered = fuelLow ? [...cands].sort((a, b) => (fuelValue(b.it) > 0 ? 1 : 0) - (fuelValue(a.it) > 0 ? 1 : 0)) : cands;
   for (const c of ordered) if (destinationAcceptsItem(state, dst, c.it, lane)) return c;
   return null;
@@ -2320,7 +2380,8 @@ export function entityWantsPower(state, e) {
     return !!containerHasTakeable(containerAt(state, srcP.x, srcP.y));
   }
   if (def.miner) {
-    return !!minerOreTarget(state, e) && invTotal(e.out || {}) < 60;
+    const target = minerOreTarget(state, e);
+    return !!target && minerCanOutput(state, e, oreItem(target.ore));
   }
   if (def.pumpjack) return oreAt(state, e.x, e.y).ore === 6;
   if (def.lamp) return !!e.lit;
@@ -2557,9 +2618,13 @@ function consumeCraftIngredients(state, e, r) {
   }
 }
 function canOutputRecipe(state, e, r) {
+  const furnace = isAutoFurnaceDef(BUILDINGS[e.type]);
   for (const g of r.results) {
     if (ITEMS[g.item]?.fluid) {
       if (fluidNetworkRoom(state, e, g.item) < g.count - 1e-6) return false;
+    } else if (furnace) {
+      // 原版炉子产物槽 1 格：满 1 组堆叠（铁板 100 等）后停止生产等待取出
+      if ((e.out?.[g.item] || 0) + g.count > furnaceOutputLimit(g.item)) return false;
     }
   }
   return true;
@@ -2610,6 +2675,12 @@ function produceRecipeResults(state, e, r, events, player, prodBonus = 0) {
         // 产能模块产生额外产出，使用确定性随机保证存档一致
         const bonus = count * prodBonus;
         count += Math.floor(bonus) + (nextRand(state) < (bonus - Math.floor(bonus)) ? 1 : 0);
+      }
+      if (isAutoFurnaceDef(BUILDINGS[e.type])) {
+        // 炉子产物槽 1 格：产能奖励也不能把产物槽顶出堆叠上限
+        const room = Math.max(0, furnaceOutputLimit(g.item) - (e.out?.[g.item] || 0));
+        count = Math.min(count, room);
+        if (count <= 0) continue;
       }
       invAdd(e.out, g.item, count);
       recordCraft(state, g.item, count, events);
@@ -2850,6 +2921,45 @@ function minerOreTarget(state, e) {
   return best;
 }
 
+function minerFrontTile(e) {
+  const d = DIRS[e.dir & 3] || DIRS[0];
+  return { x: e.x + d.dx, y: e.y + d.dy };
+}
+function minerGroundStack(state, fx, fy, item) {
+  if (!Array.isArray(state.groundItems)) return null;
+  for (const g of state.groundItems) {
+    if (!g || g.item !== item || g.ammo != null) continue;
+    if (Math.floor(g.x) === fx && Math.floor(g.y) === fy) return g;
+  }
+  return null;
+}
+// 原版采矿机没有内部矿物缓冲：只有正面一格能接收（容器/传送带/炉子等或地面堆叠）才能继续挖
+function minerCanOutput(state, e, item) {
+  const f = minerFrontTile(e);
+  if (!inMap(f.x, f.y)) return false;
+  const dst = containerAt(state, f.x, f.y);
+  if (dst) return destinationAcceptsItem(state, dst, item);
+  const g = minerGroundStack(state, f.x, f.y, item);
+  return !g || (g.count || 0) < itemStackSize(item);
+}
+function minerOutputOne(state, e, item) {
+  const f = minerFrontTile(e);
+  if (!inMap(f.x, f.y)) return 0;
+  const dst = containerAt(state, f.x, f.y);
+  if (dst) return depositItem(state, dst, item, 1) > 0 ? 1 : 0;
+  if (!Array.isArray(state.groundItems)) state.groundItems = [];
+  const lim = itemStackSize(item);
+  const g = minerGroundStack(state, f.x, f.y, item);
+  if (g) {
+    if ((g.count || 0) >= lim) return 0;
+    g.count = (g.count || 0) + 1; g.age = 0;
+    g.pickupDelay = Math.max(Number(g.pickupDelay) || 0, 1.2);
+    return 1;
+  }
+  if (state.groundItems.length >= 240) return 0;
+  state.groundItems.push({ id: 'g' + (state.nextId++), item, count: 1, ammo: null, x: f.x + 0.5, y: f.y + 0.5, pickupDelay: 1.2, age: 0 });
+  return 1;
+}
 function updateMiner(state, e, dt, events, player) {
   const def = BUILDINGS[e.type];
   if (!def.miner || e.ghost) return;
@@ -2863,16 +2973,9 @@ function updateMiner(state, e, dt, events, player) {
     e.working = false; return;
   }
   if (e.oreDepletedNotified) e.oreDepletedNotified = false;
-  // 自动向面前一格输出
-  if (invTotal(e.out) > 0) {
-    const d = DIRS[e.dir];
-    const dst = containerAt(state, e.x + d.dx, e.y + d.dy);
-    if (dst) for (const it of Object.keys(e.out)) {
-      const put = depositItem(state, dst, it, e.out[it]);
-      if (put > 0) { invRemove(e.out, it, put); if ((e.out[it] || 0) <= 0) delete e.out[it]; }
-    }
-  }
-  if (!target) { e.working = false; return; }
+  const oreItemId = oreItem(target.ore);
+  // 正面一格被堵住/装满时停工，不消耗燃料也不挖矿
+  if (!minerCanOutput(state, e, oreItemId)) { e.working = false; return; }
   if (def.burner) { if ((e.fuel || 0) <= 0 || !burnFuel(e, dt)) { e.working = false; return; } }
   else {
     if ((e.sat ?? 0) <= 0.02) { e.working = false; return; }
@@ -2884,18 +2987,21 @@ function updateMiner(state, e, dt, events, player) {
   const tm = getTechMods(state);
   const prodChance = (mods.productivity || 0) + (tm.minerProd || 0);
   while (e.progress >= 1) {
-    e.progress -= 1;
     const cur = minerOreTarget(state, e);
     if (!cur) break;
+    const item = oreItem(cur.ore);
+    if (!minerCanOutput(state, e, item)) break;
     if (cur.ore === 5) {
       if (fluidNetworkAmount(state, e, 'sulfuric-acid') < 1 - 1e-6) break;
       fluidNetworkTake(state, e, 'sulfuric-acid', 1);
     }
-    const item = oreItem(cur.ore);
+    const first = minerOutputOne(state, e, item);
+    if (!first) break;
+    e.progress -= 1;
     let extra = Math.floor(prodChance);
     if (nextRand(state) < (prodChance - extra)) extra++;
-    const total = 1 + extra;
-    invAdd(e.out, item, total);
+    let total = 1;
+    for (let k = 0; k < extra; k++) if (minerOutputOne(state, e, item)) total++;
     if (item === 'uranium-ore') recordMined(state, 'uranium-ore', total, events);
     const left = cur.amt - 1;
     setOre(state, cur.x, cur.y, left <= 0 ? 0 : cur.ore, left, events);
