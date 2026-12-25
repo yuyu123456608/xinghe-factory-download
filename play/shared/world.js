@@ -2541,10 +2541,33 @@ export function depositItem(state, target, item, n = 1, lane = undefined) {
   }
   return 0;
 }
+// 实体类型列表缓存：按 entityRev 失效，避免每 tick 多次全量扫描所有实体找列车/换热器/维修站/炮塔等
+const _typeListCache = new WeakMap();
+function getTypeList(state, key, pred) {
+  const rev = Number(state._entityRev) || 0;
+  let cache = _typeListCache.get(state);
+  if (!cache || cache.rev !== rev) { cache = { rev, lists: new Map() }; _typeListCache.set(state, cache); }
+  let list = cache.lists.get(key);
+  if (!list) {
+    list = [];
+    for (const id in state.entities) {
+      const e = state.entities[id];
+      if (e && !e._removed && pred(e)) list.push(e);
+    }
+    cache.lists.set(key, list);
+  }
+  return list;
+}
+// 列车列表缓存：findTrainCarAt 每次取货/供电判断都会被调用，不能每次遍历全部实体（大存档下会退化成 O(N²) 卡顿）
+function getTrainList(state) {
+  return getTypeList(state, 'train', e => e.type === 'train');
+}
 function findTrainCarAt(state, x, y) {
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (e.type !== 'train' || !e.carPos) continue;
+  const list = getTrainList(state);
+  if (!list.length) return null;
+  for (let ti = 0; ti < list.length; ti++) {
+    const e = list[ti];
+    if (!e.carPos) continue;
     for (let ci = 0; ci < e.carPos.length; ci++) {
       const cp = e.carPos[ci];
       if (cp && Math.abs(cp.x - (x + 0.5)) <= 0.72 && Math.abs(cp.y - (y + 0.5)) <= 0.72) {
@@ -2847,23 +2870,67 @@ export function entityWantsPower(state, e) {
 }
 // 电网每 tick 复用收集数组，避免反复分配
 const _powerPoles = [], _powerConsumers = [], _powerProducers = [], _powerOffSwitches = [];
-function updatePower(state, dt, events) {
+const POWER_POLE_BUCKET = 8;
+function updatePower(state, dt, events, allEntities = null) {
   // 收集电线杆（复用数组）
   const poles = _powerPoles, consumers = _powerConsumers, producers = _powerProducers, offSwitches = _powerOffSwitches;
   poles.length = 0; consumers.length = 0; producers.length = 0; offSwitches.length = 0;
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (e.ghost) continue;
-    const def = BUILDINGS[e.type];
-    if (!def) continue;
-    if (def.pole) poles.push(e);
-    if (def.electric) consumers.push(e);
-    if (def.solar || def.wind || def.steamEngine || def.accumulator) producers.push(e);
-    if (def.powerSwitch && (e.enabled === false || !circuitPresetAllows(state, e))) offSwitches.push(e);
+  if (Array.isArray(allEntities)) {
+    for (let i = 0; i < allEntities.length; i++) {
+      const e = allEntities[i];
+      if (e.ghost) continue;
+      const def = BUILDINGS[e.type];
+      if (!def) continue;
+      if (def.pole) poles.push(e);
+      if (def.electric) consumers.push(e);
+      if (def.solar || def.wind || def.steamEngine || def.accumulator) producers.push(e);
+      if (def.powerSwitch && (e.enabled === false || !circuitPresetAllows(state, e))) offSwitches.push(e);
+    }
+  } else {
+    for (const id in state.entities) {
+      const e = state.entities[id];
+      if (e.ghost) continue;
+      const def = BUILDINGS[e.type];
+      if (!def) continue;
+      if (def.pole) poles.push(e);
+      if (def.electric) consumers.push(e);
+      if (def.solar || def.wind || def.steamEngine || def.accumulator) producers.push(e);
+      if (def.powerSwitch && (e.enabled === false || !circuitPresetAllows(state, e))) offSwitches.push(e);
+    }
   }
+  // 电网连接与归属查询用 8×8 空间桶：大基地里电线杆成百上千，原来全量两两比较 + 每个设备扫描所有电杆会退化成 O(N²)
+  const poleCount = poles.length;
+  const poleInfo = new Array(poleCount);
+  const buckets = new Map();
+  const bucketKey = (cx, cy) => (cx + 2048) * 8192 + (cy + 2048);
+  let maxWire = 0;
+  for (let i = 0; i < poleCount; i++) {
+    const p = poles[i];
+    const wire = BUILDINGS[p.type].pole.wire;
+    if (wire > maxWire) maxWire = wire;
+    const c = entityCenter(p);
+    const info = { e: p, x: c.x, y: c.y, wire };
+    poleInfo[i] = info;
+    const cx = Math.floor(c.x / POWER_POLE_BUCKET), cy = Math.floor(c.y / POWER_POLE_BUCKET);
+    const k = bucketKey(cx, cy);
+    let arr = buckets.get(k);
+    if (!arr) { arr = []; buckets.set(k, arr); }
+    arr.push(i);
+  }
+  const forEachPoleNear = (x, y, radius, fn) => {
+    if (!poleCount) return;
+    const cx0 = Math.floor((x - radius) / POWER_POLE_BUCKET), cx1 = Math.floor((x + radius) / POWER_POLE_BUCKET);
+    const cy0 = Math.floor((y - radius) / POWER_POLE_BUCKET), cy1 = Math.floor((y + radius) / POWER_POLE_BUCKET);
+    for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+      const arr = buckets.get(bucketKey(cx, cy));
+      if (!arr) continue;
+      for (let z = 0; z < arr.length; z++) fn(arr[z]);
+    }
+  };
   // 断开的电源开关会切断其连接的电杆网络（不是只关掉身边 1.5 格内的设备）。
   const markNearOff = e => {
     e._nearOff = false;
+    if (!offSwitches.length) return;
     const ec = entityCenter(e);
     for (let i = 0; i < offSwitches.length; i++) {
       const s = offSwitches[i], sc = entityCenter(s);
@@ -2873,31 +2940,37 @@ function updatePower(state, dt, events) {
   };
   // 并查集
   const parent = new Map();
-  for (const p of poles) parent.set(p.id, p.id);
+  for (let i = 0; i < poleCount; i++) parent.set(poles[i].id, poles[i].id);
   const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
   const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
-  for (let i = 0; i < poles.length; i++) {
-    const a = poles[i], aw = BUILDINGS[a.type].pole.wire, ac = entityCenter(a);
-    for (let j = i + 1; j < poles.length; j++) {
-      const b = poles[j], bc = entityCenter(b);
-      const reach = Math.min(aw, BUILDINGS[b.type].pole.wire) + 0.5;
-      const dx = ac.x - bc.x, dy = ac.y - bc.y;
-      if (dx * dx + dy * dy <= reach * reach) union(a.id, b.id);
-    }
+  // 只在空间桶附近查找可能相连的电杆，保留原来的距离判定（min(双方供电范围)+0.5）
+  for (let i = 0; i < poleCount; i++) {
+    const a = poleInfo[i];
+    const radius = a.wire + 0.5;
+    forEachPoleNear(a.x, a.y, radius, j => {
+      if (j <= i) return;
+      const b = poleInfo[j];
+      const reach = Math.min(a.wire, b.wire) + 0.5;
+      const dx = a.x - b.x, dy = a.y - b.y;
+      if (dx * dx + dy * dy <= reach * reach) union(a.e.id, b.e.id);
+    });
   }
-  // 每个用电/发电设备归属到最近的电线杆网络（用距离平方比较，避免重复 hypot）
+  const poleRoot = new Array(poleCount);
+  for (let i = 0; i < poleCount; i++) poleRoot[i] = find(poles[i].id);
+  // 每个用电/发电设备归属到最近的电线杆网络（空间桶查找附近电杆，避免每个设备扫描全部电杆）
+  const netQueryRadius = maxWire + 0.25;
   const netOf = e => {
-    let best = null, bd2 = Infinity;
+    if (!poleCount) return null;
     const ec = entityCenter(e), ex = ec.x, ey = ec.y;
-    for (let i = 0; i < poles.length; i++) {
-      const p = poles[i];
-      const reach = BUILDINGS[p.type].pole.wire + 0.25;
-      const pc = entityCenter(p);
-      const dx = ex - pc.x, dy = ey - pc.y;
+    let bestIdx = -1, bd2 = Infinity;
+    forEachPoleNear(ex, ey, netQueryRadius, i => {
+      const p = poleInfo[i];
+      const reach = p.wire + 0.25;
+      const dx = ex - p.x, dy = ey - p.y;
       const d2 = dx * dx + dy * dy;
-      if (d2 <= reach * reach && d2 < bd2) { bd2 = d2; best = p; }
-    }
-    return best ? find(best.id) : null;
+      if (d2 <= reach * reach && (d2 < bd2 || (d2 === bd2 && (bestIdx < 0 || i < bestIdx)))) { bd2 = d2; bestIdx = i; }
+    });
+    return bestIdx >= 0 ? poleRoot[bestIdx] : null;
   };
   const nets = new Map();
   const getNet = key => { if (!nets.has(key)) nets.set(key, { consumers: [], solar: [], wind: [], steam: [], acc: [] }); return nets.get(key); };
@@ -2906,19 +2979,19 @@ function updatePower(state, dt, events) {
   if (offSwitches.length) {
     for (const s of offSwitches) {
       const sc = entityCenter(s);
-      let best = null, bd = 1e9;
-      for (const p of poles) {
-        const pc = entityCenter(p);
-        const reach = BUILDINGS[p.type].pole.wire + 1.5;
-        const d = dist(sc.x, sc.y, pc.x, pc.y);
-        if (d <= reach && d < bd) { bd = d; best = p; }
-      }
-      if (best) offNetRoots.add(find(best.id));
+      let bestIdx = -1, bd = 1e9;
+      forEachPoleNear(sc.x, sc.y, maxWire + 1.5, i => {
+        const p = poleInfo[i];
+        const reach = p.wire + 1.5;
+        const d = dist(sc.x, sc.y, p.x, p.y);
+        if (d <= reach && d < bd) { bd = d; bestIdx = i; }
+      });
+      if (bestIdx >= 0) offNetRoots.add(poleRoot[bestIdx]);
       // 开关两侧若各有一根不相连的电杆，则两侧一起视为被开关分隔
-      for (const p of poles) {
-        const pc = entityCenter(p);
-        if (dist(sc.x, sc.y, pc.x, pc.y) <= 2.4) offNetRoots.add(find(p.id));
-      }
+      forEachPoleNear(sc.x, sc.y, 2.4, i => {
+        const p = poleInfo[i];
+        if (dist(sc.x, sc.y, p.x, p.y) <= 2.4) offNetRoots.add(poleRoot[i]);
+      });
     }
   }
   for (const e of consumers) {
@@ -2954,7 +3027,10 @@ function updatePower(state, dt, events) {
       e.produced = 0;
     }
     let demand = 0;
-    for (const e of net.consumers) if (entityWantsPower(state, e)) demand += BUILDDINGS_usage(e);
+    for (const e of net.consumers) {
+      const wants = entityWantsPowerCache.has(e.id) ? entityWantsPowerCache.get(e.id) : entityWantsPower(state, e);
+      if (wants) demand += BUILDDINGS_usage(e);
+    }
     const baseSupply = net.solar.reduce((s, e) => s + e.produced, 0) + net.wind.reduce((s, e) => s + e.produced, 0) + net.steam.reduce((s, e) => s + e.cap, 0);
     let delivered = Math.min(demand, baseSupply);
     // 发电设备实际出力按需求分配
@@ -3270,21 +3346,15 @@ function updateReactor(state, e, dt, events) {
 // 换热器每 tick 复用集合与数组，无核能设备时零分配快速返回
 const _heatExchangers = [], _heatNodes = [], _heatNodeIds = new Set(), _heatExchIds = new Set(), _heatVisited = new Set(), _heatHeated = new Set();
 function updateHeatExchangers(state, dt, events) {
+  const exchAll = getTypeList(state, 'heatExchangers', e => !!BUILDINGS[e.type]?.heatExchanger);
+  if (!exchAll.length) return;
   const exchangers = _heatExchangers; exchangers.length = 0;
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost) continue;
-    if (BUILDINGS[e.type]?.heatExchanger) exchangers.push(e);
-  }
+  for (let i = 0; i < exchAll.length; i++) { const e = exchAll[i]; if (!e.ghost) exchangers.push(e); }
   for (let i = 0; i < exchangers.length; i++) { exchangers[i]._heat = false; exchangers[i].working = false; }
   if (!exchangers.length) return;
+  const nodeAll = getTypeList(state, 'heatNodes', e => { const d = BUILDINGS[e.type]; return !!(d?.reactor || d?.heatPipe); });
   const nodes = _heatNodes; nodes.length = 0;
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost) continue;
-    const def = BUILDINGS[e.type];
-    if (def?.reactor || def?.heatPipe) nodes.push(e);
-  }
+  for (let i = 0; i < nodeAll.length; i++) { const e = nodeAll[i]; if (!e.ghost) nodes.push(e); }
   if (!nodes.length) return;
   const nodeIds = _heatNodeIds, exchIds = _heatExchIds, visited = _heatVisited, heatedExch = _heatHeated;
   nodeIds.clear(); exchIds.clear(); visited.clear(); heatedExch.clear();
@@ -4008,7 +4078,7 @@ export function applyAction(state, playerId, a, events) {
         e.x = found.x; e.y = found.y; e.dir = newDir;
         for (let dy = 0; dy < newF.h; dy++) for (let dx = 0; dx < newF.w; dx++) tm.set(IDX(e.x + dx, e.y + dy), e.id);
         state._entityRev = (Number(state._entityRev) || 0) + 1;
-      } else e.dir = newDir;
+      } else { e.dir = newDir; state._entityRev = (Number(state._entityRev) || 0) + 1; }
       // 旋转后同步调整传送带等实体附带的朝向字段
       if (typeof e.outputDir === 'number') e.outputDir = (e.outputDir + step) & 3;
       events.push({ type: 'sfx', name: 'click' });
@@ -4021,6 +4091,7 @@ export function applyAction(state, playerId, a, events) {
       if (a.axis !== 'h' && a.axis !== 'v') return;
       if (distanceToEntity(e, p.x, p.y) > INTERACT_RANGE) { events.push({ type: 'toast', text: '距离太远，无法翻转', to: playerId }); return; }
       applyEntityFlip(e, a.axis);
+      state._entityRev = (Number(state._entityRev) || 0) + 1;
       events.push({ type: 'sfx', name: 'click' });
       break;
     }
@@ -5348,11 +5419,10 @@ function takeRepairPack(state, st) {
 // 维修站：通电后优先修复城墙/大门，其次炮塔，再其次其他建筑；附近箱子有维修包时修复速度 +50%
 const _repairStations = [];
 function updateRepairStations(state, dt, events) {
+  const stationList = getTypeList(state, 'repairStations', e => !!BUILDINGS[e.type]?.repairStation);
+  if (!stationList.length) return;
   const stations = _repairStations; stations.length = 0;
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (e && !e.ghost && !e._removed && BUILDINGS[e.type]?.repairStation) stations.push(e);
-  }
+  for (let i = 0; i < stationList.length; i++) { const e = stationList[i]; if (!e.ghost) stations.push(e); }
   if (!stations.length) return;
   for (const st of stations) {
     st.working = false;
@@ -5432,9 +5502,13 @@ export function tickGame(state, dt, events) {
   // 单次收集当前全部实体（不做任何跳过/休眠，所有机器仍按原规则逐 tick 更新）
   const all = _tickAll; all.length = 0;
   for (const id in state.entities) { const e = state.entities[id]; if (e && !e._removed) all.push(e); }
-  // 每帧缓存“是否需要电”，供需求估算用
+  // 每帧缓存“是否需要电”，供需求估算用（只对用电设备计算，避免大量箱子/传送带也白白调用）
   entityWantsPowerCache.clear();
-  for (let i = 0; i < all.length; i++) { const e = all[i]; if (!e.ghost) entityWantsPowerCache.set(e.id, entityWantsPower(state, e)); }
+  for (let i = 0; i < all.length; i++) {
+    const e = all[i];
+    if (e.ghost || !BUILDINGS[e.type]?.electric) continue;
+    entityWantsPowerCache.set(e.id, entityWantsPower(state, e));
+  }
 
   // 锅炉先产蒸汽，再计算电网
   for (let i = 0; i < all.length; i++) {
@@ -5443,7 +5517,7 @@ export function tickGame(state, dt, events) {
     if (e.ghost) continue;
     if (BUILDINGS[e.type]?.boiler) updateBoiler(state, e, dt, events);
   }
-  updatePower(state, dt, events);
+  updatePower(state, dt, events, all);
   updateRepairStations(state, dt);
   for (let i = 0; i < all.length; i++) { const e = all[i]; if (!e.ghost && BUILDINGS[e.type]?.reactor) updateReactor(state, e, dt, events); }
   updateHeatExchangers(state, dt, events);
@@ -5673,9 +5747,10 @@ function trainCargoTotal(e) {
   return n;
 }
 function updateTrains(state, dt, events) {
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost || e.type !== 'train') continue;
+  const trainList = getTrainList(state);
+  for (let ti = 0; ti < trainList.length; ti++) {
+    const e = trainList[ti];
+    if (!e || e.ghost) continue;
     if (e.staticWagon) { updateTrainCarPositions(state, e); continue; }
     if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
     const def = BUILDINGS.train;
@@ -5879,10 +5954,11 @@ function updateRobots(state, dt, events) {
   state.botTimer -= dt;
   if (state.botTimer > 0) return;
   state.botTimer = 0.45;
+  const roboportList = getTypeList(state, 'roboports', e => e.type === 'roboport');
   const roboports = [];
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (e && !e.ghost && e.type === 'roboport' && (e.sat ?? 0) > 0.05) roboports.push(e);
+  for (let i = 0; i < roboportList.length; i++) {
+    const e = roboportList[i];
+    if (!e.ghost && (e.sat ?? 0) > 0.05) roboports.push(e);
   }
   if (!roboports.length) return;
   for (const rp of roboports) ensureRoboportState(rp);
@@ -6713,6 +6789,41 @@ function updateSpitter(state, en, players, dt, events) {
     moveEnemyToward(state, en, moveX, moveY, dt, targetEId || null);
   }
 }
+// 沙虫索敌用 16×16 空间桶（每 tick 首次需要时构建一次）：避免每只沙虫都全量扫描所有建筑，大基地里会退化成 O(沙虫×建筑)
+const WORM_BUCKET_CELL = 16, WORM_BUCKET_MARGIN = 8;
+let _wormBucketState = null, _wormBucketTime = -1, _wormBucketMap = null;
+function getWormTargetBuckets(state) {
+  if (_wormBucketState === state && _wormBucketTime === state.time && _wormBucketMap) return _wormBucketMap;
+  const map = new Map();
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
+    const c = entityCenter(e);
+    const k = Math.floor(c.x / WORM_BUCKET_CELL) * 1024 + Math.floor(c.y / WORM_BUCKET_CELL);
+    let arr = map.get(k);
+    if (!arr) { arr = []; map.set(k, arr); }
+    arr.push(e);
+  }
+  _wormBucketState = state; _wormBucketTime = state.time; _wormBucketMap = map;
+  return map;
+}
+function findWormBuildingTarget(state, wx, wy, range) {
+  const buckets = getWormTargetBuckets(state);
+  const reach = range + WORM_BUCKET_MARGIN;
+  const cx0 = Math.floor((wx - reach) / WORM_BUCKET_CELL), cx1 = Math.floor((wx + reach) / WORM_BUCKET_CELL);
+  const cy0 = Math.floor((wy - reach) / WORM_BUCKET_CELL), cy1 = Math.floor((wy + reach) / WORM_BUCKET_CELL);
+  let best = null, bestD = range;
+  for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+    const arr = buckets.get(cx * 1024 + cy);
+    if (!arr) continue;
+    for (let i = 0; i < arr.length; i++) {
+      const e = arr[i];
+      const d = distanceToEntity(e, wx, wy);
+      if (d <= bestD) { bestD = d; best = e; }
+    }
+  }
+  return best;
+}
 function updateWorm(state, w, players, dt, events) {
   const spec = enemySpec('worm', w.tier || 0);
   const range = w.range || spec.range;
@@ -6722,15 +6833,8 @@ function updateWorm(state, w, players, dt, events) {
     const d = dist(p.x, p.y, w.x, w.y);
     if (d <= bd) { bd = d; targetP = p; }
   }
-  let targetE = null, ed = range;
-  if (!targetP) {
-    for (const id in state.entities) {
-      const e = state.entities[id];
-      if (!e || e.ghost || e.type === 'train' || e.type === 'rail' || BUILDINGS[e.type]?.ruin || BUILDINGS[e.type]?.tombstone) continue;
-      const d = distanceToEntity(e, w.x, w.y);
-      if (d <= ed) { ed = d; targetE = e; }
-    }
-  }
+  let targetE = null;
+  if (!targetP) targetE = findWormBuildingTarget(state, w.x, w.y, range);
   let hitX = 0, hitY = 0, targetPId = null, targetEId = null;
   if (targetP) { hitX = targetP.x; hitY = targetP.y; targetPId = targetP.id; }
   else if (targetE) { const tc = entityCenter(targetE); hitX = tc.x; hitY = tc.y; targetEId = targetE.id; }
@@ -6898,10 +7002,11 @@ function updateNestPollutionMustering(state, grid) {
   }
 }
 function updateCombat(state, dt, events) {
-  // 地雷：有虫子靠近就引爆
-  for (const id in state.entities) {
-    const m = state.entities[id];
-    if (!m || m.ghost || !BUILDINGS[m.type]?.mine || m._removed) continue;
+  // 地雷：有虫子靠近就引爆（按实体版本缓存地雷列表，无地雷时不再每 tick 全量扫描）
+  const mineList = getTypeList(state, 'mines', e => !!BUILDINGS[e.type]?.mine);
+  for (let mi = 0; mi < mineList.length; mi++) {
+    const m = mineList[mi];
+    if (!m || m.ghost || m._removed) continue;
     const spec = BUILDINGS[m.type].mine;
     const near = allCombatTargets(state).find(en => dist(en.x, en.y, m.x + 0.5, m.y + 0.5) <= 1.25);
     if (!near) continue;
@@ -7001,9 +7106,10 @@ function updateCombat(state, dt, events) {
   // 喷火 30 格/0.2 秒/2.5 格范围/消耗 0.2 原油类流体，火炮 224 格/3.333 秒/半径 4 格 2000 伤害）
   const turretTech = getTechMods(state);
   state.artilleryTargets = Array.isArray(state.artilleryTargets) ? state.artilleryTargets : [];
-  for (const id in state.entities) {
-    const e = state.entities[id];
-    if (!e || e.ghost || !BUILDINGS[e.type]?.turret) continue;
+  const turretList = getTypeList(state, 'turrets', e => !!BUILDINGS[e.type]?.turret);
+  for (let ti = 0; ti < turretList.length; ti++) {
+    const e = turretList[ti];
+    if (!e || e.ghost || e._removed) continue;
     const def = BUILDINGS[e.type];
     const t = def.turret;
     if (!circuitPresetAllows(state, e)) continue;
@@ -7297,13 +7403,91 @@ export function unpackLightState(state) {
 
 // 网络快照差量器：每个快照只输出发生变化的顶层字段与实体，附带删除列表与序号；
 // 首次或客户端主动请求全量时额外生成完整 key 快照。大幅降低大型工厂的带宽、序列化与解析卡顿。
+// 实体变化判断用双通道 32 位哈希（不分配字符串），避免每份快照都对全部实体 JSON.stringify 造成主线程卡顿
+const _ehDV = new DataView(new ArrayBuffer(8));
+const _ehKeyIds = new Map();
+let _eh1 = 2166136261 | 0, _eh2 = 0x9e3779b9 | 0;
+// 内联混合运算（不再每个字段/字符调用辅助函数，也不做多余的 >>>0 转换——Math.imul 返回的就是 32 位整数），
+// 键名用缓存整数代替逐字符哈希；2490 实体签名约 7ms，零字符串分配。
+function _ehVal(v) {
+  if (v === null) {
+    _eh1 = Math.imul(_eh1 ^ 0x6e756c6c, 16777619);
+    _eh2 = Math.imul(_eh2 ^ 0x6e756c6c, 2246822519);
+    return;
+  }
+  const t = typeof v;
+  if (t === 'number') {
+    _eh1 = Math.imul(_eh1 ^ 0x4e554d, 16777619);
+    _eh2 = Math.imul(_eh2 ^ 0x4e554d, 2246822519);
+    if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) {
+      const x = v | 0;
+      _eh1 = Math.imul(_eh1 ^ x, 16777619);
+      _eh2 = Math.imul(_eh2 ^ (x + 0x9e3779b9), 2246822519);
+    } else {
+      _ehDV.setFloat64(0, v, true);
+      const a = _ehDV.getUint32(0, true), b = _ehDV.getUint32(4, true);
+      _eh1 = Math.imul(_eh1 ^ a, 16777619);
+      _eh2 = Math.imul(_eh2 ^ a, 2246822519);
+      _eh1 = Math.imul(_eh1 ^ b, 16777619);
+      _eh2 = Math.imul(_eh2 ^ b, 2246822519);
+    }
+    return;
+  }
+  if (t === 'string') {
+    _eh1 = Math.imul(_eh1 ^ 0x535452, 16777619);
+    _eh2 = Math.imul(_eh2 ^ 0x535452, 2246822519);
+    _eh1 = Math.imul(_eh1 ^ v.length, 16777619);
+    _eh2 = Math.imul(_eh2 ^ v.length, 2246822519);
+    for (let i = 0; i < v.length; i++) {
+      const c = v.charCodeAt(i);
+      _eh1 = Math.imul(_eh1 ^ c, 16777619);
+      _eh2 = Math.imul(_eh2 ^ c, 2246822519);
+    }
+    return;
+  }
+  if (t === 'boolean') {
+    const x = v ? 0x54525545 : 0x46414c53;
+    _eh1 = Math.imul(_eh1 ^ x, 16777619);
+    _eh2 = Math.imul(_eh2 ^ x, 2246822519);
+    return;
+  }
+  if (t === 'undefined') {
+    _eh1 = Math.imul(_eh1 ^ 0x554e4446, 16777619);
+    _eh2 = Math.imul(_eh2 ^ 0x554e4446, 2246822519);
+    return;
+  }
+  if (t !== 'object') return;
+  if (Array.isArray(v)) {
+    _eh1 = Math.imul(_eh1 ^ 0x41525259, 16777619);
+    _eh2 = Math.imul(_eh2 ^ 0x41525259, 2246822519);
+    _eh1 = Math.imul(_eh1 ^ v.length, 16777619);
+    _eh2 = Math.imul(_eh2 ^ v.length, 2246822519);
+    for (let i = 0; i < v.length; i++) _ehVal(v[i]);
+    return;
+  }
+  _eh1 = Math.imul(_eh1 ^ 0x4f424a43, 16777619);
+  _eh2 = Math.imul(_eh2 ^ 0x4f424a43, 2246822519);
+  let n = 0;
+  for (const k in v) {
+    const val = v[k];
+    if (val === undefined) continue;
+    let kid = _ehKeyIds.get(k);
+    if (kid === undefined) { kid = _ehKeyIds.size + 1; _ehKeyIds.set(k, kid); }
+    _eh1 = Math.imul(_eh1 ^ kid, 16777619);
+    _eh2 = Math.imul(_eh2 ^ kid, 2246822519);
+    _ehVal(val);
+    n++;
+  }
+  _eh1 = Math.imul(_eh1 ^ n, 16777619);
+  _eh2 = Math.imul(_eh2 ^ n, 2246822519);
+}
 export function createLightSnapshotDiffer() {
   let seq = 0;
   let prevFieldStrings = new Map();
-  let prevEntStrings = new Map();
+  let prevEntH1 = new Map(), prevEntH2 = new Map();
   return {
     get seq() { return seq; },
-    reset() { seq = 0; prevFieldStrings = new Map(); prevEntStrings = new Map(); },
+    reset() { seq = 0; prevFieldStrings = new Map(); prevEntH1 = new Map(); prevEntH2 = new Map(); },
     next(state, opts = {}) {
       const includeFull = !!opts.includeFull;
       seq++;
@@ -7311,22 +7495,29 @@ export function createLightSnapshotDiffer() {
       const ents = light.entities || {};
       const entSet = {};
       const entAll = includeFull ? {} : null;
-      const curEntStrings = new Map();
       for (const id in ents) {
         const e = ents[id];
+        _eh1 = 2166136261 | 0; _eh2 = 0x9e3779b9 | 0;
+        _ehVal(e);
+        const h1 = _eh1, h2 = _eh2;
+        const old1 = prevEntH1.get(id), old2 = prevEntH2.get(id);
+        const changed = old1 !== h1 || old2 !== h2;
+        prevEntH1.set(id, h1); prevEntH2.set(id, h2);
+        if (!includeFull && !changed) continue;
         let pe = e;
         const def = e && BUILDINGS[e.type];
         if (def && (def.belt || def.underground || def.splitter) && Array.isArray(e.items) && e.items.length) {
           pe = { ...e, itemsP: packBeltItemsString(e.items) };
           delete pe.items;
         }
-        const str = JSON.stringify(pe);
-        curEntStrings.set(id, str);
-        if (!prevEntStrings.has(id) || prevEntStrings.get(id) !== str) entSet[id] = pe;
+        if (changed) entSet[id] = pe;
         if (entAll) entAll[id] = pe;
       }
       const del = [];
-      for (const id of prevEntStrings.keys()) if (!curEntStrings.has(id)) del.push(id);
+      for (const id of prevEntH1.keys()) {
+        if (!Object.prototype.hasOwnProperty.call(ents, id)) { del.push(id); prevEntH2.delete(id); }
+      }
+      for (const id of del) prevEntH1.delete(id);
       const fields = {};
       const fieldStrings = new Map();
       const allFields = includeFull ? {} : null;
@@ -7338,7 +7529,6 @@ export function createLightSnapshotDiffer() {
         if (!prevFieldStrings.has(k) || prevFieldStrings.get(k) !== str) fields[k] = v;
         if (allFields) allFields[k] = v;
       }
-      prevEntStrings = curEntStrings;
       prevFieldStrings = fieldStrings;
       const delta = { t: 'state', seq, base: seq - 1, delta: true, fields, set: entSet, del };
       const full = includeFull ? { t: 'state', seq, key: true, state: { ...allFields, entities: entAll } } : null;
@@ -7353,6 +7543,7 @@ const BIN_MAGIC = [0x53, 0x46, 0x42, 0x31]; // "SFB1"
 const _binTE = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 const _binTD = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
 const _binDV = new DataView(new ArrayBuffer(8));
+const _binU8 = new Uint8Array(_binDV.buffer);
 export function isSnapshotBinary(raw) {
   if (!raw) return false;
   let u = raw instanceof Uint8Array ? raw : (raw instanceof ArrayBuffer ? new Uint8Array(raw) : (ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : null));
@@ -7360,66 +7551,100 @@ export function isSnapshotBinary(raw) {
   return u[0] === BIN_MAGIC[0] && u[1] === BIN_MAGIC[1] && u[2] === BIN_MAGIC[2] && u[3] === BIN_MAGIC[3];
 }
 export function encodeSnapshotBinary(value) {
-  const strings = [], strMap = new Map(), out = [];
-  const strIdx = s => { let i = strMap.get(s); if (i === undefined) { i = strings.length; strings.push(s); strMap.set(s, i); } return i; };
-  const writeVar = n => {
-    n = Math.max(0, Math.floor(Number(n) || 0));
-    while (n >= 0x80) { out.push((n % 128) | 0x80); n = Math.floor(n / 128); }
-    out.push(n);
+  const strings = [], strMap = new Map();
+  // 可扩容 Uint8Array；每个值进入时只做一次内联容量检查，不再为每个字节调用 ensure/writeVar 辅助闭包
+  let out = new Uint8Array(128 * 1024), pos = 0, len = out.length;
+  const grow = need => {
+    let cap = len || 64 * 1024;
+    while (cap < pos + need) cap *= 2;
+    const nb = new Uint8Array(cap);
+    nb.set(out.subarray(0, pos));
+    out = nb; len = cap;
   };
-  const writeFloat = v => { _binDV.setFloat64(0, v, true); for (let i = 0; i < 8; i++) out.push(_binDV.getUint8(i)); };
+  const putVar = n => {
+    n = Math.max(0, Math.floor(Number(n) || 0));
+    if (pos + 8 > len) grow(8);
+    while (n >= 0x80) { out[pos++] = (n % 128) | 0x80; n = Math.floor(n / 128); }
+    out[pos++] = n;
+  };
   const enc = v => {
-    if (v === null || v === undefined) { out.push(0); return; }
+    if (pos + 16 > len) grow(16);
+    if (v === null || v === undefined) { out[pos++] = 0; return; }
     const t = typeof v;
-    if (t === 'boolean') { out.push(v ? 2 : 1); return; }
+    if (t === 'boolean') { out[pos++] = v ? 2 : 1; return; }
     if (t === 'number') {
       if (Number.isFinite(v) && Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) {
-        out.push(0x10);
-        writeVar(((v << 1) ^ (v >> 31)) >>> 0);
-      } else if (Number.isFinite(v)) { out.push(0x11); writeFloat(v); }
-      else out.push(0); // NaN/Infinity 在状态里不存在，按 null 处理
+        out[pos++] = 0x10;
+        putVar(((v << 1) ^ (v >> 31)) >>> 0);
+      } else if (Number.isFinite(v)) {
+        out[pos++] = 0x11;
+        _binDV.setFloat64(0, v, true);
+        out[pos++] = _binU8[0]; out[pos++] = _binU8[1]; out[pos++] = _binU8[2]; out[pos++] = _binU8[3];
+        out[pos++] = _binU8[4]; out[pos++] = _binU8[5]; out[pos++] = _binU8[6]; out[pos++] = _binU8[7];
+      } else out[pos++] = 0;
       return;
     }
-    if (t === 'string') { out.push(0x20); writeVar(strIdx(v)); return; }
+    if (t === 'string') {
+      out[pos++] = 0x20;
+      let i = strMap.get(v);
+      if (i === undefined) { i = strings.length; strings.push(v); strMap.set(v, i); }
+      putVar(i);
+      return;
+    }
     if (Array.isArray(v)) {
-      out.push(0x40); writeVar(v.length);
+      out[pos++] = 0x40; putVar(v.length);
       for (let i = 0; i < v.length; i++) enc(v[i]);
       return;
     }
     if (t === 'object') {
-      if (ArrayBuffer.isView(v) && !(v instanceof DataView)) { // 类型化数组按普通数组编码
-        out.push(0x40); writeVar(v.length);
+      if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
+        out[pos++] = 0x40; putVar(v.length);
         for (let i = 0; i < v.length; i++) enc(v[i]);
         return;
       }
-      const keys = Object.keys(v);
       let count = 0;
-      for (const k of keys) if (v[k] !== undefined && typeof v[k] !== 'function') count++;
-      out.push(0x30); writeVar(count);
-      for (const k of keys) {
+      for (const k in v) { const val = v[k]; if (val !== undefined && typeof val !== 'function') count++; }
+      if (pos + 8 > len) grow(8);
+      out[pos++] = 0x30; putVar(count);
+      for (const k in v) {
         const val = v[k];
         if (val === undefined || typeof val === 'function') continue;
-        writeVar(strIdx(k)); enc(val);
+        if (pos + 12 > len) grow(12);
+        let i = strMap.get(k);
+        if (i === undefined) { i = strings.length; strings.push(k); strMap.set(k, i); }
+        putVar(i);
+        enc(val);
       }
       return;
     }
-    out.push(0);
+    out[pos++] = 0;
   };
   enc(value);
-  const parts = []; let total = 0;
-  const pushBytes = arr => { parts.push(arr); total += arr.length; };
-  pushBytes(new Uint8Array(BIN_MAGIC));
-  const varBytes = n => { const a = []; n = Math.max(0, Math.floor(Number(n) || 0)); while (n >= 0x80) { a.push((n % 128) | 0x80); n = Math.floor(n / 128); } a.push(n); return new Uint8Array(a); };
-  pushBytes(varBytes(strings.length));
-  for (const s of strings) {
-    const b = _binTE ? _binTE.encode(s) : Buffer.from(s, 'utf8');
-    pushBytes(varBytes(b.length)); pushBytes(b);
+  // 直接写最终头部与字符串表，避免逐段创建临时 Uint8Array 与二次拷贝
+  const encodedStrings = new Array(strings.length);
+  const varLen = n => { let c = 1; n = Math.max(0, Math.floor(Number(n) || 0)); while (n >= 0x80) { c++; n = Math.floor(n / 128); } return c; };
+  let headerSize = 4 + varLen(strings.length) + varLen(pos);
+  for (let i = 0; i < strings.length; i++) {
+    const b = _binTE ? _binTE.encode(strings[i]) : Buffer.from(strings[i], 'utf8');
+    encodedStrings[i] = b;
+    headerSize += varLen(b.length) + b.length;
   }
-  pushBytes(varBytes(out.length));
-  pushBytes(new Uint8Array(out));
-  const res = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) { res.set(p, off); off += p.length; }
+  const res = new Uint8Array(headerSize + pos);
+  let p = 0;
+  for (let i = 0; i < 4; i++) res[p++] = BIN_MAGIC[i];
+  const putVarTo = (n) => {
+    n = Math.max(0, Math.floor(Number(n) || 0));
+    while (n >= 0x80) { res[p++] = (n % 128) | 0x80; n = Math.floor(n / 128); }
+    res[p++] = n;
+  };
+  putVarTo(strings.length);
+  for (let i = 0; i < encodedStrings.length; i++) {
+    const b = encodedStrings[i];
+    putVarTo(b.length);
+    res.set(b, p); p += b.length;
+  }
+  putVarTo(pos);
+  res.set(out.subarray(0, pos), p);
   return res;
 }
 export function decodeSnapshotBinary(raw) {

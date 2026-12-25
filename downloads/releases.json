@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix87",
+  "current": "20261226-fix88",
   "releases": [
+    {
+      "version": "20261226-fix88",
+      "releasedAt": "2026-12-26",
+      "note": "大幅优化大存档与大型工厂帧率、联机加入稳定性：修复房主/单人模式每 45ms 把整份世界状态 JSON 序列化再解析并全量重建占格表的问题，改为本机对象直通和按实体版本按需重建；合并每 tick 大量重复的机械臂音效事件；修复加入时后到的 WebRTC 直连误删已受理中继客户端导致的静默掉线；联机直连加入对齐差量链序号、按快照实测耗时限频并在房主长卡顿时跳过误踢；优化电力网络空间桶、类型列表缓存、沙虫目标空间桶、快照差量哈希与二进制编码；保留 fix87 蒸汽设备旋转、手搓队列恢复等全部修复。",
+      "apkName": "XingheFactory-Android-1282b9c6.apk",
+      "bytes": 477069,
+      "sha256": "1282b9c602a04a6ee310b4ed1a40545e5880f7cfa8e66a32785e251e509ee6e3",
+      "recordedAt": "2026-12-25T18:22:22.450Z",
+      "rollbackTo": "20261225-fix87"
+    },
     {
       "version": "20261225-fix87",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 464781,
       "sha256": "0a09fbdba1de95ef83caa80f429a3ebd5a4c4db5d6af44c4bf50e73be35e79a8",
       "recordedAt": "2026-12-25T09:36:31.475Z",
-      "rollbackTo": "20261225-fix79"
+      "rollbackTo": "20261225-fix79",
+      "pruned": true
     },
     {
       "version": "20261225-fix79",

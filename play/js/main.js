@@ -280,7 +280,8 @@ function connectWS() {
   }
   if (G.p2p) {
     // 静态网站 / P2P 模式：房主浏览器运行模拟核心，玩家用 PeerJS(WebRTC) 直连房主
-    const t = new P2PTransport();
+    // 本机事件直通 handleMessage，避免本地 20Hz 快照走 JSON.stringify/JSON.parse
+    const t = new P2PTransport(msg => handleMessage(msg));
     G.transport = t;
     attachSocket(t);
     t.start();
@@ -301,6 +302,7 @@ function handleMessage(msg) {
     }
     case 'state': {
       if (msg.delta) { applySnapshotDelta(msg); break; }
+      if (msg.localHost) { applyLocalHostState(msg); break; }
       if (msg.seq != null && Number.isFinite(Number(msg.seq))) {
         if (G._stateSeq != null && Number(msg.seq) <= G._stateSeq) break;
         G._stateSeq = Number(msg.seq);
@@ -409,7 +411,11 @@ function onJoined(msg) {
   G.joined = true; G.roomReqAt = 0; G.trackerHidden = false; G._trackerSig = ''; G.code = msg.code; G.playerId = msg.playerId; G.host = !!msg.host;
   G.moveSeq = 0; G._wasMoving = false; G.lastMoveSend = 0;
   G.roomName = msg.roomName || '存档'; G.saveId = msg.saveId;
-  G._stateSeq = null; G._lastResyncReq = 0;
+  // 直连房间的 joined 包会带上房主差量链当前序号：joined 状态直接对齐到该序号，
+  // 后续差量快照可以无缝叠加，不必刚进房间就再额外请求一份全量 key 快照
+  G._stateSeq = (msg.stateSeq != null && Number.isFinite(Number(msg.stateSeq))) ? Number(msg.stateSeq) : null;
+  G._hostEntityRev = msg.host ? (Number(msg.entityRev) || 0) : null;
+  G._lastResyncReq = 0;
   if (G._stateSyncTimer) { clearTimeout(G._stateSyncTimer); G._stateSyncTimer = null; }
   G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   G.state = msg.state;
@@ -457,7 +463,9 @@ function onJoined(msg) {
   }
   if (G.state?.creative) toast('创造模式：无限物品、免费建造、全部科技已解锁、角色无敌', 'good');
   playSound('click');
-  if (!G.host && G.p2p) requestStateResync();
+  // 加入包已带完整世界状态；先等房主的下一次常规全量/差量快照对齐序号，只有超时仍未收到才请求重同步，
+  // 避免刚进房间就额外再要一份完整快照、在存档很大时把房主上行和客户端主线程一起压垮
+  if (!G.host && G.p2p) ensureStateSyncSoon();
 }
 function requestStateResync() {
   if (G.host || !G.joined || !G.p2p) return;
@@ -481,35 +489,46 @@ function applySnapshotDelta(msg) {
   if (seq <= G._stateSeq) return; // 乱序/重复旧快照
   if (msg.base !== G._stateSeq) { G._stateSeq = null; ensureStateSyncSoon(); return; }
   const ents = G.state.entities || (G.state.entities = {});
-  let structureChanged = false;
+  let tileDirty = false, entityDirty = false, unpacked = false;
   const set = msg.set || {};
-  let hasSet = false;
   for (const id in set) {
-    if (!hasSet) { hasSet = true; structureChanged = true; unpackLightState({ entities: set }); }
-    if (!Object.prototype.hasOwnProperty.call(ents, id)) structureChanged = true;
-    ents[id] = set[id];
+    if (!unpacked) { unpacked = true; unpackLightState({ entities: set }); }
+    const old = ents[id], ne = set[id];
+    if (!old || old.type !== ne.type || old.x !== ne.x || old.y !== ne.y || (old.dir || 0) !== (ne.dir || 0) || !!old.ghost !== !!ne.ghost) tileDirty = true;
+    ents[id] = ne;
+    entityDirty = true;
   }
   for (const id of msg.del || []) {
-    if (Object.prototype.hasOwnProperty.call(ents, id)) { delete ents[id]; structureChanged = true; }
+    if (Object.prototype.hasOwnProperty.call(ents, id)) { delete ents[id]; tileDirty = true; entityDirty = true; }
   }
-  if (structureChanged) G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   G._stateSeq = seq;
-  applySnapshotPatch(msg.fields || {}, structureChanged);
+  applySnapshotPatch(msg.fields || {}, tileDirty, entityDirty);
 }
 function onSnapshot(s) {
   if (!G.state || !s) return;
   unpackLightState(s);
-  applySnapshotPatch(s, true);
+  applySnapshotPatch(s, true, true);
 }
-function applySnapshotPatch(patch, structureDirty = false) {
+// 房主本机快照：G.state 与房间状态共享 entities/players 等可变对象，只需要同步顶层字段；
+// 只有实体版本变化（新增/拆除/旋转/迁移）时才重建占格索引，避免每 45ms 全量重建
+function applyLocalHostState(msg) {
+  if (!G.state || !msg.state) return;
+  const rev = Number(msg.entityRev) || 0;
+  const structural = rev !== G._hostEntityRev;
+  if (structural) G._hostEntityRev = rev;
+  applySnapshotPatch(msg.state, structural, false);
+}
+function applySnapshotPatch(patch, tileDirty = false, entityDirty = tileDirty) {
   const map = G.state.map;
   const fog = G.state.fog;
   G.state = Object.assign({}, G.state, patch);
   G.state.map = map;
   if (fog) G.state.fog = fog; // 迷雾只在 joined 时全量下发，之后靠 fog 增量事件更新
   else if (Array.isArray(patch.fog)) G.state.fog = patch.fog;
-  if (structureDirty) G._entitiesVersion = (G._entitiesVersion || 0) + 1;
-  rebuildTileMap();
+  // 实体列表每份快照都会替换为新对象，必须递增版本让渲染器刷新引用；
+  // 但占格索引只有新增/删除建筑、类型/位置/朝向/幽灵状态变化时才需要重建，避免每个快照 O(N) 重建整张图块表
+  if (entityDirty) G._entitiesVersion = (G._entitiesVersion || 0) + 1;
+  if (tileDirty) rebuildTileMap();
   const p = localPlayer();
   if (p) {
     const vehicleNow = p.vehicleId || null;
@@ -729,7 +748,7 @@ function returnToLobby() {
   G.renderer?.resetSmoothing?.();
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
   G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = ''; G.craftCat = 'logistics';
-  G._stateSeq = null; G._lastResyncReq = 0; G._entitiesVersion = (G._entitiesVersion || 0) + 1;
+  G._stateSeq = null; G._lastResyncReq = 0; G._hostEntityRev = null; G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   if (G._stateSyncTimer) { clearTimeout(G._stateSyncTimer); G._stateSyncTimer = null; }
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.quickDrag = null;
   $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');

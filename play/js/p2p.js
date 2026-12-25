@@ -588,8 +588,10 @@ function claimPlayer(room, clientId, name, clientKey = '', resume = false) {
 }
 
 export class P2PTransport {
-  constructor() {
+  constructor(localHandler = null) {
     this.readyState = 0;
+    // 本机事件直通：房主/客户端的本地消息直接传对象给主界面，避免每 45ms 把整份状态 JSON 序列化后又解析回来
+    this._localHandler = typeof localHandler === 'function' ? localHandler : null;
     this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
     this.role = 'lobby';       // lobby | creating | host | connecting | client
     this.peer = null;
@@ -674,6 +676,7 @@ export class P2PTransport {
   }
 
   _emit(msg) {
+    if (this._localHandler) { this._localHandler(msg); return; }
     if (this.onmessage) this.onmessage({ data: JSON.stringify(msg) });
   }
   _error(message) { this._emit({ t: 'error', message }); }
@@ -782,6 +785,7 @@ export class P2PTransport {
       this._emit({
         t: 'joined', code: room.code, playerId: room.localId, host: true,
         roomName: room.state.name, state: exportFullState(room.state),
+        entityRev: Number(room.state._entityRev) || 0,
         saveId: room.saveId, isNew: room.isNew, notice: loadNotice
       });
       this._startLoop(room);
@@ -1029,30 +1033,30 @@ export class P2PTransport {
       const name = String(msg.name || '玩家').trim().slice(0, 16) || '玩家';
       const attemptKey = String(msg.attemptKey || '').slice(0, 140);
       const resume = !!msg.resume;
-      let duplicate = hasDuplicateAttempt(room, attemptKey, id);
-      if (duplicate) {
-        // 中继通道先受理但客户端还没收到 joined（可能已丢包），此时直连通道到达应优先接管
-        for (const [cid, cl] of room.clients.entries()) {
-          if (cl && cl.relay && cl.attemptKey === attemptKey && !cl.joinedAck) {
-            room.clients.delete(cid);
-            if (room.seenAttempts) room.seenAttempts.delete(attemptKey);
-            duplicate = false;
-            break;
-          }
-        }
-      }
-      if (duplicate) { try { conn.close(); } catch (e) { /* ignore */ } return; }
+      // 同一轮加入同时经中继与直连到达时，保留已经受理的那条通道并把重复连接关掉。
+      // 不能因为直连后到就删掉已受理、正在发送 joined/地图的中继客户端：大型存档发送耗时较长，
+      // 客户端此时已切到中继模式，删掉后会出现房主侧无客户端、客户端却以为已加入的“静默掉线”。
+      if (hasDuplicateAttempt(room, attemptKey, id)) { try { conn.close(); } catch (e) { /* ignore */ } return; }
       const p = claimPlayer(room, id, name, msg.clientKey, resume);
       markAttemptAccepted(room, attemptKey, id);
-      client = { id, name, conn, lastSeen: Date.now(), rtt: 60, snapAt: 0, attemptKey };
+      const joinedChainSeq = room.directChain ? room.directChain.seq : 0;
+      client = { id, name, conn, lastSeen: Date.now(), rtt: 60, snapAt: Date.now(), attemptKey, joinedSent: false, syncedSeq: joinedChainSeq };
       conn._sfClient = client;
       room.clients.set(id, client);
       room.dirty = true;
       // 全量状态 3MB+，WebRTC 直传会卡好几秒；先 gzip 压缩再发，地图按分块随后增量补发
-      this._sendJoinedConn(conn, {
-        t: 'joined', code: room.code, playerId: id, host: false, resume,
+      // joined 里带上当前差量链序号：客户端把 joined 状态对齐到该序号后，下一份差量可直接叠加，
+      // 不用在刚进房间时再额外生成/发送一次全量 key 快照（大存档下这是一次很重的重复峰值）
+      const joinedPayload = {
+        t: 'joined', code: room.code, playerId: id, host: false, resume, stateSeq: joinedChainSeq,
         roomName: room.state.name, state: this._joinStatePayload(room.state), saveId: room.saveId
-      }).then(() => { if (!resume) return this._sendMapChunks(room, client, payload => { connSend(conn, payload); return Promise.resolve(); }, 10); });
+      };
+      this._sendJoinedConn(conn, joinedPayload).then(() => {
+        client.joinedSent = true;
+        client.syncedSeq = joinedChainSeq;
+        client.snapAt = Date.now();
+        if (!resume) return this._sendMapChunks(room, client, payload => { connSend(conn, payload); return Promise.resolve(); }, 10);
+      }).catch(() => { client.joinedSent = true; });
       room.pendingEvents.push({ type: 'toast-all', text: `${p.name} 进入了世界` });
       return;
     }
@@ -1154,18 +1158,23 @@ export class P2PTransport {
     if (room.closed || this.room !== room) return;
     // 用真实经过时间推进模拟与快照，避免设备卡顿/标签页切后台时固定 0.05 秒步长导致游戏时间变慢、快照稀疏
     const now = Date.now();
-    const dt = Math.max(0.01, Math.min(0.25, (now - (room.lastTickAt || now)) / 1000));
+    const tickStart = performance.now();
+    const gapMs = now - (room.lastTickAt || now);
+    const dt = Math.max(0.01, Math.min(0.25, gapMs / 1000));
     room.lastTickAt = now;
     const events = [];
     try { tickGame(room.state, dt, events); }
     catch (e) { console.error('[P2P] 模拟出错', e); }
     room.tickCount++;
     // 心跳兜底：客户端浏览器异常关闭且连接层未及时通知时，超时后自动移出房间
-    // 手机端加载大型存档/地图时主线程可能卡住十几秒，阈值放宽到 30 秒，避免正常加载被误踢
-    if (room.tickCount % 40 === 0) {
+    // 手机端加载大型存档/地图时主线程可能卡住十几秒，阈值放宽到 45 秒；
+    // 另外如果房主自己的主线程刚发生长卡顿（上一轮 tick/快照超过 500ms 或本轮间隔异常），
+    // 这时积压的客户端心跳消息可能还没来得及被事件循环处理，跳过本轮踢人检查，避免把正常加载的加入方误踢
+    const hostLagged = (room._lastTickDur || 0) > 500 || gapMs > 1200;
+    if (room.tickCount % 40 === 0 && !hostLagged) {
       const now = Date.now();
       for (const c of [...room.clients.values()]) {
-        if (now - (c.lastSeen || now) <= 30000) continue;
+        if (now - (c.lastSeen || now) <= 45000) continue;
         if (c.relay) this._dropRelayClient(room, c.id, true);
         else if (c.conn) this._dropRemote(room, c.conn, true);
       }
@@ -1173,13 +1182,24 @@ export class P2PTransport {
     for (const ev of room.pendingEvents) events.push(ev);
     room.pendingEvents.length = 0;
     if (events.length) {
-      const m = { t: 'events', events };
+      // 机械臂每次夹取/放入都会产生 insert 音效事件；大型工厂每 tick 可能有几百条，
+      // 客户端音效本身已限频，这里合并成每 tick 最多一条，避免同步事件和网络广播被无意义撑爆
+      const outEvents = [];
+      let insertKept = false;
+      for (const ev of events) {
+        if (ev && ev.type === 'sfx' && ev.name === 'insert') {
+          if (insertKept) continue;
+          insertKept = true;
+        }
+        outEvents.push(ev);
+      }
+      const m = { t: 'events', events: outEvents };
       this._emit(m); this._broadcastRemote(room, m);
     }
-    // 本机 20Hz 全量快照（只供本机渲染，不做网络序列化）
+    // 本机 20Hz 快照（只供本机渲染，不做网络序列化）：房主端走轻量本机应用路径，避免每 45ms 重建图块索引和整表解析
     if (now - (room.lastLocalSnapAt || 0) >= 45) {
       room.lastLocalSnapAt = now;
-      this._emit({ t: 'state', state: exportLightState(room.state) });
+      this._emit({ t: 'state', localHost: true, entityRev: Number(room.state._entityRev) || 0, state: exportLightState(room.state) });
     }
     // 直连（WebRTC 可靠有序通道）用差量快照；中继（公共 MQTT 尽力而为、可能丢包）继续用无状态全量快照，丢包也不会失步
     const now2 = Date.now();
@@ -1195,6 +1215,7 @@ export class P2PTransport {
       room.fastSaveAt = 0;
       this._saveRoomAsync(room);
     } else if (room.dirty && Date.now() - room.lastSave > 8000) this._saveRoomAsync(room);
+    room._lastTickDur = Math.max(0, performance.now() - tickStart);
   }
   _snapInterval(c, chain) {
     const weak = (c.rtt || 0) > 350;
@@ -1202,11 +1223,19 @@ export class P2PTransport {
     // 按上一份差量大小自适应限速：大型工厂的差量仍然较大时降低频率，防止上行带宽和客户端解析被压满
     const targetBps = c.relay ? 55000 : 160000;
     const size = Number(chain?.lastBytes) || 0;
-    return Math.max(base, Math.min(c.relay ? 450 : 180, Math.ceil(size * 1000 / targetBps)));
+    // 房主生成本份快照（差量 + 二进制编码）实测耗时越长，下一份间隔拉得越开；
+    // 大存档在低端手机上单份可能要几十毫秒，按 6 倍耗时限频可把快照占用控制在主线程 1/6 左右，避免卡到心跳超时
+    const cost = Math.max(0, Number(chain?.lastCost) || 0);
+    const costInterval = cost > 0 ? Math.ceil(cost * (c.relay ? 8 : 6)) : 0;
+    const maxInterval = c.relay ? 1500 : 500;
+    return Math.max(base, Math.min(maxInterval, Math.max(Math.ceil(size * 1000 / targetBps), costInterval)));
   }
   // 直连差量快照：只发给 WebRTC 客户端。通道可靠有序，丢包由下层重传；拥塞跳过后客户端序号落后会自动补发全量 key
   _sendSnapshotGroup(room, now2, chain, clients) {
     if (!chain || !clients.length) return;
+    // 有客户端还在发 joined 全量包时先不推进差量链：如果让其他客户端先收到新差量，刚加入者对齐的旧序号就失效了，
+    // 会再次触发一次全量 key 快照；暂停一小会等 joined 发完，之后新客户端可以直接从 joined 序号无缝叠加差量
+    if (clients.some(c => c.joinedSent === false)) return;
     const prevSeq = chain.seq;
     const targets = [];
     let anyNeedKey = false;
@@ -1220,6 +1249,7 @@ export class P2PTransport {
     if (!targets.length) return;
     const due = targets.some(({ c }) => now2 - (c.snapAt || 0) >= this._snapInterval(c, chain));
     if (!due && !anyNeedKey) return;
+    const snapT0 = performance.now();
     let snap;
     try { snap = chain.differ.next(room.state, { includeFull: anyNeedKey }); }
     catch (e) { console.warn('[P2P] 差量快照生成失败', e); return; }
@@ -1255,6 +1285,7 @@ export class P2PTransport {
       }
     }
     chain.lastBytes = needDelta ? (sentDeltaBytes || getDeltaBin().byteLength) : (chain.lastBytes || 0);
+    chain.lastCost = Math.max(0, performance.now() - snapT0);
   }
   // 中继快照：全量打包后无状态广播。公共 MQTT 可能丢包/乱序，客户端按 seq 丢弃旧包即可，缺一帧不会导致后续全部失步
   _sendRelaySnapshots(room, now2, clients) {
@@ -1263,12 +1294,14 @@ export class P2PTransport {
     const dueClients = clients.filter(c => c.ready && now2 - (c.snapAt || 0) >= this._snapInterval(c, chain));
     if (!dueClients.length) return;
     if (room._relayGzBusy) return;
+    const snapT0 = performance.now();
     let msg;
     try {
       msg = { t: 'state', seq: ++chain.seq, state: packLightState(room.state) };
     } catch (e) { console.warn('[P2P] 中继快照生成失败', e); return; }
     const raw = JSON.stringify(msg);
     chain.lastBytes = raw.length;
+    chain.lastCost = Math.max(0, performance.now() - snapT0);
     for (const c of dueClients) c.snapAt = now2;
     if (raw.length <= 48 * 1024) {
       this._relayHostSendRaw(room, { from: 'host', payload: msg });
