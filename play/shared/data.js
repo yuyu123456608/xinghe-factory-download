@@ -385,13 +385,13 @@ export const BUILDING_FOOTPRINTS = {
   // 自定义扩展建筑按体型占格
   'big-pole': [2, 2], 'wind-turbine': [3, 3], 'big-solar-panel': [5, 5],
   'warehouse': [4, 4], 'repair-station': [3, 3], 'arc-turret': [2, 2],
-  // 分流器原版为 2×1，随朝向旋转为 1×2
+  // 分流器原版为 2×1，随朝向旋转为 1×2；锅炉/蒸汽机/涡轮机/换热器为非方形，旋转时同步交换占格宽高
   'splitter': [2, 1], 'fast-splitter': [2, 1], 'express-splitter': [2, 1]
 };
 for (const [id, [w, h]] of Object.entries(BUILDING_FOOTPRINTS)) {
   if (BUILDINGS[id]) { BUILDINGS[id].w = w; BUILDINGS[id].h = h; }
 }
-for (const id of ['splitter', 'fast-splitter', 'express-splitter']) {
+for (const id of ['splitter', 'fast-splitter', 'express-splitter', 'boiler', 'steam-engine', 'steam-turbine', 'heat-exchanger']) {
   if (BUILDINGS[id]) BUILDINGS[id].rotateFootprint = true;
 }
 

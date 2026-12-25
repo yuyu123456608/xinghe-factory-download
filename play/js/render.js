@@ -47,7 +47,7 @@ function beltItemSprite(itemId) {
 // 传送带双轨 UI：每格两条独立轨道（上轨/下轨），双排流动箭头 + 中央隔条 + 两侧金属护栏
 const BELT_ITEM_SIZE = 0.31;
 const BELT_LANE_SPACING = 0.25;
-const VISUAL_ROTATE_DRAWS = new Set(['furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack']);
+const VISUAL_ROTATE_DRAWS = new Set(['boiler', 'engine', 'furnace', 'assembler', 'refinery', 'chemical', 'centrifuge', 'lab', 'pumpjack']);
 // 传送带物品在两次 20Hz 快照之间按带速本地外推；同一轨道保持最小间距，堵带时不会叠在一起
 export function beltVisualP(items, i, move) {
   if (!(move > 0)) return items[i].p;
@@ -1119,11 +1119,12 @@ export class Renderer {
     const w = fp.w, h = fp.h, draw = def.draw;
     ctx.save();
     ctx.translate(e.x + w / 2, e.y + h / 2);
+    // 阴影始终按旋转后的实际占格轴对齐绘制，非方形建筑旋转后不会错位
+    this._mtShadow(ctx, w, h, opts.noShadow);
     if (VISUAL_ROTATE_DRAWS.has(draw)) {
       const rot = ((((Number(e.dir) || 0) % 4) + 4) % 4);
       if (rot) ctx.rotate(rot * Math.PI / 2);
     }
-    this._mtShadow(ctx, w, h, opts.noShadow);
     switch (draw) {
       case 'boiler': this._mtBoiler(ctx, e, o, def, w, h); break;
       case 'engine': this._mtEngine(ctx, e, o, def, w, h); break;

@@ -17,7 +17,8 @@ const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // ── 建筑占格（e.x/e.y 保存左上角格，炉子/矿机/组装机等 2×2、3×3 建筑按占格参与碰撞、交互与渲染）──
-export const LAYOUT_VERSION = 5;
+// 布局版本 6：锅炉/蒸汽机/涡轮机/换热器改为随朝向旋转并交换占格宽高，旧存档需重查重叠
+export const LAYOUT_VERSION = 6;
 export function footprintOf(eOrType, dirOverride) {
   const type = typeof eOrType === 'string' ? eOrType : eOrType?.type;
   const def = BUILDINGS[type];
