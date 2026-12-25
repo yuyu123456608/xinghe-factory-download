@@ -112,7 +112,7 @@ const G = {
   buildCapture: false, captureStart: null, preEdit: false,
   effects: [], chatLog: [], minimapOn: true, bigMapOpen: false, bigMap: { zoom: 1, cx: W / 2, cy: H / 2 }, lastBigMap: 0,
   fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
-  mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0, pickupHeld: false, pickupTimer: 0,
+  mouseDown: false, harvestTimer: 0, shooting: false, fireTimer: 0, pickupHeld: false, pickupTimer: 0, quickDrag: null,
   touchMode: false, touch: { moveX: 0, moveY: 0, shooting: false, aim: null, stickId: null },
   touchPlacePreview: null,
   soundOn: localStorage.getItem('sf_sound') !== 'off', soundVolume: Number(localStorage.getItem('sf_vol') || 0.35),
@@ -423,7 +423,7 @@ function onJoined(msg) {
   }
   const p = localPlayer();
   if (p) { G.localPos = { x: p.x, y: p.y }; G.localFace = Number.isFinite(p.face) ? p.face : null; G.camera.x = p.x; G.camera.y = p.y; G._lastVehicleId = p.vehicleId || null; }
-  G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null; G.pointerOverUi = false;
+  G.selected = null; G.mode = 'normal'; G.wireFrom = null; G.inspectorId = null; G.modal = null; G.pointerOverUi = false; G.quickDrag = null;
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.cameraLocked = false; G.zoom = 1.05;
   G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
   G.effects = [];
@@ -691,7 +691,7 @@ function returnToLobby() {
   G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = '';
   G._stateSeq = null; G._lastResyncReq = 0; G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   if (G._stateSyncTimer) { clearTimeout(G._stateSyncTimer); G._stateSyncTimer = null; }
-  G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false;
+  G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.quickDrag = null;
   $('hud').classList.add('hidden'); $('lobby').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
   $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden'); $('inspector').classList.add('hidden'); $('inspector').classList.remove('storage-ui');
   document.body.classList.remove('storage-panel-open', 'transfer-dragging'); $('rightDock')?.classList.remove('storage-wide');
@@ -1371,7 +1371,11 @@ function updateHint() {
     const he = entityAtTile(G.hover.x, G.hover.y);
     if (he && !he.ghost && BUILDINGS[he.type] && !BUILDINGS[he.type].ruin && !BUILDINGS[he.type].tombstone) {
       const rot = keyActionLabel('rotate');
-      text = `${G.touchMode ? '右下“旋转”按钮' : `按 ${rot} 顺时针 / Shift+${rot} 逆时针旋转`}已放置的「${BUILDINGS[he.type].name || '建筑'}」${G.touchMode ? '' : ` · ${keyActionLabel('flipH')}/${keyActionLabel('flipV')} 水平/垂直翻转`} · 点“交互”打开界面`;
+      const def = BUILDINGS[he.type];
+      const quickParts = [];
+      if (quickWithdrawSupported(he)) quickParts.push('Ctrl+左键 快速取出');
+      if (def.burner || def.inserter?.fuel) quickParts.push('Ctrl+右键 补满燃料');
+      text = `${G.touchMode ? '右下“旋转”按钮' : `按 ${rot} 顺时针 / Shift+${rot} 逆时针旋转`}已放置的「${def.name || '建筑'}」${G.touchMode ? '' : ` · ${keyActionLabel('flipH')}/${keyActionLabel('flipV')} 水平/垂直翻转`} · 点“交互”打开界面${G.touchMode || !quickParts.length ? '' : ` · ${quickParts.join(' · ')}`}`;
     }
   }
   $('hintText').textContent = text;
@@ -1602,7 +1606,11 @@ function updateMouseFromEvent(e) {
     const explored = G.hover ? isTileExplored(tx, ty) : false;
     const ent = explored ? entityAtTile(tx, ty) : null;
     const car = explored ? trainCarAt(w.x, w.y) : null;
-    G.hoverEntityId = car ? car.train.id : (ent?.id || null);
+    const nextHoverId = car ? car.train.id : (ent?.id || null);
+    if (nextHoverId !== G.hoverEntityId) {
+      G.hoverEntityId = nextHoverId;
+      if (G.joined && !G.modal && G.mode === 'normal' && !G.selected && !G.buildCapture) updateHint();
+    }
     if (car) G._hoverCar = { trainId: car.train.id, carIndex: car.index };
   }
 }
@@ -1803,7 +1811,7 @@ function initInput() {
     if (act?.id === 'shoot') G.shooting = false;
     if (act?.id === 'pickup') G.pickupHeld = false;
   });
-  window.addEventListener('blur', () => { G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.touch.shooting = false; resetTouchStick(); });
+  window.addEventListener('blur', () => { G.keys.clear(); G.shooting = false; G.pickupHeld = false; G.mouseDown = false; G.quickDrag = null; G.touch.shooting = false; resetTouchStick(); });
 
   const canvas = $('game');
   canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -1914,9 +1922,15 @@ function initInput() {
     if (e.target !== canvas) { G.pointerOverUi = true; return; }
     G.pointerOverUi = false;
     updateMouseFromEvent(e);
+    if (G.quickDrag) {
+      const mask = G.quickDrag.mode === 'fuel' ? 2 : 1;
+      if (e.buttons && !(e.buttons & mask)) { G.quickDrag = null; return; }
+      continueQuickTransferDrag();
+    }
   });
   window.addEventListener('mouseup', e => {
     if (!G.joined) return;
+    if (G.quickDrag && ((G.quickDrag.mode === 'fuel' && e.button === 2) || (G.quickDrag.mode === 'withdraw' && e.button === 0))) G.quickDrag = null;
     if (e.button === 0) {
       if (G.buildCapture && G.captureStart) finishBlueprintCapture();
       G.mouseDown = false;
@@ -2192,10 +2206,106 @@ function pickAtHover() {
   G.buildTab = BUILD_TABS.find(t => t.items.includes(item))?.id || G.buildTab;
   renderBuildTabs(); selectBuildItem(item); toast(`已选择：${ITEMS[item]?.name}`, '');
 }
+const QUICK_FUEL_ORDER = ['coal', 'wood', 'solid-fuel', 'rocket-fuel', 'nuclear-fuel'];
+function quickWithdrawSupported(e) {
+  const def = BUILDINGS[e?.type];
+  if (!def || e.ghost || def.ruin || def.tombstone) return false;
+  return !!(def.machine || def.reactor || def.chest || def.vehicle || e.type === 'lab' || def.turret || def.rocketSilo);
+}
+function quickWithdrawEntries(e) {
+  if (!quickWithdrawSupported(e)) return [];
+  const def = BUILDINGS[e.type] || {};
+  let src = null;
+  if (def.machine || def.reactor) src = e.out;
+  else if (def.chest || def.vehicle || e.type === 'lab' || def.turret || def.rocketSilo) src = e.inv;
+  return invEntriesOf(src || {}).filter(([, v]) => v > 0);
+}
+function quickWithdrawFromEntity(ent, silent = false) {
+  const def = BUILDINGS[ent.type] || {};
+  if (entityInteractDistance(ent) > UI_CLOSE_RANGE) {
+    if (!silent) toast('距离太远，无法快速取出', 'bad');
+    return false;
+  }
+  const entries = quickWithdrawEntries(ent);
+  if (!entries.length) {
+    if (!silent) toast(`「${def.name || '建筑'}」里没有可拿取的成品或物品`, 'warn');
+    return false;
+  }
+  for (const [item, count] of entries) action({ type: 'withdraw', id: ent.id, item, count });
+  return true;
+}
+function quickRefuelEntity(ent, silent = false) {
+  const def = BUILDINGS[ent.type] || {};
+  if (!def.burner && !def.inserter?.fuel) {
+    if (!silent) toast(`「${def.name || '该建筑'}」不需要燃料`, 'warn');
+    return false;
+  }
+  if (entityInteractDistance(ent) > UI_CLOSE_RANGE) {
+    if (!silent) toast('距离太远，无法快速补充燃料', 'bad');
+    return false;
+  }
+  const p = localPlayer();
+  const inv = p?.inv || {};
+  const roomOf = item => fuelRoom(ent, item);
+  let item = null, reason = 'no-fuel';
+  const current = (ent.fuel || 0) > 0 ? (ent.fuelItem || null) : null;
+  if (current) {
+    if (roomOf(current) <= 0) reason = 'full';
+    else if ((inv[current] || 0) > 0) item = current;
+    else reason = 'no-matching';
+  } else {
+    const seen = new Set();
+    const candidates = QUICK_FUEL_ORDER.concat(Object.keys(inv).sort());
+    for (const k of candidates) {
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if ((inv[k] || 0) <= 0 || fuelValue(k) <= 0) continue;
+      if (roomOf(k) > 0) { item = k; break; }
+    }
+    if (item) reason = '';
+  }
+  if (!item) {
+    if (!silent) {
+      if (reason === 'full') toast(`「${def.name || '建筑'}」燃料槽已经满了`, 'warn');
+      else if (reason === 'no-matching') toast(`燃料槽里已有${ITEMS[current]?.name || current}，等它烧完才能加其他燃料`, 'warn');
+      else toast('背包里没有可燃燃料（煤炭、木材、固体燃料、火箭燃料）', 'warn');
+    }
+    return false;
+  }
+  const count = Math.min(inv[item] || 0, roomOf(item));
+  if (count <= 0) {
+    if (!silent) toast(`「${def.name || '建筑'}」燃料槽已经满了`, 'warn');
+    return false;
+  }
+  action({ type: 'refuel', x: ent.x, y: ent.y, item, count });
+  return true;
+}
+function runQuickTransfer(ent, silent = false) {
+  if (!G.quickDrag || !ent || ent.ghost || G.quickDrag.visited.has(ent.id)) return false;
+  G.quickDrag.visited.add(ent.id);
+  return G.quickDrag.mode === 'fuel' ? quickRefuelEntity(ent, silent) : quickWithdrawFromEntity(ent, silent);
+}
+function beginQuickTransfer(mode, ent) {
+  if (!G.joined || !G.state || !ent || ent.ghost) return;
+  const p = localPlayer();
+  if (!p || p.dead) return;
+  G.quickDrag = { mode, visited: new Set() };
+  runQuickTransfer(ent, false);
+}
+function continueQuickTransferDrag() {
+  if (!G.quickDrag || !G.hover) return;
+  const ent = entityAtTile(G.hover.x, G.hover.y);
+  if (ent && !ent.ghost) runQuickTransfer(ent, true);
+}
 function onLeftDown(e) {
   if (!G.hover) return;
   const { x, y } = G.hover;
   if (G.buildCapture) { G.captureStart = { x, y }; return; }
+  if (e && !e.touch && (e.ctrlKey || e.metaKey) && !G.selected && G.mode === 'normal') {
+    const ent = entityAtTile(x, y);
+    if (ent && !ent.ghost) beginQuickTransfer('withdraw', ent);
+    return;
+  }
   if (G.mode === 'wire') {
     const ent = entityAtTile(x, y);
     if (!ent) { toast('请点击一个建筑来接线', 'warn'); return; }
@@ -2261,6 +2371,11 @@ function onRightDown(e) {
   if (!G.hover) return;
   if (G.touchPlacePreview) { G.touchPlacePreview = null; updateHint(); }
   if (G.buildCapture || G.mode === 'wire') { clearSelection(); return; }
+  if (e && !e.touch && (e.ctrlKey || e.metaKey) && !G.selected && G.mode === 'normal') {
+    const quickEnt = entityAtTile(G.hover.x, G.hover.y);
+    if (quickEnt && !quickEnt.ghost) beginQuickTransfer('fuel', quickEnt);
+    return;
+  }
   const ent = entityAtTile(G.hover.x, G.hover.y);
   const car = trainCarAt(G.mouse.wx, G.mouse.wy);
   if (car && !ent) { action({ type: 'remove-id', id: car.train.id }); return; }
@@ -4388,6 +4503,7 @@ function renderHelpModal(body) {
       <li><b>原版侧向并入：</b>直行传送带保持直行不变，左右两侧垂直方向的来料可以直接并入靠来料一侧的轨道（两条侧轨可同时并入、互不争轨）；迎面撞入、弯道侧面、分流器侧面和地下入口侧面不接收并入，仍按各自入口方向交接。</li>
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
+      <li><b>快速转移（仿原版）：</b>鼠标指向建筑、不打开面板时，<kbd>Ctrl</kbd>+左键直接取出成品或内部物品（炉子/机器成品、箱子/载具/研究中心/炮塔内物品），按住拖动可连续扫过一排建筑；<kbd>Ctrl</kbd>+右键从背包自动选燃料（煤炭优先）补满炉子、锅炉、热能采矿机、热能机械臂的燃料槽，按住拖动可连续给一排建筑补燃料。</li>
       <li><kbd>空格</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
       <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、双指捏合缩放、拖动平移；点击右下角小地图或“放大地图”按钮可直接打开放大地图。</li>
       <li><kbd>E</kbd> 打开独立背包界面（「背包」与「手搓制作」两个页签，均支持搜索），<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消；操作说明请点击顶栏「说明」按钮打开。</li>

@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix82",
+  "current": "20261225-fix83",
   "releases": [
+    {
+      "version": "20261225-fix83",
+      "releasedAt": "2026-12-25",
+      "note": "新增鼠标悬停快速转移：指向炉子/机器/箱子等建筑按 Ctrl+左键可直接取出成品或内部物品，Ctrl+右键可从背包自动选煤等燃料补满燃料槽；按住拖动可连续扫过一排建筑，并补充悬停提示与操作说明；保留 fix82 安卓原生退出、fix81 主菜单背景与地图编辑器等全部修复。",
+      "apkName": "XingheFactory-Android-1eee81e3.apk",
+      "bytes": 468877,
+      "sha256": "1eee81e3aa0e94459f7e7c104b0020d0896e357b4f9063932d6fc8a560b954ab",
+      "recordedAt": "2026-12-25T11:31:45.507Z",
+      "rollbackTo": "20261225-fix82"
+    },
     {
       "version": "20261225-fix82",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 440057,
       "sha256": "0085ac8c19828398c97ceeddc2bee8f6812fd6ee10deb6d9505dcd0fe6c92a71",
       "recordedAt": "2026-12-24T19:58:57.746Z",
-      "rollbackTo": "20261224-fix74"
+      "rollbackTo": "20261224-fix74",
+      "pruned": true
     },
     {
       "version": "20261224-fix74",
