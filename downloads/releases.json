@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix85",
+  "current": "20261225-fix86",
   "releases": [
+    {
+      "version": "20261225-fix86",
+      "releasedAt": "2026-12-25",
+      "note": "修复退出游戏或直接关闭 APK 后手搓队列里“制作中”消失的问题：同步崩溃恢复备份现在会连同手搓队列（配方、数量、进度）一起保存并在异步存档未落盘时恢复，避免原料已扣却看不到制作中；退出到主菜单再继续、关闭手搓面板再重开也会保留队列；保留 fix85 全部修复。",
+      "apkName": "XingheFactory-Android-15b50b85.apk",
+      "bytes": 472973,
+      "sha256": "15b50b85446349a3b2a8c0052b590b5ec063115e68c0ba056f01b320cbd08dc9",
+      "recordedAt": "2026-12-25T14:41:47.726Z",
+      "rollbackTo": "20261225-fix85"
+    },
     {
       "version": "20261225-fix85",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 460685,
       "sha256": "689cc6461e11b7860ceb69d97c4bb9aa2c2aeb83f653c190b642461c563eab2c",
       "recordedAt": "2026-12-25T05:13:41.637Z",
-      "rollbackTo": "20261225-fix77"
+      "rollbackTo": "20261225-fix77",
+      "pruned": true
     },
     {
       "version": "20261225-fix77",

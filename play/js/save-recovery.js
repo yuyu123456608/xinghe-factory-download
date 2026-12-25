@@ -13,7 +13,18 @@ function isRecoverableFuelEntity(e) {
   return !!(e && !e.ghost && Number.isFinite(Number(e.fuel)) && Number.isFinite(Number(e.fuelMax)));
 }
 
-// 生成紧凑的燃料与库存快照：燃料实体只保存完整对象（数量很少），玩家只保存背包物品。
+// 生成紧凑的燃料与库存快照：燃料实体只保存完整对象（数量很少），玩家保存背包物品与手搓队列。
+function sanitizeCraftQueue(queue) {
+  if (!Array.isArray(queue)) return [];
+  const out = [];
+  for (const j of queue) {
+    if (!j || typeof j.recipe !== 'string' || !j.recipe) continue;
+    const count = Math.max(1, Math.round(Number(j.count) || 1));
+    const prog = Number(j.progress);
+    out.push({ recipe: j.recipe, count, progress: Number.isFinite(prog) && prog > 0 ? prog : 0 });
+  }
+  return out;
+}
 export function captureFuelBackup(state, now = Date.now()) {
   if (!state) return null;
   const entities = {};
@@ -23,7 +34,10 @@ export function captureFuelBackup(state, now = Date.now()) {
   const players = {};
   for (const [pid, p] of Object.entries(state.players || {})) {
     if (!p) continue;
-    players[pid] = { inv: { ...(p.inv || {}) } };
+    players[pid] = {
+      inv: { ...(p.inv || {}) },
+      craftQueue: sanitizeCraftQueue(p.craftQueue)
+    };
   }
   return { t: now, entities, players };
 }
@@ -50,7 +64,7 @@ export function readFuelBackup(storage, id) {
   } catch (e) { return null; }
 }
 
-// 仅当备份比存档更新时，恢复其中燃料实体与玩家背包。返回是否发生恢复。
+// 仅当备份比存档更新时，恢复其中燃料实体、玩家背包与手搓队列。返回是否发生恢复。
 export function applyFuelBackup(data, backup) {
   if (!data || !backup || !(Number(backup.t) > (Number(data.updatedAt) || 0))) return false;
   let changed = false;
@@ -77,10 +91,22 @@ export function applyFuelBackup(data, backup) {
   data.players = data.players || {};
   for (const [pid, saved] of Object.entries(backup.players || {})) {
     const p = data.players[pid];
-    if (!p || !saved || typeof saved.inv !== 'object' || !saved.inv) continue;
-    const cur = JSON.stringify(p.inv || {});
-    const next = JSON.stringify(saved.inv);
-    if (cur !== next) { p.inv = JSON.parse(next); changed = true; }
+    if (!p || !saved) continue;
+    if (saved.inv && typeof saved.inv === 'object') {
+      const cur = JSON.stringify(p.inv || {});
+      const next = JSON.stringify(saved.inv);
+      if (cur !== next) { p.inv = JSON.parse(next); changed = true; }
+    }
+    // 手搓入队时已扣原料：若异步存档没落盘，必须把队列一并恢复，否则会只剩扣过料的背包。
+    // 旧版备份没有 craftQueue 字段时保持存档原队列不动。
+    if (Array.isArray(saved.craftQueue)) {
+      const nextQueue = sanitizeCraftQueue(saved.craftQueue);
+      const curQueue = Array.isArray(p.craftQueue) ? p.craftQueue : [];
+      if (JSON.stringify(curQueue) !== JSON.stringify(nextQueue)) {
+        p.craftQueue = nextQueue;
+        changed = true;
+      }
+    }
   }
   if (changed) data.updatedAt = Number(backup.t) || Date.now();
   return changed;
