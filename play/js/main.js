@@ -830,7 +830,8 @@ async function loadSaves() {
 function renderSaveList(saves) {
   if (!G.state && saves) G._saves = saves;
   const list = $('saveList'); if (!list) return;
-  if (!saves.length) { list.innerHTML = '<div class="empty-note">还没有存档。在下方输入名字新建一个，或者直接点“新建并开房”</div>'; return; }
+  const multi = $('lobbyPanel')?.dataset.mode !== 'single';
+  if (!saves.length) { list.innerHTML = `<div class="empty-note">还没有存档。在下方输入名字${multi ? '新建并开房' : '开始单人游戏'}</div>`; return; }
   list.innerHTML = saves.map(s => {
     const date = s.updatedAt ? new Date(s.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const day = Math.floor((s.time || 0) / 420) + 1;
@@ -838,14 +839,14 @@ function renderSaveList(saves) {
     const legacy = !migratable && (s.w !== W || s.h !== H);
     const presetName = MAP_PRESETS[s.preset]?.name || '标准';
     return `<div class="save-item">
-      <div class="save-icon">${s.victory ? '🚀' : '🏭'}</div>
+      <div class="save-icon">${s.victory ? '★' : '◆'}</div>
       <div class="save-info">
         <strong>${escapeHTML(s.name)}${s.creative ? ' · 创造' : ''}${s.noEnemies ? ' · 无怪' : ''}${s.victory ? ' · 已通关' : ''}${legacy ? ' · 旧版地图' : ''}${migratable ? ' · 旧版地图（打开后自动扩展）' : ''}</strong>
         <div class="save-meta">${migratable ? '旧版 192×192 存档，打开时自动扩展并保留基地 · ' : legacy ? '旧版地图存档，无法读取 · ' : ''}${s.w || '?'}×${s.h || '?'} · ${presetName} · 第 ${day} 天 · 建筑 ${s.buildings} 座 · 科技 ${s.researches} 项 ${s.players?.length ? '· 角色：' + s.players.map(escapeHTML).join('、') : ''} · ${date}</div>
       </div>
       <div class="save-actions">
-        <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>开房</button>
-        <button class="btn sm" data-share-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>存档码</button>
+        <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>${multi ? '开房' : '继续游戏'}</button>
+        ${multi ? `<button class="btn sm" data-share-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>存档码</button>` : ''}
         <button class="btn sm" data-rename-save="${s.id}" data-save-name="${escapeHTML(s.name)}">重命名</button>
         <button class="btn sm" data-dup-save="${s.id}">复制</button>
         <button class="btn sm danger-ghost" data-delete-save="${s.id}">${G.pendingDeleteSave === s.id ? '确认删除' : '删除'}</button>
@@ -860,7 +861,10 @@ async function loadServerInfo() {
     const lanTitle = document.querySelector('.lan-title'); if (lanTitle) lanTitle.textContent = 'P2P 联机';
     const lanTip = document.querySelector('.lan-box .small'); if (lanTip) lanTip.textContent = '支持跨网络加入；双方网络限制严格时会自动尝试公共 TURN 中继。';
     document.querySelectorAll('.online-badge').forEach(badge => { badge.innerHTML = '<span class="dot live"></span> P2P 联机已就绪'; });
-    const tip = document.querySelector('.lobby-tip'); if (tip) tip.textContent = '开房后把 4 位房间号告诉朋友；朋友不用和你同一局域网，输入房间号就能通过 WebRTC 直连或中继加入。房主离开时自动把存档保存到本机浏览器并关闭房间。';
+    const tip = document.querySelector('.lobby-tip');
+    if (tip) tip.textContent = $('lobbyPanel')?.dataset.mode === 'single'
+      ? '无需创建房间，直接在本机开始。进度自动保存在本机，下次可从主菜单“继续”进入。'
+      : '开房后把 4 位房间号告诉朋友；朋友不用在同一局域网，输入房间号即可通过 WebRTC 直连或中继加入。房主离开时自动把存档保存到本机浏览器并关闭房间。';
     return;
   }
   const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 6000);
@@ -924,6 +928,11 @@ function showLobbyPanel(mode) {
   const p = $('lobbyPanel'); if (!p) return;
   p.classList.remove('hidden'); p.dataset.mode = multi ? 'multi' : 'single';
   const title = $('lobbyPanelTitle'); if (title) title.textContent = multi ? '多人游戏' : '单人游戏';
+  const btnNew = $('btnNewSave'); if (btnNew) btnNew.textContent = multi ? '新建并开房' : '开始单人游戏';
+  const tip = $('lobbyModeTip');
+  if (tip) tip.textContent = multi
+    ? '开房后把 4 位房间号告诉朋友；朋友不用在同一局域网，输入房间号即可通过 WebRTC 直连或中继加入。房主离开时自动把存档保存到本机浏览器并关闭房间。'
+    : '无需创建房间，直接在本机开始。进度自动保存在本机，下次可从主菜单“继续”进入。';
   loadServerInfo(); loadSaves();
 }
 function showMapEditor() {

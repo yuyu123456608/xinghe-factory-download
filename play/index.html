@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261225-fix78">
+  <meta name="app-version" content="20261225-fix79">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261225-fix78">
+  <link rel="stylesheet" href="style.css?v=20261225-fix79">
 </head>
 <body>
 <div id="app">
@@ -231,7 +231,7 @@
             </div>
             <p class="muted small">新建后会生成 640×640 星球地表（按 Factorio 2.0.77 原版地图规则校准）：出生点附近保底铁矿、铜矿、煤田、石料与一处小湖，外围随机分布同类矿脉、铀矿与成片油田（每片多个油井）；地形为草地、泥地、沙地、红沙漠、黄沙荒漠与成片森林，湖泊和悬崖呈连续自然带；虫巢只在远离起始区的外围生成，会自然产兵（每巢最多 7 只），按进化度分为小型至巨型四级的近战咬咬虫、喷吐虫和固定沙虫，喷吐虫与沙虫会留下造成持续伤害和减速的酸液滩；污染累积到一定程度后会发动 5～20 只规模的有组织进攻。勾选无怪模式则不生成虫巢与虫族，勾选创造模式则背包物品无限、建造与手搓不耗材料、科技全解锁且不会受伤。</p>
           </div>
-          <div class="lobby-tip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
+          <div class="lobby-tip" id="lobbyModeTip">开房后把 4 位房间号告诉朋友；朋友在同一局域网打开本页，输入房间号即可一起进入同一个存档。房主离开房间时自动保存并关闭房间。</div>
         </section>
 
         <section class="card lobby-join">
@@ -287,6 +287,7 @@
             <option value="warlike">死亡世界</option>
           </select>
           <span id="meModified" class="me-modified hidden">[有改动]</span>
+          <button id="meReset" class="me-reset-btn" type="button" title="把全部地图设定恢复为默认值">恢复默认</button>
         </div>
         <button id="meReroll" class="me-icon-btn" type="button" title="随机种子" aria-label="随机种子"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6M17 3v4h-4M7 21v-4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="me-field me-seed-field">
@@ -451,7 +452,7 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261225-fix78"></script>
+<script type="module" src="js/main.js?v=20261225-fix79"></script>
 </body>
 </html>
 

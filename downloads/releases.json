@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix78",
+  "current": "20261225-fix79",
   "releases": [
+    {
+      "version": "20261225-fix79",
+      "releasedAt": "2026-12-25",
+      "note": "地图编辑器手机端滑杆改为自绘橙色轨道并加长，拉满不再露白、拖动不卡顿；新增恢复默认按钮；出生点四种矿脉改为不同距离档位与簇状分布、大小分明，并在湖泊预设保底可通行陆地；单人游戏与多人游戏入口区分（单人不显示房间号/存档码）；无油无电闪烁图标、主菜单与地图编辑器等 fix78 内容保留。",
+      "apkName": "XingheFactory-Android-767a51eb.apk",
+      "bytes": 464781,
+      "sha256": "767a51ebd1317d7a2423829ef16dd2ef298fe4768a3a5c14ca6d0cf1f90ee7c6",
+      "recordedAt": "2026-12-25T08:09:29.002Z",
+      "rollbackTo": "20261225-fix78"
+    },
     {
       "version": "20261225-fix78",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 423673,
       "sha256": "2e512bed47eb3cc47b5727caf456faaed47d7e4f8880a223e814dcf17a62e13b",
       "recordedAt": "2026-12-24T17:42:56.328Z",
-      "rollbackTo": "20261224-fix70"
+      "rollbackTo": "20261224-fix70",
+      "pruned": true
     },
     {
       "version": "20261224-fix70",

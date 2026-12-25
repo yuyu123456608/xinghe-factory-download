@@ -553,6 +553,29 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     }
   };
   clearArea(S.x + 0.5, S.y + 0.5, 7.2, 0);
+  // 起始区保底：若出生点 46 格内被大湖/水域淹没超过 42%，按种子噪声回填部分水面为草地/森林，
+  // 保留自然岸线，同时保证四种矿、小湖与出生点之间都有可通行陆地（湖泊预设极端种子也不会困在水中央）
+  {
+    let wCnt = 0, tot = 0;
+    for (let y = Math.max(0, S.y - 46); y <= Math.min(H - 1, S.y + 46); y++) {
+      for (let x = Math.max(0, S.x - 46); x <= Math.min(W - 1, S.x + 46); x++) {
+        if ((x - S.x) * (x - S.x) + (y - S.y) * (y - S.y) > 46 * 46) continue;
+        tot++;
+        if (terrain[IDX(x, y)] === 1) wCnt++;
+      }
+    }
+    const wRatio = wCnt / Math.max(1, tot);
+    if (wRatio > 0.42) {
+      const keepWater = 0.42 / wRatio;
+      for (let y = Math.max(0, S.y - 46); y <= Math.min(H - 1, S.y + 46); y++) {
+        for (let x = Math.max(0, S.x - 46); x <= Math.min(W - 1, S.x + 46); x++) {
+          if ((x - S.x) * (x - S.x) + (y - S.y) * (y - S.y) > 46 * 46) continue;
+          const i = IDX(x, y);
+          if (terrain[i] === 1 && hash2(x, y, seed + 431) > keepWater) terrain[i] = hash2(x, y, seed + 733) < 0.35 ? 3 : 0;
+        }
+      }
+    }
+  }
   const landScore = (cx, cy, r) => {
     let ok = 0, total = 0;
     for (const [ox, oy] of [[0, 0], [r * 0.65, 0], [-r * 0.65, 0], [0, r * 0.65], [0, -r * 0.65], [r * 0.45, r * 0.45], [-r * 0.45, r * 0.45], [r * 0.45, -r * 0.45], [-r * 0.45, -r * 0.45]]) {
@@ -603,75 +626,140 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   };
   const siteEff = (r) => r * patchMult * 1.48;
 
-  // 一级资源（起始区保底）：在出生点周围一个范围内随机选择方位和距离，必定刷新铁、铜、煤、石各一处与一处小湖。
-  // 不再固定在出生点上下左右四个固定方向；矿心与湖心都落在出生点 11 格左右，地块主体在 12 格内，保证起步可采集、可取水。
+  // 一级资源（起始区保底）：在出生点周围一片区域内随机刷新铁、铜、煤、石各一处与一处小湖。
+  // 四种矿不再排成等距圆环：距离按 4 个不同档位随机分配，方位分成“一侧三处 + 另一侧一处”的自然簇状，
+  // 各矿块半径也按矿种与种子随机浮动（铁/煤偏大、铜居中、石偏小），避免围成一圈且大小雷同。
   const starterDefs = [
-    { kind: 1, key: 'iron', r: 6.5, amt: Math.round(4500 * 1.5) }, // 铁矿 6750
-    { kind: 2, key: 'copper', r: 6.0, amt: Math.round(3800 * 1.2) }, // 铜矿 4560
-    { kind: 3, key: 'coal', r: 5.3, amt: Math.round(3600 * 1.1) }, // 煤田 3960
-    { kind: 4, key: 'stone', r: 5.4, amt: Math.round(3400 * 1.1) }  // 石料 3740
+    { kind: 1, key: 'iron', r: 7.6, rMin: 0.94, rMax: 1.16, amt: Math.round(4500 * 1.5) },   // 铁矿 6750，最大片
+    { kind: 2, key: 'copper', r: 5.9, rMin: 0.86, rMax: 1.03, amt: Math.round(3800 * 1.2) }, // 铜矿 4560，中等偏小
+    { kind: 3, key: 'coal', r: 6.6, rMin: 0.88, rMax: 1.08, amt: Math.round(3600 * 1.1) },   // 煤田 3960，中等偏大
+    { kind: 4, key: 'stone', r: 4.9, rMin: 0.84, rMax: 0.94, amt: Math.round(3400 * 1.1) }   // 石料 3740，最小片
   ].filter(def => GR[def.key].enabled);
   const starterSites = [];
   let starterLake = null;
-  // 出生点附近的小湖：随机方位 + 随机距离，先挖湖再铺矿
+  const spawnCx = S.x + 0.5, spawnCy = S.y + 0.5;
+  const shuffleArr = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(layoutRng() * (i + 1)); const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp; } return arr; };
+  // 出生点附近的小湖：随机方位 + 随机岸距（约 8.5–23.5 格），保证婴儿期可取水又不贴脸
   if (GL.water) {
     const lakeR = (4.5 + layoutRng() * 0.5) * clamp(GL.waterSize, 0.8, 1.3);
-    const lakeAng = layoutRng() * TAU;
-    const lakeRad = lakeR + 5.8 + layoutRng() * 0.8; // 约 10.3–11.1 格，湖岸靠近出生点，水面主体在 12 格内
-    const lakeCx = Math.round(S.x + Math.cos(lakeAng) * lakeRad) + 0.5;
-    const lakeCy = Math.round(S.y + Math.sin(lakeAng) * lakeRad) + 0.5;
-    const lakeReach = Math.ceil(lakeR + 3);
-    for (let y = Math.max(0, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 1, Math.round(lakeCy) + lakeReach); y++) {
-      for (let x = Math.max(0, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 1, Math.round(lakeCx) + lakeReach); x++) {
-        const wob = (fbm(x * 0.17 + 4.2, y * 0.17 - 8.1, seed + 19) - 0.5) * 2.4;
-        const d = Math.hypot(x + 0.5 - lakeCx, (y + 0.5 - lakeCy) * 1.12);
-        if (d < lakeR + wob) terrain[IDX(x, y)] = 1;
-      }
-    }
-    // 湖泊外圈 1 格沙岸（只铺在陆地一侧）
-    for (let y = Math.max(1, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 2, Math.round(lakeCy) + lakeReach); y++) {
-      for (let x = Math.max(1, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 2, Math.round(lakeCx) + lakeReach); x++) {
-        const i = IDX(x, y);
-        if (terrain[i] === 1) continue;
-        if (terrain[i - 1] === 1 || terrain[i + 1] === 1 || terrain[i - W] === 1 || terrain[i + W] === 1) terrain[i] = 2;
-      }
-    }
-    starterLake = { cx: lakeCx, cy: lakeCy, r: lakeR };
-    // 保留出生点中央一小块干净空地，避免湖岸和矿脉把多格建筑堵在出生点脚下
-    clearArea(S.x + 0.5, S.y + 0.5, 6.0, 0);
-  }
-  // 在出生点周围的圆环范围内随机放置四种基础矿：约束为陆地、避开小湖、彼此分开，不占固定象限
-  for (const def of starterDefs) {
-    const sizeMult = clamp(GR[def.key].size, 0.6, 1.45);
-    const r = def.r * sizeMult;
-    let site = null, fallback = null, fallbackQuality = -99;
-    for (let tries = 0; tries < 1400; tries++) {
-      const ang = layoutRng() * TAU;
-      const minRad = r * 0.52 + 3.5;
-      const maxRad = Math.max(minRad + 0.4, 9.8);
-      const rad = minRad + layoutRng() * (maxRad - minRad);
-      const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
-      if (dist(cx + 0.5, cy + 0.5, S.x + 0.5, S.y + 0.5) > 10.0) continue;
-      if (terrain[IDX(cx, cy)] === 1) continue;
-      const score = landScore(cx, cy, r * 1.05);
-      const lakeGap = starterLake ? dist(cx + 0.5, cy + 0.5, starterLake.cx, starterLake.cy) - (starterLake.r + r * 0.35 + 0.8) : 10;
-      const siteGap = starterSites.length ? Math.min(...starterSites.map(p => dist(p.cx + 0.5, p.cy + 0.5, cx + 0.5, cy + 0.5) - ((p.r + r) * 0.55 + 0.6))) : 10;
-      const quality = score + Math.min(0, lakeGap) * 0.12 + Math.min(0, siteGap) * 0.16;
-      if (quality > fallbackQuality) { fallbackQuality = quality; fallback = { cx, cy, r, ang, def }; }
-      if (score < 0.58 || lakeGap < 0 || siteGap < 0) continue;
-      site = { cx, cy, r, ang, def };
+    let lake = null, fallbackLake = null, fallbackScore = -99;
+    for (let tries = 0; tries < 700; tries++) {
+      const lakeAng = layoutRng() * TAU;
+      const lakeGap = 8.5 + layoutRng() * 15; // 湖岸距出生点约 8.5–23.5 格
+      const lakeRad = lakeR * 1.32 + lakeGap; // 湖心距出生点约 15–32 格
+      const lakeCx = Math.round(S.x + Math.cos(lakeAng) * lakeRad) + 0.5;
+      const lakeCy = Math.round(S.y + Math.sin(lakeAng) * lakeRad) + 0.5;
+      const tx = Math.floor(lakeCx), ty = Math.floor(lakeCy);
+      if (!inMap(tx, ty)) continue;
+      const score = landScore(lakeCx, lakeCy, lakeR * 0.9);
+      if (score > fallbackScore) { fallbackScore = score; fallbackLake = { cx: lakeCx, cy: lakeCy, r: lakeR }; }
+      if (score < 0.55) continue;
+      lake = { cx: lakeCx, cy: lakeCy, r: lakeR };
       break;
     }
-    if (!site) site = fallback;
-    if (site) starterSites.push(site);
+    lake = lake || fallbackLake;
+    if (lake) {
+      const lakeCx = lake.cx, lakeCy = lake.cy, lakeR = lake.r;
+      const lakeReach = Math.ceil(lakeR + 3);
+      for (let y = Math.max(0, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 1, Math.round(lakeCy) + lakeReach); y++) {
+        for (let x = Math.max(0, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 1, Math.round(lakeCx) + lakeReach); x++) {
+          const wob = (fbm(x * 0.17 + 4.2, y * 0.17 - 8.1, seed + 19) - 0.5) * 2.4;
+          const d = Math.hypot(x + 0.5 - lakeCx, (y + 0.5 - lakeCy) * 1.12);
+          if (d < lakeR + wob) terrain[IDX(x, y)] = 1;
+        }
+      }
+      // 湖泊外圈 1 格沙岸（只铺在陆地一侧）
+      for (let y = Math.max(1, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 2, Math.round(lakeCy) + lakeReach); y++) {
+        for (let x = Math.max(1, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 2, Math.round(lakeCx) + lakeReach); x++) {
+          const i = IDX(x, y);
+          if (terrain[i] === 1) continue;
+          if (terrain[i - 1] === 1 || terrain[i + 1] === 1 || terrain[i - W] === 1 || terrain[i + W] === 1) terrain[i] = 2;
+        }
+      }
+      starterLake = { cx: lakeCx, cy: lakeCy, r: lakeR };
+      // 保留出生点中央一小块干净空地，避免湖岸和矿脉把多格建筑堵在出生点脚下
+      clearArea(spawnCx, spawnCy, 6.0, 0);
+    }
+  }
+  // 四个“矿心到出生点的空隙档位”（按矿块最远叶瓣 1.45r 估算），各矿随机占一档，彼此距离明显不同
+  const gapBands = [[8.8, 11.0], [13.0, 15.8], [17.5, 20.8], [22.5, 26.5]];
+  if (starterDefs.length) {
+    let chosen = [];
+    // 自然簇状布局：三处落在同一侧 ±70° 内，另一处落在另一侧，避免四矿像十字/圆环一样均匀围着出生点
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const baseAng = layoutRng() * TAU;
+      const clusterSide = layoutRng() < 0.5 ? 1 : -1;
+      const offsets = shuffleArr([
+        (layoutRng() - 0.5) * 0.25,
+        clusterSide * (0.55 + layoutRng() * 0.45),
+        -clusterSide * (0.62 + layoutRng() * 0.5),
+        Math.PI + (layoutRng() - 0.5) * 0.9
+      ]);
+      const bandOrder = shuffleArr(gapBands.map((_, i) => i));
+      const cand = [];
+      let ok = true;
+      for (let i = 0; i < starterDefs.length; i++) {
+        const def = starterDefs[i];
+        const sizeMult = clamp(GR[def.key].size, 0.6, 1.45);
+        const r = clamp(def.r * sizeMult * (def.rMin + layoutRng() * (def.rMax - def.rMin)), 3.3, 11.2);
+        const band = gapBands[bandOrder[i % bandOrder.length]];
+        const gap = band[0] + layoutRng() * (band[1] - band[0]);
+        const ang = baseAng + offsets[i % offsets.length] + (layoutRng() - 0.5) * 0.2;
+        const rad = r * 1.45 + gap;
+        if (rad > 41) { ok = false; break; }
+        const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
+        if (!inMap(cx, cy) || terrain[IDX(cx, cy)] === 1) { ok = false; break; }
+        const score = landScore(cx, cy, r * 1.05);
+        const lakeGap = starterLake ? dist(cx + 0.5, cy + 0.5, starterLake.cx, starterLake.cy) - (starterLake.r * 1.2 + r * 1.3 + 2.5) : 10;
+        let siteGap = 10;
+        for (const p of cand) siteGap = Math.min(siteGap, dist(cx + 0.5, cy + 0.5, p.cx + 0.5, p.cy + 0.5) - ((p.r + r) * 1.16 + 2.2));
+        if (score < 0.56 || lakeGap < 0 || siteGap < 0) { ok = false; break; }
+        cand.push({ cx, cy, r, ang, rad, bandIdx: bandOrder[i % bandOrder.length], def });
+      }
+      if (ok && cand.length === starterDefs.length) { chosen = cand; break; }
+    }
+    // 兜底：极端水域/岩石地形下逐矿补齐，仍尽量占不同距离档位与不同方位
+    if (chosen.length < starterDefs.length) {
+      const usedBands = new Set(chosen.map(s => s.bandIdx));
+      let missIdx = chosen.length;
+      for (const def of starterDefs) {
+        if (chosen.some(s => s.def === def)) continue;
+        const sizeMult = clamp(GR[def.key].size, 0.6, 1.45);
+        const r = clamp(def.r * sizeMult * (def.rMin + layoutRng() * (def.rMax - def.rMin)), 3.3, 11.2);
+        const freeBands = [0, 1, 2, 3].filter(b => !usedBands.has(b));
+        const assignedBand = freeBands.length ? freeBands[missIdx % freeBands.length] : missIdx % 4;
+        let site = null, fb = null, fbq = -1e9;
+        for (let tries = 0; tries < 2200; tries++) {
+          const ang = layoutRng() * TAU;
+          const gapBand = gapBands[tries < 1300 ? assignedBand : Math.floor(layoutRng() * gapBands.length)];
+          const gapV = gapBand[0] + layoutRng() * (gapBand[1] - gapBand[0]);
+          const rad = r * 1.45 + gapV;
+          if (rad > 43) continue;
+          const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
+          if (!inMap(cx, cy) || terrain[IDX(cx, cy)] === 1) continue;
+          const score = landScore(cx, cy, r * 1.05);
+          const lakeGap = starterLake ? dist(cx + 0.5, cy + 0.5, starterLake.cx, starterLake.cy) - (starterLake.r * 1.1 + r * 1.15 + 1.4) : 10;
+          let siteGap = 10;
+          for (const p of chosen) siteGap = Math.min(siteGap, dist(cx + 0.5, cy + 0.5, p.cx + 0.5, p.cy + 0.5) - ((p.r + r) * 0.95 + 1.6));
+          const q = score + Math.min(0, lakeGap) * 0.1 + Math.min(0, siteGap) * 0.12;
+          if (q > fbq) { fbq = q; fb = { cx, cy, r, ang, rad, bandIdx: assignedBand, def }; }
+          if (score < 0.45 || lakeGap < 0 || siteGap < 0) continue;
+          site = { cx, cy, r, ang, rad, bandIdx: assignedBand, def };
+          break;
+        }
+        const pick = site || fb;
+        if (pick) { chosen.push(pick); usedBands.add(pick.bandIdx); }
+        missIdx++;
+      }
+    }
+    for (const s of chosen) starterSites.push(s);
   }
   // 铺出生点的四个基础矿区；小幅整平会压住湖面边缘但不会覆盖湖心，保证抽水岸线仍在
   for (const site of starterSites) {
     const resCfg = GR[site.def.key];
     clearArea(site.cx + 0.5, site.cy + 0.5, site.r * patchMult * 0.62, 0);
-    patch(site.cx + 0.5, site.cy + 0.5, site.r, site.def.kind, site.def.amt, { edge: 0.55, minSpawnDist: 6.0, amtMult: resCfg.amt });
+    patch(site.cx + 0.5, site.cy + 0.5, site.r, site.def.kind, site.def.amt, { edge: 0.55, minSpawnDist: 7.2, amtMult: resCfg.amt });
   }
-
   // 二级与外围资源：按原版默认频率（每种矿各自均匀随机分布在地图可用陆地上，越靠外侧没有额外富集）
   // 矿点数量与原版默认 satellite 频率折算：铁 4、铜 3、煤 3、石 3；另加 2 处铀矿与 2 片油田
   const outerSites = starterSites.map(s => ({ x: s.cx + 0.5, y: s.cy + 0.5, r: siteEff(s.r), kind: s.def.kind }));

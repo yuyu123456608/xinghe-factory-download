@@ -1771,3 +1771,56 @@ body.mobile-ui .lp-back { height: 28px; font-size: 11.5px; padding: 0 10px; }
 }
 body.mobile-ui #mapEditor { font-size: 12px; }
 body.mobile-ui .me-pane { -webkit-overflow-scrolling: touch; }
+
+/* ── 地图编辑器滑杆：自绘轨道/滑块，替代旧 WebView 的白色原生轨道 ─────── */
+.me-slider-cell .me-range-wrap { position: relative; height: 22px; min-width: 0; display: flex; align-items: center; }
+.me-range-wrap::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; background: #2b333a; border: 1px solid #151a1e; border-radius: 3px; box-sizing: border-box; }
+.me-range-fill { position: absolute; left: 0; top: 50%; height: 4px; margin-top: -2px; max-width: 100%; background: #e08a2e; border-radius: 3px; pointer-events: none; box-sizing: border-box; }
+.me-range-wrap input[type="range"] { position: relative; z-index: 1; display: block; width: 100%; min-width: 0; height: 22px; margin: 0; padding: 0; background: transparent; border: 0; outline: none; cursor: pointer; -webkit-appearance: none; appearance: none; touch-action: pan-y; }
+.me-range-wrap input[type="range"]::-webkit-slider-runnable-track { height: 4px; background: transparent; border: 0; border-radius: 3px; }
+.me-range-wrap input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #e08a2e; border: 2px solid #17130e; box-shadow: 0 1px 2px rgba(0, 0, 0, .65); box-sizing: border-box; }
+.me-range-wrap input[type="range"]::-moz-range-track { height: 4px; background: transparent; border: 0; }
+.me-range-wrap input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #e08a2e; border: 2px solid #17130e; box-sizing: border-box; }
+.me-range-wrap input[type="range"]:disabled { cursor: default; }
+.me-range-wrap input[type="range"]:disabled::-webkit-slider-thumb { background: #7a6a52; border-color: #15120c; }
+.me-row.off .me-range-fill, .me-res-row.off .me-range-fill { background: #6d6252; }
+
+/* 复选框同样自绘，避免旧 Android WebView 退回系统蓝色 */
+.me-check input[type="checkbox"] { -webkit-appearance: none; appearance: none; position: relative; flex: 0 0 auto; width: 16px; height: 16px; margin: 0; background: #12171b; border: 1px solid #5d6770; border-radius: 2px; box-sizing: border-box; }
+.me-check input[type="checkbox"]:checked { background: #e08a2e; border-color: #e08a2e; }
+.me-check input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1px; width: 4px; height: 9px; border: solid #1a1208; border-width: 0 2px 2px 0; transform: rotate(42deg); box-sizing: border-box; }
+
+/* 手机横屏：左栏加宽，三个滑杆改为“上标签/数值、下整条滑杆”，轨道显著变长且不挤压预览 */
+@media (orientation: landscape) and (max-height: 560px), (max-width: 720px) {
+  .me-body { padding: 8px 10px; gap: 8px; }
+  .me-left { flex: 0 0 54%; }
+  .me-right { padding: 6px 8px; }
+  .me-res-row { grid-template-columns: 62px repeat(3, minmax(0, 1fr)); gap: 6px; padding: 4px 0; align-items: center; }
+  .me-slider-cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 14px 24px; column-gap: 4px; row-gap: 0; align-items: center; min-width: 0; }
+  .me-slider-label { grid-column: 1; grid-row: 1; font-size: 10px; line-height: 14px; }
+  .me-slider-val { grid-column: 2; grid-row: 1; font-size: 10px; line-height: 14px; }
+  .me-slider-cell .me-range-wrap { grid-column: 1 / -1; grid-row: 2; height: 24px; width: 100%; }
+  .me-range-wrap input[type="range"] { height: 24px; }
+  .me-range-wrap input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -7px; }
+  .me-row .me-slider-cell { flex: 1 1 132px; }
+  .me-res-row .me-check { font-size: 12px; }
+  .me-res-row .me-check input[type="checkbox"] { width: 15px; height: 15px; }
+}
+
+/* ── 地图编辑器“恢复默认”按钮 ─────────────────────────────── */
+.me-reset-btn { flex: 0 0 auto; height: 30px; padding: 0 10px; background: #2b3238; border: 1px solid #3f4951; border-radius: 2px; color: #e6dfd4; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.me-reset-btn:hover { border-color: #e08a2e; color: #fff; }
+.me-reset-btn:active { transform: translateY(1px); }
+
+/* ── 单人 / 多人入口区分：单人只保留本地存档与新建世界，不出现房间号/联机/存档码 ── */
+#lobbyPanel[data-mode="single"] .lobby-grid { grid-template-columns: minmax(0, 760px); justify-content: center; }
+#lobbyPanel[data-mode="single"] .lobby-join { display: none !important; }
+#lobbyPanel[data-mode="single"] .share-box { display: none; }
+#lobbyPanel[data-mode="single"] .lobby-main { width: 100%; max-width: 760px; margin: 0 auto; }
+body.mobile-ui #lobbyPanel[data-mode="single"] .lobby-grid { grid-template-columns: minmax(0, 1fr); }
+
+@media (orientation: landscape) and (max-height: 560px), (max-width: 720px) {
+  .me-reset-btn { height: 28px; padding: 0 8px; font-size: 11.5px; }
+  #mePreset { min-width: 122px; }
+  #meSeed { width: 112px; }
+}

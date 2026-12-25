@@ -43,9 +43,10 @@ function randomSeed() { return Math.floor(1 + Math.random() * 2147483646); }
 // ── 控件 HTML ─────────────────────────────────────────────
 function sliderHTML(label, path, min, max, step, fmt) {
   const v = Number(getPath(gen, path));
+  const ratio = clamp((v - min) / Math.max(1e-9, max - min), 0, 1) * 100;
   return `<div class="me-slider-cell">
     <span class="me-slider-label">${label}</span>
-    <input type="range" data-path="${path}" min="${min}" max="${max}" step="${step}" value="${v}">
+    <div class="me-range-wrap"><i class="me-range-fill" data-fill-for="${path}" style="width:${ratio.toFixed(2)}%"></i><input type="range" data-path="${path}" min="${min}" max="${max}" step="${step}" value="${v}"></div>
     <b class="me-slider-val" data-val-for="${path}">${fmt(v)}</b>
   </div>`;
 }
@@ -186,10 +187,14 @@ function renderPreview() {
     if (loading) loading.classList.add('hidden');
   }
 }
-function schedulePreview() {
+function schedulePreview(delay = 120) {
   if (previewTimer) clearTimeout(previewTimer);
-  $('mePreviewLoading')?.classList.remove('hidden');
-  previewTimer = setTimeout(() => { previewTimer = 0; renderPreview(); }, 110);
+  // 延迟到拖动结束后再生成地图：直接创建 640×640 世界在手机 WebView 上会阻塞主线程导致滑杆卡顿
+  previewTimer = setTimeout(() => {
+    previewTimer = 0;
+    $('mePreviewLoading')?.classList.remove('hidden');
+    requestAnimationFrame(() => setTimeout(renderPreview, 0));
+  }, delay);
 }
 
 // ── 地图共享代码 ───────────────────────────────────────────
@@ -231,22 +236,30 @@ function reroll() {
   syncHeader(); schedulePreview();
 }
 
-function onChange(e) {
+function onChange(e, committed = false) {
   const el = e.target; const path = el?.dataset?.path;
   if (!path) return;
   if (el.type === 'checkbox') {
     setPath(gen, path, !!el.checked);
     // 切换启用项后整页重绘以同步滑杆的禁用状态
     renderPane();
+    $('meModified')?.classList.toggle('hidden', !isModified());
+    schedulePreview(30);
   } else if (el.type === 'range') {
     const v = Number(el.value);
     if (!Number.isFinite(v)) return;
     setPath(gen, path, v);
     const b = document.querySelector(`[data-val-for="${path}"]`);
     if (b) b.textContent = path === 'adv.ruins' ? int(v) : pct(v);
-  } else return;
-  $('meModified')?.classList.toggle('hidden', !isModified());
-  schedulePreview();
+    const fill = document.querySelector(`[data-fill-for="${path}"]`);
+    if (fill) {
+      const min = Number(el.min) || 0, max = Number(el.max) || 1;
+      fill.style.width = (clamp((v - min) / Math.max(1e-9, max - min), 0, 1) * 100).toFixed(2) + '%';
+    }
+    $('meModified')?.classList.toggle('hidden', !isModified());
+    // 拖动过程中只更新数值与进度条；松开（change）立即重绘，持续拖动期间不生成地图
+    schedulePreview(committed ? 20 : 900);
+  }
 }
 
 function startGame() {
@@ -263,18 +276,26 @@ function startGame() {
 function bindOnce() {
   if (initialized) return; initialized = true;
   $('mePreset')?.addEventListener('change', e => applyPreset(e.target.value));
+  $('meReset')?.addEventListener('click', () => {
+    applyPreset('standard');
+    api?.toast?.('已恢复默认地图设置', 'good');
+    api?.onInteract?.();
+  });
   $('meReroll')?.addEventListener('click', () => { reroll(); api?.onInteract?.(); });
   $('meSeed')?.addEventListener('input', e => {
     const v = Math.floor(Number(e.target.value));
-    if (Number.isFinite(v) && v > 0) { seed = v; syncHeader(); schedulePreview(); }
+    if (Number.isFinite(v) && v > 0) { seed = v; syncHeader(); schedulePreview(600); }
   });
   $('meSeed')?.addEventListener('change', e => {
     let v = Math.floor(Number(e.target.value));
     if (!Number.isFinite(v) || v < 1) v = randomSeed();
-    seed = v; syncHeader(); schedulePreview();
+    seed = v; syncHeader(); schedulePreview(20);
   });
-  $('mePane')?.addEventListener('input', onChange);
-  $('mePane')?.addEventListener('change', e => { if (e.target?.type === 'checkbox') onChange(e); });
+  $('mePane')?.addEventListener('input', e => { if (e.target?.type !== 'checkbox') onChange(e, false); });
+  $('mePane')?.addEventListener('change', e => {
+    if (e.target?.type === 'checkbox') onChange(e, true);
+    else if (e.target?.type === 'range') onChange(e, true);
+  });
   document.querySelectorAll('.me-tab').forEach(b => b.addEventListener('click', () => {
     activeTab = b.dataset.meTab; renderPane(); api?.onInteract?.();
   }));
