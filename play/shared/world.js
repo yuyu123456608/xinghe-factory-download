@@ -54,9 +54,11 @@ export function entityAdjacentTiles(e) {
 }
 export function entityOutputTile(e, dir = e.dir || 0) {
   const { w, h } = footprintOf(e);
-  if (dir === 0) return { x: e.x + w, y: e.y + Math.floor((h - 1) / 2) };
-  if (dir === 1) return { x: e.x + Math.floor((w - 1) / 2), y: e.y + h };
-  if (dir === 2) return { x: e.x - 1, y: e.y + Math.floor((h - 1) / 2) };
+  const d = (((Math.trunc(Number(dir) || 0) % 4) + 4) % 4);
+  // 2×2 等偶数占格建筑按顺时针旋转：东→右上、南→右下、西→左下、北→左上（与原版 vector_to_place_result 一致）
+  if (d === 0) return { x: e.x + w, y: e.y + Math.floor((h - 1) / 2) };
+  if (d === 1) return { x: e.x + Math.floor(w / 2), y: e.y + h };
+  if (d === 2) return { x: e.x - 1, y: e.y + Math.floor(h / 2) };
   return { x: e.x + Math.floor((w - 1) / 2), y: e.y - 1 };
 }
 const PLAYER_COLORS = ['#4fa3ff', '#ffb84a', '#7ed36b', '#ff6b8a', '#c38cff', '#52d6d0', '#ff8b52', '#d9d95b'];

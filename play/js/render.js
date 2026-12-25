@@ -2,7 +2,7 @@
 import { TILE, WORLD_W as W, WORLD_H as H, ITEMS, BUILDINGS, RECIPES, DIRS, FLUID_COLORS, rightOf } from '../shared/data.js';
 import { drawItemIcon, roundRect, shade } from './icons.js';
 import { BELT_LANE_OFFSET, normalizeBeltTurn, beltExitDir, beltLanePoint, beltLocalToWorld } from '../shared/belt-path.js';
-import { flipDirection, flipBeltTurn, flipSplitterMask, footprintOf, blueprintPlacement, blueprintSize } from '../shared/world.js';
+import { flipDirection, flipBeltTurn, flipSplitterMask, footprintOf, blueprintPlacement, blueprintSize, entityOutputTile } from '../shared/world.js';
 
 const MAP_PX = 40;
 // 384×384 地图改用分块懒加载缓存：每块 16×16 格（512×512 像素），只画可见区域
@@ -1298,8 +1298,11 @@ export class Renderer {
     ctx.fillStyle = ORE_COLORS[ore] || '#55616b'; ctx.beginPath(); ctx.arc(0, 0, r * 0.42, 0, 6.28); ctx.fill();
     if (e.working && !o.lowQuality) { ctx.save(); ctx.translate(r * 0.04, 0); ctx.rotate(o.now * 4 + e.id); ctx.fillStyle = '#d8e0e5'; ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = i / 3 * 6.283; ctx.lineTo(Math.cos(a) * r * 0.38, Math.sin(a) * r * 0.38); ctx.lineTo(Math.cos(a + 0.5) * r * 0.15, Math.sin(a + 0.5) * r * 0.15); } ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#57646e'; ctx.lineWidth = 0.04; ctx.stroke(); ctx.restore(); }
     else { ctx.fillStyle = '#cbd4da'; ctx.beginPath(); ctx.arc(r * 0.04, 0, r * 0.25, 0, 6.28); ctx.fill(); ctx.strokeStyle = '#66737d'; ctx.lineWidth = 0.04; ctx.stroke(); }
-    // 正面输出箭头
-    ctx.fillStyle = '#e8c65a'; ctx.beginPath(); ctx.moveTo(r * 0.58, -r * 0.22); ctx.lineTo(r * 0.88, 0); ctx.lineTo(r * 0.58, r * 0.22); ctx.closePath(); ctx.fill();
+    // 正面输出箭头：对齐真实出料格中心（2×2 建筑偏在该侧第一格，不再画在正中让人误判）
+    const outY = Math.floor((h - 1) / 2) + 0.5 - h / 2;
+    ctx.save(); ctx.translate(0, outY);
+    ctx.fillStyle = '#e8c65a'; ctx.beginPath(); ctx.moveTo(r * 0.58, -r * 0.22); ctx.lineTo(r * 0.98, 0); ctx.lineTo(r * 0.58, r * 0.22); ctx.closePath(); ctx.fill();
+    ctx.restore();
     this._mtLamp(ctx, e, -r * 0.62, -r * 0.58, 0.075);
     if (def.burner) this._mtBar(ctx, e, o, -r * 0.62, r * 0.6, r * 1.24, 0.12, '#ffb24a', (e.fuel || 0) / (e.fuelMax || 1));
     if (e.progress > 0) this._mtBar(ctx, e, o, -r * 0.8, -r * 0.92, r * 1.6, 0.1, '#7ce38a', this.visualProgress(e, o, 1));
@@ -2961,6 +2964,21 @@ export class Renderer {
       if (e.type === 'train') { for (const p of e.carPos || []) { ctx.strokeStyle = 'rgba(255,220,120,.8)'; ctx.lineWidth = 0.05; ctx.strokeRect(p.x - 0.55, p.y - 0.38, 1.1, 0.76); } }
       else { const f = fpo(e); ctx.strokeStyle = 'rgba(255,220,120,.8)'; ctx.lineWidth = 0.055; ctx.setLineDash([0.16, 0.1]); ctx.strokeRect(e.x + 0.02, e.y + 0.02, f.w - 0.04, f.h - 0.04); ctx.setLineDash([]); }
     }
+    // 采矿机出料格：悬停或选中时标出真正会接收矿石的那一格
+    const hoverEnt = g.hoverEntityId ? st.entities[g.hoverEntityId] : null;
+    if (hoverEnt && BUILDINGS[hoverEnt.type]?.miner) this.drawMinerOutputTile(ctx, hoverEnt);
+    const inspEnt = g.inspectorId ? st.entities[g.inspectorId] : null;
+    if (inspEnt && (!hoverEnt || inspEnt.id !== hoverEnt.id) && BUILDINGS[inspEnt.type]?.miner) this.drawMinerOutputTile(ctx, inspEnt);
+  }
+  drawMinerOutputTile(ctx, e) {
+    if (!e || e.ghost || !BUILDINGS[e.type]?.miner) return;
+    const out = entityOutputTile(e, e.dir || 0);
+    if (out.x < 0 || out.y < 0 || out.x >= W || out.y >= H) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(232,198,90,.14)'; ctx.strokeStyle = 'rgba(232,198,90,.85)';
+    ctx.lineWidth = 0.055; ctx.setLineDash([0.16, 0.1]);
+    roundRect(ctx, out.x + 0.06, out.y + 0.06, 0.88, 0.88, 0.08); ctx.fill(); ctx.stroke();
+    ctx.setLineDash([]); ctx.restore();
   }
   clientCanPlace(st, type, x, y, tileMap, dir = 0) {
     const def = BUILDINGS[type]; if (!def) return { ok: false, why: '未知建筑' };
@@ -3058,6 +3076,7 @@ export class Renderer {
         ctx.beginPath(); ctx.moveTo(x + pad, y + pad); ctx.lineTo(x + fw - pad, y + fh - pad); ctx.moveTo(x + fw - pad, y + pad); ctx.lineTo(x + pad, y + fh - pad); ctx.lineWidth = 0.08; ctx.stroke(); ctx.restore();
       } else {
         this.drawGhost(ctx, type, x + fw / 2, y + fh / 2, g.buildDir, o, 0.78, { dirHint: true, beltTurn: def.belt ? g.buildTurn : 0, splitterOutputs: def.splitter ? g.buildSplitterOutputs : undefined });
+        if (def.miner) this.drawMinerOutputTile(ctx, { type, x, y, dir: g.buildDir });
       }
     } else if (g.selected?.kind === 'blueprint') {
       const bp = st.blueprints[g.selected.id];

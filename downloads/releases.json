@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix83",
+  "current": "20261225-fix84",
   "releases": [
+    {
+      "version": "20261225-fix84",
+      "releasedAt": "2026-12-25",
+      "note": "Ctrl+左键快速取出改为每次只拿 1 个、Ctrl+右键补燃料改为每次只放 1 个（按住拖动仍是每台各 1 个）；修复 2×2 热能采矿机朝下/朝左时出料格镜像错位，黄箭头改为对准真实出料格，并在悬停/选中/放置预览时用黄色虚框标出出料格；保留 fix83 快速转移、fix82 安卓原生退出、fix81 主菜单背景与地图编辑器等全部修复。",
+      "apkName": "XingheFactory-Android-73efc712.apk",
+      "bytes": 468877,
+      "sha256": "73efc71211eb29ce1b45933b59baf2e1473601e4263c73673e2867c63f0f5ab9",
+      "recordedAt": "2026-12-25T11:57:32.053Z",
+      "rollbackTo": "20261225-fix83"
+    },
     {
       "version": "20261225-fix83",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 444153,
       "sha256": "dcceccb90056c4be31183f34aef3b0aa11f3d65b05d5693136b56fcd83ce8f00",
       "recordedAt": "2026-12-24T20:50:39.817Z",
-      "rollbackTo": "20261224-fix75"
+      "rollbackTo": "20261224-fix75",
+      "pruned": true
     },
     {
       "version": "20261224-fix75",

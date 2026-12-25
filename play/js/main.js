@@ -1373,8 +1373,8 @@ function updateHint() {
       const rot = keyActionLabel('rotate');
       const def = BUILDINGS[he.type];
       const quickParts = [];
-      if (quickWithdrawSupported(he)) quickParts.push('Ctrl+左键 快速取出');
-      if (def.burner || def.inserter?.fuel) quickParts.push('Ctrl+右键 补满燃料');
+      if (quickWithdrawSupported(he)) quickParts.push('Ctrl+左键 取 1 个');
+      if (def.burner || def.inserter?.fuel) quickParts.push('Ctrl+右键 加 1 个燃料');
       text = `${G.touchMode ? '右下“旋转”按钮' : `按 ${rot} 顺时针 / Shift+${rot} 逆时针旋转`}已放置的「${def.name || '建筑'}」${G.touchMode ? '' : ` · ${keyActionLabel('flipH')}/${keyActionLabel('flipV')} 水平/垂直翻转`} · 点“交互”打开界面${G.touchMode || !quickParts.length ? '' : ` · ${quickParts.join(' · ')}`}`;
     }
   }
@@ -2231,7 +2231,9 @@ function quickWithdrawFromEntity(ent, silent = false) {
     if (!silent) toast(`「${def.name || '建筑'}」里没有可拿取的成品或物品`, 'warn');
     return false;
   }
-  for (const [item, count] of entries) action({ type: 'withdraw', id: ent.id, item, count });
+  // 每次只拿 1 个：多个产物/物品时取第一项，不整组抽取
+  const [item] = entries[0];
+  action({ type: 'withdraw', id: ent.id, item, count: 1 });
   return true;
 }
 function quickRefuelEntity(ent, silent = false) {
@@ -2272,12 +2274,12 @@ function quickRefuelEntity(ent, silent = false) {
     }
     return false;
   }
-  const count = Math.min(inv[item] || 0, roomOf(item));
-  if (count <= 0) {
+  // 每次只放 1 个燃料，不一次补满整个燃料槽
+  if ((inv[item] || 0) < 1 || roomOf(item) <= 0) {
     if (!silent) toast(`「${def.name || '建筑'}」燃料槽已经满了`, 'warn');
     return false;
   }
-  action({ type: 'refuel', x: ent.x, y: ent.y, item, count });
+  action({ type: 'refuel', x: ent.x, y: ent.y, item, count: 1 });
   return true;
 }
 function runQuickTransfer(ent, silent = false) {
@@ -3109,7 +3111,7 @@ function renderInspector() {
     const names = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿' };
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
     if (def.burner) html += fuelRowHTML(e) + fuelButtonsHTML(e);
-    html += `<div class="muted small">采矿机会把挖到的矿物直接输出到正面 1 格：传送带、箱子、炉子等能接收该矿物的容器，或直接掉在正面地面（每格最多叠 1 组，如铁矿石 50 个）。正面被堵住或装满时采矿机会停工。采矿机没有内部矿物缓冲，不能用机械臂或手从采矿机里取矿。</div></div>`;
+    html += `<div class="muted small">采矿机会把挖到的矿物直接输出到正面黄箭头指向的那 1 格：传送带、箱子、炉子等能接收该矿物的容器，或直接掉在该格地面（每格最多叠 1 组，如铁矿石 50 个）。2×2 热能采矿机朝右时出料格是右上格（朝下=右下、朝左=左下、朝上=左上），悬停或选中时黄色虚框会标出。正面被堵住或装满时采矿机会停工。采矿机没有内部矿物缓冲，不能用机械臂或手从采矿机里取矿。</div></div>`;
     if (def.burner) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
     html += circuitPresetHTML(e, def);
   } else if (def.pumpjack) {
@@ -4503,7 +4505,7 @@ function renderHelpModal(body) {
       <li><b>原版侧向并入：</b>直行传送带保持直行不变，左右两侧垂直方向的来料可以直接并入靠来料一侧的轨道（两条侧轨可同时并入、互不争轨）；迎面撞入、弯道侧面、分流器侧面和地下入口侧面不接收并入，仍按各自入口方向交接。</li>
       <li>左键：放置建筑 / 选择建筑打开右侧面板 / 对矿脉长按手动采集 / 对空地开火。</li>
       <li>右键：拆除鼠标下的建筑并回收；没有建筑时取消当前选择。</li>
-      <li><b>快速转移（仿原版）：</b>鼠标指向建筑、不打开面板时，<kbd>Ctrl</kbd>+左键直接取出成品或内部物品（炉子/机器成品、箱子/载具/研究中心/炮塔内物品），按住拖动可连续扫过一排建筑；<kbd>Ctrl</kbd>+右键从背包自动选燃料（煤炭优先）补满炉子、锅炉、热能采矿机、热能机械臂的燃料槽，按住拖动可连续给一排建筑补燃料。</li>
+      <li><b>快速转移：</b>鼠标指向建筑、不打开面板时，<kbd>Ctrl</kbd>+左键从建筑里取出 <b>1 个</b>成品或内部物品（炉子/机器成品、箱子/载具/研究中心/炮塔内物品），按住拖动可连续扫过一排建筑、每台各取 1 个；<kbd>Ctrl</kbd>+右键从背包自动选燃料（煤炭优先），每次只给炉子、锅炉、热能采矿机、热能机械臂放 <b>1 个</b>燃料，按住拖动可连续给一排建筑各放 1 个。</li>
       <li><kbd>空格</kbd>：携带手枪时朝鼠标方向连续射击；每发消耗当前弹匣 1 发子弹，弹匣打空后自动换下一个弹匣。</li>
       <li>滚轮缩放；<kbd>M</kbd> 打开放大的星球地图（再次按 M 或 Esc 关闭）；大地图支持滚轮/按钮缩放、双指捏合缩放、拖动平移；点击右下角小地图或“放大地图”按钮可直接打开放大地图。</li>
       <li><kbd>E</kbd> 打开独立背包界面（「背包」与「手搓制作」两个页签，均支持搜索），<kbd>J</kbd> 任务面板，<kbd>T</kbd> 科技树，<kbd>B</kbd> 蓝图库，<kbd>Enter</kbd> 聊天，<kbd>Esc</kbd> 关闭/取消；操作说明请点击顶栏「说明」按钮打开。</li>
@@ -4512,7 +4514,7 @@ function renderHelpModal(body) {
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”与“弯道”（手持传送带时切换直行/左拐/右拐）。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
     <div class="help-card"><h4>自动化核心流程</h4><ul>
-      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正前方一格放传送带/箱子/炉子，它会自动把矿石直接输出进去（也可直接掉在正前方地面）；正面堵住或装满时停工。采矿机没有内部矿物槽，不能用机械臂或手从里面取矿。</li>
+      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正面黄箭头指向的那 1 格放传送带/箱子/炉子，它会自动把矿石直接输出进去（也可直接掉在该格地面）；2×2 的热能采矿机出料格偏在该侧第一格（朝右=右上、朝下=右下、朝左=左下、朝上=左上），悬停/选中或放置预览时会用黄色虚框标出。正面堵住或装满时停工。采矿机没有内部矿物槽，不能用机械臂或手从里面取矿。</li>
       <li><b>传送带：</b>每条传送带分为上、下两条独立轨道，每轨每格最多 4 件、整格最多 8 件；采矿机和玩家手动投料会自动交替投放到两轨，机械臂固定投放到远离自身的一侧轨道（同向/反向时落在传送带右侧轨道），转弯时内外轨自动对应，地下带进出口保持原轨道。点击分流器可设置输出方向（前方/左侧/右侧，可多选）、优先出口、过滤物品及过滤物品去向。</li>
       <li><b>熔炼：</b>所有炉子（石炉、钢炉、电炉）无需也不能手动选择配方，会按投入的原料自动熔炼对应产物：铁矿石→铁板、铜矿石→铜板、石料×2→石砖、铁板×5→钢板（需解锁炼钢）；混放不同原料也会分别处理。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
       <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。向传送带投料时固定落在远离机械臂的一侧轨道；机械臂与传送带同向或反向时，落在传送带自身视角的右侧轨道。</li>
