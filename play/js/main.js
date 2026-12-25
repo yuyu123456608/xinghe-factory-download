@@ -108,7 +108,7 @@ const G = {
   selected: null, buildDir: 0, buildTurn: 0, buildSplitterOutputs: 5, bpFlipH: false, bpFlipV: false,
   buildTab: (BUILD_TABS.find(t => t.items.includes('stone-furnace')) || BUILD_TABS[0]).id,
   mode: 'normal', wireFrom: null, wireColor: 'red',
-  inspectorId: null, modal: null, invFilter: 'all', invTab: 'backpack', invTransferTarget: null, craftSearch: '', techSelected: null, techSearch: '', techFilter: 'all', techZoom: 0.85, invSearch: '',
+  inspectorId: null, modal: null, invFilter: 'all', invTab: 'backpack', invTransferTarget: null, craftSearch: '', craftCat: 'logistics', techSelected: null, techSearch: '', techFilter: 'all', techZoom: 0.85, invSearch: '',
   buildCapture: false, captureStart: null, preEdit: false,
   effects: [], chatLog: [], minimapOn: true, bigMapOpen: false, bigMap: { zoom: 1, cx: W / 2, cy: H / 2 }, lastBigMap: 0,
   fps: 60, frames: 0, fpsAcc: 0, lastFrame: 0, lastMinimap: 0, lastHud: 0, lastInspector: 0,
@@ -548,18 +548,58 @@ function applySnapshotPatch(patch, structureDirty = false) {
   liveUpdateTasksUI();
   liveUpdateCraftUI();
 }
-// 手搓配方列表模型：按材料是否足够划分可制造/不可制造，并记录新变为可制造的配方顺序
+// 手搓配方四大分类：与原版一致的物流、生产、零件、武器
+const CRAFT_CATS = [
+  { id: 'logistics', name: '物流' },
+  { id: 'production', name: '生产' },
+  { id: 'parts', name: '零件' },
+  { id: 'combat', name: '武器' }
+];
+const CRAFT_COMBAT_IDS = new Set([
+  'grenade', 'cluster-grenade', 'cliff-explosives', 'poison-capsule', 'slowdown-capsule',
+  'defender-capsule', 'distractor-capsule', 'destroyer-capsule'
+]);
+const CRAFT_PRODUCTION_IDS = new Set(['pumpjack', 'oil-refinery', 'chemical-plant']);
+const CRAFT_LOGISTICS_IDS = new Set(['barrel', 'landfill', 'hazard-concrete', 'refined-hazard-concrete', 'car', 'tank', 'spidertron']);
+function craftCategoryOf(r) {
+  const itemId = r?.results?.[0]?.item || r?.id || '';
+  const it = ITEMS[itemId] || {};
+  const b = BUILDINGS[itemId] || {};
+  const tab = b.tab || '';
+  // 武器：弹匣/炮弹、枪械与喷火器、护甲、个人装备、炮塔与防御工事、手雷与胶囊
+  if (['ammo', 'tool', 'equipment'].includes(it.cat) || /-equipment$/.test(itemId) || /^(light|heavy|modular|power)-armor(-mk2)?$/.test(itemId)) return 'combat';
+  if (tab === '炮塔与防御' || CRAFT_COMBAT_IDS.has(itemId)) return 'combat';
+  // 物流：传送带、机械臂、箱子、管道、电力、铁路、机器人、电路控制、载具与地形
+  if (b.belt || b.underground || b.splitter || itemId === 'transport-belt' || itemId === 'underground-belt') return 'logistics';
+  if (['传送带', '机械臂与物流', '流体', '电力', '铁路', '物流', '电路', '特殊'].includes(tab)) {
+    return CRAFT_PRODUCTION_IDS.has(itemId) ? 'production' : 'logistics';
+  }
+  if (CRAFT_LOGISTICS_IDS.has(itemId)) return 'logistics';
+  // 生产：采矿/熔炼/组装/研究/火箭等生产建筑与模块
+  if (tab === '生产' || it.cat === 'module' || CRAFT_PRODUCTION_IDS.has(itemId)) return 'production';
+  // 零件：中间材料、电路板、各类科技包、燃料棒、火箭部件等
+  if (it.cat === 'material' || it.cat === 'science') return 'parts';
+  return 'parts';
+}
+function craftCatTabsHTML() {
+  return `<div class="modal-tabs inv-filter-tabs craft-cat-tabs">${CRAFT_CATS.map(c => `<button class="modal-tab ${G.craftCat === c.id ? 'active' : ''}" data-craft-cat="${c.id}">${escapeHTML(c.name)}</button>`).join('')}</div>`;
+}
+// 手搓配方列表模型：按所选大类与材料是否足够划分可制造/不可制造，并记录新变为可制造的配方顺序
 function craftListModel(p) {
   const creative = isCreative();
   const cs = (G.craftSearch || '').trim().toLowerCase();
+  const cat = CRAFT_CATS.some(c => c.id === G.craftCat) ? G.craftCat : 'logistics';
   const handRecipes = Object.values(RECIPES).filter(r => (r.machineCats || [r.cat]).includes('hand') && isRecipeUnlocked(r.id));
+  const catOrder = new Map(CRAFT_CATS.map((c, i) => [c.id, i]));
+  const catOf = r => craftCategoryOf(r);
   const filtered = handRecipes.filter(r => {
+    if (catOf(r) !== cat) return false;
     if (!cs) return true;
-    const hay = `${r.name || ''} ${r.id || ''} ${r.cat || ''} ${r.results.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')} ${r.ingredients.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')}`.toLowerCase();
+    const hay = `${r.name || ''} ${r.id || ''} ${r.cat || ''} ${catOf(r)} ${r.results.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')} ${r.ingredients.map(g => `${g.item} ${ITEMS[g.item]?.name || ''}`).join(' ')}`.toLowerCase();
     return hay.includes(cs);
   });
   const canCraft = r => creative || r.ingredients.every(g => ingredientCountOf(p, g.item) >= g.count);
-  const defaultSorted = [...handRecipes].sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
+  const defaultSorted = [...handRecipes].sort((a, b) => (catOrder.get(catOf(a)) ?? 9) - (catOrder.get(catOf(b)) ?? 9) || a.name.localeCompare(b.name));
   const craftableMap = {};
   for (const r of defaultSorted) craftableMap[r.id] = canCraft(r);
   const prevMap = G._craftPrevCraftable;
@@ -580,9 +620,9 @@ function craftListModel(p) {
     const ca = craftableMap[a.id] ? 0 : 1, cb = craftableMap[b.id] ? 0 : 1;
     if (ca !== cb) return ca - cb;
     if (ca === 0) return (orderIndex.get(a.id) ?? 1e9) - (orderIndex.get(b.id) ?? 1e9);
-    return a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name);
+    return (catOrder.get(catOf(a)) ?? 9) - (catOrder.get(catOf(b)) ?? 9) || a.name.localeCompare(b.name);
   });
-  return { filtered, canCraft };
+  return { filtered, canCraft, category: cat };
 }
 function craftIngredientsHTML(r, p) {
   const creative = isCreative();
@@ -688,7 +728,7 @@ function returnToLobby() {
   setJoinBusy(false); setJoinStatus('');
   G.renderer?.resetSmoothing?.();
   G.joined = false; G.state = null; G.tileMap = new Map(); G.playerId = null; G.code = null; G.host = false;
-  G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = '';
+  G._craftPrevCraftable = null; G._craftOrder = null; G._craftInvSig = ''; G.craftCat = 'logistics';
   G._stateSeq = null; G._lastResyncReq = 0; G._entitiesVersion = (G._entitiesVersion || 0) + 1;
   if (G._stateSyncTimer) { clearTimeout(G._stateSyncTimer); G._stateSyncTimer = null; }
   G.selected = null; G.mode = 'normal'; G.inspectorId = null; G.modal = null; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.quickDrag = null;
@@ -3111,7 +3151,7 @@ function renderInspector() {
     const names = { 1: '铁矿', 2: '铜矿', 3: '煤炭', 4: '石料', 5: '铀矿' };
     html += `<div class="insp-section"><div class="insp-row"><span>下方矿藏</span><b>${names[ore.ore] || '无'} · 剩余 ${ore.amt}</b></div><div class="insp-row"><span>采矿速度</span><b>${def.miner.speed} 个/秒</b></div>${progressHTML((e.progress || 0) * 100)}`;
     if (def.burner) html += fuelRowHTML(e) + fuelButtonsHTML(e);
-    html += `<div class="muted small">采矿机会把挖到的矿物直接输出到正面黄箭头指向的那 1 格：传送带、箱子、炉子等能接收该矿物的容器，或直接掉在该格地面（每格最多叠 1 组，如铁矿石 50 个）。2×2 热能采矿机朝右时出料格是右上格（朝下=右下、朝左=左下、朝上=左上），悬停或选中时黄色虚框会标出。正面被堵住或装满时采矿机会停工。采矿机没有内部矿物缓冲，不能用机械臂或手从采矿机里取矿。</div></div>`;
+    html += `<div class="muted small">采矿机会把挖到的矿物直接输出到黄箭头朝向的整条正面外沿：2×2 建筑（热能采矿机）正面上下 2 格都有效，3×3 建筑（电动采矿机）正面 3 格都有效，不要求必须对准其中某一格。外沿任意一格放传送带、箱子、炉子等能接收矿物的容器，矿石就会优先送进去；前方没有容器时才会掉在地面（每格最多叠 1 组，如铁矿石 50 个）。悬停、选中或放置预览时黄色虚框会标出整条可接料外沿。外沿有容器但都装满/不匹配，或地面堆叠全满时采矿机停工。采矿机没有内部矿物缓冲，不能用机械臂或手从采矿机里取矿。</div></div>`;
     if (def.burner) html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等燃料并存入采矿机即可补充燃料。');
     html += circuitPresetHTML(e, def);
   } else if (def.pumpjack) {
@@ -4033,6 +4073,7 @@ function craftPanelHTML(p, queue) {
       <input id="craftSearchInput" class="field-input sm-input" type="search" placeholder="搜索手搓配方：名称、产物或原料…" value="${escapeHTML(G.craftSearch || '')}">
       ${G.craftSearch ? '<button class="btn sm inv-clear-btn" data-craft-clear-search>清空</button>' : ''}
     </div>
+    ${craftCatTabsHTML()}
     <div class="craft-list">${listHTML}</div>
     ${queueBoxHTML(queue)}
   </div>`;
@@ -4514,7 +4555,7 @@ function renderHelpModal(body) {
       <li><b>触屏：</b>左下角虚拟摇杆移动；点击或拖动场景瞄准、交互、采集与放置；右下按钮组提供“交互、拆除、旋转、取消、开火”与“弯道”（手持传送带时切换直行/左拐/右拐）。开火按钮会自动瞄准附近最近的虫族，没有目标时朝最后点击方向射击。</li>
     </ul></div>
     <div class="help-card"><h4>自动化核心流程</h4><ul>
-      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，正面黄箭头指向的那 1 格放传送带/箱子/炉子，它会自动把矿石直接输出进去（也可直接掉在该格地面）；2×2 的热能采矿机出料格偏在该侧第一格（朝右=右上、朝下=右下、朝左=左下、朝上=左上），悬停/选中或放置预览时会用黄色虚框标出。正面堵住或装满时停工。采矿机没有内部矿物槽，不能用机械臂或手从里面取矿。</li>
+      <li><b>采矿：</b>热能/电动采矿机放在矿脉上，黄箭头朝向的整条正面外沿都能接料：2×2 热能采矿机正面上下 2 格都有效，3×3 电动采矿机正面 3 格都有效，任意一格放传送带/箱子/炉子即可，矿石会优先送入能接收的容器（也可掉在地面）；悬停、选中或放置预览时会用黄色虚框标出整条可接料外沿。外沿容器都装满/不匹配或地面矿堆全满时停工。采矿机没有内部矿物槽，不能用机械臂或手从里面取矿。</li>
       <li><b>传送带：</b>每条传送带分为上、下两条独立轨道，每轨每格最多 4 件、整格最多 8 件；采矿机和玩家手动投料会自动交替投放到两轨，机械臂固定投放到远离自身的一侧轨道（同向/反向时落在传送带右侧轨道），转弯时内外轨自动对应，地下带进出口保持原轨道。点击分流器可设置输出方向（前方/左侧/右侧，可多选）、优先出口、过滤物品及过滤物品去向。</li>
       <li><b>熔炼：</b>所有炉子（石炉、钢炉、电炉）无需也不能手动选择配方，会按投入的原料自动熔炼对应产物：铁矿石→铁板、铜矿石→铜板、石料×2→石砖、铁板×5→钢板（需解锁炼钢）；混放不同原料也会分别处理。把矿石送进炉子，炉子会先消耗原料，再按速度炼出成品。</li>
       <li><b>机械臂：</b>从身后 1 格（长臂 2 格）抓取，放到身前 1 格（长臂 2 格）；会抓取目标机器配方需要的原料，也会给缺燃料的机器加燃料。向传送带投料时固定落在远离机械臂的一侧轨道；机械臂与传送带同向或反向时，落在传送带自身视角的右侧轨道。</li>
@@ -4653,6 +4694,13 @@ function initModalEvents() {
     }
     if (b.dataset.taskAct) { handleTaskAction(b.dataset.taskAct, b.dataset.taskId); return; }
     if (b.dataset.invFilter) { G.invFilter = b.dataset.invFilter; renderModal('inventory'); hydrateIcons(body); return; }
+    if (b.dataset.craftCat) {
+      if (G.craftCat !== b.dataset.craftCat) {
+        G.craftCat = b.dataset.craftCat;
+        renderModal('inventory'); hydrateIcons(body);
+      }
+      return;
+    }
     if (b.dataset.techFilter) { G.techFilter = b.dataset.techFilter; G._techJump = true; renderModal('tech'); hydrateIcons(body); return; }
     if (b.dataset.techZoom) { G.techZoom = clamp((Number(G.techZoom) || 0.85) + Number(b.dataset.techZoom), 0.55, 1.4); if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } return; }
     if (b.dataset.techCenter !== undefined) { G._techCenterTo = G.techSelected || G.state?.research?.current || 'automation'; if (G.modal === 'tech') { renderModal('tech'); hydrateIcons(body); } return; }

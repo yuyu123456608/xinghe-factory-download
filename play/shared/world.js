@@ -17,7 +17,7 @@ const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // ── 建筑占格（e.x/e.y 保存左上角格，炉子/矿机/组装机等 2×2、3×3 建筑按占格参与碰撞、交互与渲染）──
-export const LAYOUT_VERSION = 4;
+export const LAYOUT_VERSION = 5;
 export function footprintOf(eOrType, dirOverride) {
   const type = typeof eOrType === 'string' ? eOrType : eOrType?.type;
   const def = BUILDINGS[type];
@@ -52,14 +52,34 @@ export function entityAdjacentTiles(e) {
   for (let dy = 0; dy < h; dy++) { add(e.x - 1, e.y + dy); add(e.x + w, e.y + dy); }
   return out;
 }
-export function entityOutputTile(e, dir = e.dir || 0) {
+// 采矿机朝向正面的整条外沿都可以接料：2×2 朝右/朝左时上下两格都有效，3×3 时三格都有效。
+// 返回顺序以原版旋转对应的主出料格优先，其余前沿格依次跟上。
+export function entityOutputTiles(e, dir = e.dir || 0) {
   const { w, h } = footprintOf(e);
   const d = (((Math.trunc(Number(dir) || 0) % 4) + 4) % 4);
-  // 2×2 等偶数占格建筑按顺时针旋转：东→右上、南→右下、西→左下、北→左上（与原版 vector_to_place_result 一致）
-  if (d === 0) return { x: e.x + w, y: e.y + Math.floor((h - 1) / 2) };
-  if (d === 1) return { x: e.x + Math.floor(w / 2), y: e.y + h };
-  if (d === 2) return { x: e.x - 1, y: e.y + Math.floor(h / 2) };
-  return { x: e.x + Math.floor((w - 1) / 2), y: e.y - 1 };
+  const out = [];
+  const add = (x, y) => { if (!out.some(t => t.x === x && t.y === y)) out.push({ x, y }); };
+  if (d === 0) {
+    const py = e.y + Math.floor((h - 1) / 2);
+    add(e.x + w, py);
+    for (let dy = 0; dy < h; dy++) add(e.x + w, e.y + dy);
+  } else if (d === 1) {
+    const px = e.x + Math.floor(w / 2);
+    add(px, e.y + h);
+    for (let dx = 0; dx < w; dx++) add(e.x + dx, e.y + h);
+  } else if (d === 2) {
+    const py = e.y + Math.floor(h / 2);
+    add(e.x - 1, py);
+    for (let dy = 0; dy < h; dy++) add(e.x - 1, e.y + dy);
+  } else {
+    const px = e.x + Math.floor((w - 1) / 2);
+    add(px, e.y - 1);
+    for (let dx = 0; dx < w; dx++) add(e.x + dx, e.y - 1);
+  }
+  return out;
+}
+export function entityOutputTile(e, dir = e.dir || 0) {
+  return entityOutputTiles(e, dir)[0];
 }
 const PLAYER_COLORS = ['#4fa3ff', '#ffb84a', '#7ed36b', '#ff6b8a', '#c38cff', '#52d6d0', '#ff8b52', '#d9d95b'];
 export const RELOAD_TIME = 1.6; // 更换弹匣耗时（秒）
@@ -1178,11 +1198,18 @@ export function migrateFootprintLayout(state) {
   if (!state || (Number(state.layoutVersion) || 0) >= LAYOUT_VERSION) return { changed: false, refunded: [], relocated: [] };
   if (!state.entities) state.entities = {};
   if (!Array.isArray(state.groundItems)) state.groundItems = [];
+  const oldLayout = Number(state.layoutVersion) || 0;
+  // layoutVersion 1~3 的旧坐标是 1×1 锚点，放大后的多格建筑要居中摆回锚点；
+  // layoutVersion 4 已经是新占格，只需要修复历史上多格建筑压住邻居的重叠，不再整体居中偏移。
+  const legacyAnchor = oldLayout < 4;
   const players = Object.values(state.players || {}).filter(Boolean);
   const refundPlayer = players.find(p => p.online !== false) || players[0] || null;
   const list = Object.values(state.entities).filter(Boolean).sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
-  const targets = list.filter(e => { const { w, h } = footprintOf(e); return (w > 1 || h > 1) && !e.ghost && !BUILDINGS[e.type]?.ruin; });
-  const targetIds = new Set(targets.map(e => e.id));
+  const isExpandableTarget = (e) => {
+    const { w, h } = footprintOf(e);
+    return (w > 1 || h > 1) && !e.ghost && !BUILDINGS[e.type]?.ruin;
+  };
+  const targetIds = new Set(list.filter(isExpandableTarget).map(e => e.id));
   const occupied = new Map();
   const setOcc = (e) => {
     const { w, h } = footprintOf(e);
@@ -1191,7 +1218,6 @@ export function migrateFootprintLayout(state) {
       if (inMap(tx, ty)) occupied.set(IDX(tx, ty), e.id);
     }
   };
-  for (const e of list) setOcc(e);
   const clearOcc = (id) => { for (const [k, v] of occupied) if (v === id) occupied.delete(k); };
   const blockedTile = (x, y) => {
     if (!inMap(x, y)) return true;
@@ -1201,14 +1227,14 @@ export function migrateFootprintLayout(state) {
     if (o.ore === 7 && o.amt > 0) return true;
     return false;
   };
-  const canFit = (e, x, y, ignoreNormal) => {
+  const canFit = (e, x, y) => {
     const { w, h } = footprintOf(e);
     if (x < 0 || y < 0 || x + w > W || y + h > H) return false;
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
       const tx = x + dx, ty = y + dy;
       if (blockedTile(tx, ty)) return false;
       const oid = occupied.get(IDX(tx, ty));
-      if (oid && oid !== e.id && (targetIds.has(oid) || !ignoreNormal)) return false;
+      if (oid && oid !== e.id) return false;
     }
     return true;
   };
@@ -1229,24 +1255,26 @@ export function migrateFootprintLayout(state) {
     clearOcc(ce.id);
     removeEntityById(state, ce.id);
   };
-  for (const e of targets) {
-    if (!state.entities[e.id]) continue;
+  // 先固定所有普通建筑（1×1、隧道等非扩张建筑），让放大的多格建筑给它们让路，绝不反向覆盖。
+  for (const e of list) if (!targetIds.has(e.id)) setOcc(e);
+  // 再按 id 从小到大处理多格建筑：无冲突原位保留，有冲突优先搬到附近空地，没位置才拆除返还。
+  for (const e of list) {
+    if (!state.entities[e.id] || !targetIds.has(e.id)) continue;
     const { w, h } = footprintOf(e);
     const oldX = e.x, oldY = e.y;
-    const baseX = oldX - Math.floor((w - 1) / 2), baseY = oldY - Math.floor((h - 1) / 2);
-    let use = canFit(e, baseX, baseY, false) ? { x: baseX, y: baseY } : null;
+    const baseX = legacyAnchor ? oldX - Math.floor((w - 1) / 2) : oldX;
+    const baseY = legacyAnchor ? oldY - Math.floor((h - 1) / 2) : oldY;
+    let use = canFit(e, baseX, baseY) ? { x: baseX, y: baseY } : null;
     if (!use) {
       for (let r = 1; r <= 12 && !use; r++) {
         for (let oy = -r; oy <= r && !use; oy++) for (let ox = -r; ox <= r && !use; ox++) {
           if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
           const tx = baseX + ox, ty = baseY + oy;
-          if (canFit(e, tx, ty, false)) use = { x: tx, y: ty };
+          if (canFit(e, tx, ty)) use = { x: tx, y: ty };
         }
       }
     }
-    // 没有空闲位置时不再覆盖周边普通建筑（避免 9×9 火箭井拆掉整片基地），直接拆除这座多格建筑并返还物品
     if (!use) { dropOrRefund(e); continue; }
-    clearOcc(e.id);
     const moved = (use.x !== oldX || use.y !== oldY);
     e.x = use.x; e.y = use.y;
     setOcc(e);
@@ -1258,6 +1286,7 @@ export function migrateFootprintLayout(state) {
   rebuildTileMap(state);
   return { changed: true, refunded, relocated };
 }
+
 // 旧存档占格迁移结果转成给玩家看的一次性提示
 export function formatFootprintMigrationNotice(res) {
   if (!res || !res.changed) return '';
@@ -1568,7 +1597,10 @@ function flushLegacyMinerOut(state, e) {
   const items = Object.entries(e.out || {}).filter(([, v]) => v > 0);
   if (!items.length) return;
   if (!Array.isArray(state.groundItems)) state.groundItems = [];
-  const out = entityOutputTile(e, e.dir || 0);
+  const outTiles = entityOutputTiles(e, e.dir || 0);
+  // 优先掉在前沿没有被容器占用的格子，避免物品压在箱子/建筑下面无法拾取
+  const out = outTiles.find(t => inMap(t.x, t.y) && !containerAt(state, t.x, t.y))
+    || outTiles.find(t => inMap(t.x, t.y)) || { x: e.x, y: e.y };
   let fx = out.x, fy = out.y;
   if (!inMap(fx, fy)) { fx = e.x; fy = e.y; }
   for (const [item, n] of items) {
@@ -1741,10 +1773,23 @@ export function refundEntityToPlayer(e, player) {
   if (!player || !e || e.ghost) return;
   ensurePlayerMagazines(player);
   const def = BUILDINGS[e.type];
-  const addInv = inv => { for (const [k, v] of Object.entries(inv || {})) givePlayerItem(player, k, v); };
-  if (e.items) for (const it of e.items) givePlayerItem(player, it.it, it.n);
+  const addInv = inv => { for (const [k, v] of Object.entries(inv || {})) if (v > 0) givePlayerItem(player, k, v); };
+  if (e.items) for (const it of e.items) if (it.n > 0) givePlayerItem(player, it.it, it.n);
   if (e.inv) addInv(e.inv);
   if (e.out) addInv(e.out);
+  // 炉子等燃烧设备的燃料以剩余能量保存，拆除时按燃料槽显示的数量折算成物品退回，不能直接丢掉
+  if ((e.fuel || 0) > 0) {
+    const fuelKind = e.fuelItem || 'coal';
+    if (fuelValue(fuelKind) > 0) addInv({ [fuelKind]: fuelItemCount(e, fuelKind) });
+  }
+  // 正在加工的一轮原料在开工时已从输入槽扣除，拆除时按当前配方原样退回，避免半成品进度吞材料
+  if ((e.progress || 0) > 0 && e.recipe && RECIPES[e.recipe]) {
+    const inProgress = {};
+    for (const g of RECIPES[e.recipe].ingredients || []) {
+      if (!ITEMS[g.item]?.fluid && g.count > 0) inProgress[g.item] = (inProgress[g.item] || 0) + g.count;
+    }
+    addInv(inProgress);
+  }
   if (e.cars) for (const c of e.cars) addInv(c.inv);
   if (e.loadedMag && isMagazineItem(e.loadedMag.type) && e.loadedMag.ammo > 0) addFullMagazine(player, e.loadedMag.type, e.loadedMag.ammo);
   // 机器人中心里额外装载的机器人归还给玩家
@@ -3388,8 +3433,8 @@ function minerOreTarget(state, e) {
   return best;
 }
 
-function minerFrontTile(e) {
-  return entityOutputTile(e, e.dir || 0);
+function minerFrontTiles(e) {
+  return entityOutputTiles(e, e.dir || 0).filter(t => inMap(t.x, t.y));
 }
 function minerGroundStack(state, fx, fy, item) {
   if (!Array.isArray(state.groundItems)) return null;
@@ -3399,31 +3444,45 @@ function minerGroundStack(state, fx, fy, item) {
   }
   return null;
 }
-// 原版采矿机没有内部矿物缓冲：只有正面一格能接收（容器/传送带/炉子等或地面堆叠）才能继续挖
+// 朝向正面的整条外沿都能接料（2×2 上下两格 / 3×3 三格）：
+// 优先送入前沿任意一格能接收矿物的容器或传送带；前沿有容器但都收不下时停工；
+// 前沿没有容器时才掉落地面（优先叠到已有同类矿堆，再找空格）。
+function minerOutputPlan(state, e, item) {
+  const tiles = minerFrontTiles(e);
+  if (!tiles.length) return null;
+  let blockedByContainer = false;
+  for (const f of tiles) {
+    const dst = containerAt(state, f.x, f.y);
+    if (!dst) continue;
+    if (destinationAcceptsItem(state, dst, item)) return { kind: 'container', tile: f, dst };
+    blockedByContainer = true;
+  }
+  if (blockedByContainer) return null;
+  const lim = itemStackSize(item);
+  for (const f of tiles) {
+    const g = minerGroundStack(state, f.x, f.y, item);
+    if (g && (g.count || 0) < lim) return { kind: 'ground', tile: f, ground: g };
+  }
+  for (const f of tiles) {
+    if (!minerGroundStack(state, f.x, f.y, item)) return { kind: 'ground', tile: f, ground: null };
+  }
+  return null;
+}
 function minerCanOutput(state, e, item) {
-  const f = minerFrontTile(e);
-  if (!inMap(f.x, f.y)) return false;
-  const dst = containerAt(state, f.x, f.y);
-  if (dst) return destinationAcceptsItem(state, dst, item);
-  const g = minerGroundStack(state, f.x, f.y, item);
-  return !g || (g.count || 0) < itemStackSize(item);
+  return !!minerOutputPlan(state, e, item);
 }
 function minerOutputOne(state, e, item) {
-  const f = minerFrontTile(e);
-  if (!inMap(f.x, f.y)) return 0;
-  const dst = containerAt(state, f.x, f.y);
-  if (dst) return depositItem(state, dst, item, 1) > 0 ? 1 : 0;
+  const plan = minerOutputPlan(state, e, item);
+  if (!plan) return 0;
+  if (plan.kind === 'container') return depositItem(state, plan.dst, item, 1) > 0 ? 1 : 0;
   if (!Array.isArray(state.groundItems)) state.groundItems = [];
-  const lim = itemStackSize(item);
-  const g = minerGroundStack(state, f.x, f.y, item);
-  if (g) {
-    if ((g.count || 0) >= lim) return 0;
-    g.count = (g.count || 0) + 1; g.age = 0;
-    g.pickupDelay = Math.max(Number(g.pickupDelay) || 0, 1.2);
+  if (plan.ground) {
+    plan.ground.count = (plan.ground.count || 0) + 1; plan.ground.age = 0;
+    plan.ground.pickupDelay = Math.max(Number(plan.ground.pickupDelay) || 0, 1.2);
     return 1;
   }
   if (state.groundItems.length >= 240) return 0;
-  state.groundItems.push({ id: 'g' + (state.nextId++), item, count: 1, ammo: null, x: f.x + 0.5, y: f.y + 0.5, pickupDelay: 1.2, age: 0 });
+  state.groundItems.push({ id: 'g' + (state.nextId++), item, count: 1, ammo: null, x: plan.tile.x + 0.5, y: plan.tile.y + 0.5, pickupDelay: 1.2, age: 0 });
   return 1;
 }
 function updateMiner(state, e, dt, events, player) {

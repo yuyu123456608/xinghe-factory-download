@@ -289,6 +289,8 @@ body.touch-mode #rightDock { bottom: 132px; }
 .inv-filter-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 9px; }
 .inv-filter-tabs::-webkit-scrollbar { display: none; }
 .inv-filter-tabs .modal-tab { flex: 0 0 auto; white-space: nowrap; }
+.craft-cat-tabs { flex: 0 0 auto; gap: 8px; margin-bottom: 8px; overflow: visible; }
+.craft-cat-tabs .modal-tab { flex: 1 1 0; text-align: center; white-space: nowrap; }
 .inv-single .inv-grid { max-height: min(430px, 52vh); }
 .inv-single .craft-list { max-height: min(480px, 56vh); }
 .inv-transfer-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 11px; border: 1px solid rgba(240, 182, 74, .38); border-radius: 10px; background: rgba(240, 182, 74, .07); }
@@ -1257,6 +1259,7 @@ body.mobile-ui #topbar { padding-right: max(28px, env(safe-area-inset-right)); }
 #modal.inv-modal .inv-modal-side { display: flex; flex-direction: column; flex: 0 0 auto; width: 62px; position: absolute; left: calc(50% - min(215px, 26vw) - 62px); top: 86px; z-index: 1; }
 body.mobile-ui .modal-card.inv-modal-compact { width: min(430px, 52vw); flex: 0 0 auto; height: 96vh; max-height: 96vh; }
 body.mobile-ui #modal.inv-modal #modalBody { display: flex; flex-direction: column; }
+body.mobile-ui #modal.inv-modal .inv-toolbar { flex: 0 0 auto; }
 body.mobile-ui #modal.inv-modal #modalBody > .inv-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 body.mobile-ui #modal.inv-modal .inv-single { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 body.mobile-ui #modal.inv-modal .inv-grid { flex: 1 1 auto; align-content: start; }
@@ -1835,3 +1838,7 @@ body.mobile-ui #lobbyPanel[data-mode="multi"] .lobby-grid { grid-template-column
   #mePreset { min-width: 122px; }
   #meSeed { width: 112px; }
 }
+
+/* 手搓四大分类标签：两端与移动端都等宽平铺 */
+body.mobile-ui .craft-cat-tabs .modal-tab,
+body:not(.mobile-ui) .craft-cat-tabs .modal-tab { flex: 1 1 0; min-width: 0; text-align: center; }
