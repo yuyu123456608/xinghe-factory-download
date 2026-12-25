@@ -1,6 +1,16 @@
 {
-  "current": "20261226-fix88",
+  "current": "20261226-fix89",
   "releases": [
+    {
+      "version": "20261226-fix89",
+      "releasedAt": "2026-12-26",
+      "note": "修复 fix88 回归：房主/单人模式结构变化（右键拆除、放置、旋转、翻转）时实体版本未递增，导致已拆除建筑仍显示在画面中；现在结构变化会同步重建渲染实体列表、静态分块与占格索引。保留 fix88 全部性能与联机优化，以及 fix87 蒸汽设备旋转、手搓队列恢复等修复。",
+      "apkName": "XingheFactory-Android-1d8e2623.apk",
+      "bytes": 477069,
+      "sha256": "1d8e26232d6cdc1404f476e022f37f8ab841126c43eb173adb183e3ed5f2cc20",
+      "recordedAt": "2026-12-25T20:03:45.980Z",
+      "rollbackTo": "20261226-fix88"
+    },
     {
       "version": "20261226-fix88",
       "releasedAt": "2026-12-26",
@@ -79,7 +89,8 @@
       "bytes": 464781,
       "sha256": "5d57047a3fbdd7e5757f50c0ab77daebc9b430bfa34fa332bc6bafa08a5249ff",
       "recordedAt": "2026-12-25T10:04:10.343Z",
-      "rollbackTo": "20261225-fix80"
+      "rollbackTo": "20261225-fix80",
+      "pruned": true
     },
     {
       "version": "20261225-fix80",

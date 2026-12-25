@@ -516,7 +516,8 @@ function applyLocalHostState(msg) {
   const rev = Number(msg.entityRev) || 0;
   const structural = rev !== G._hostEntityRev;
   if (structural) G._hostEntityRev = rev;
-  applySnapshotPatch(msg.state, structural, false);
+  // 结构变化（新增/拆除/旋转/翻转）必须同时递增实体版本，渲染器才会重建实体列表、静态分块与电线缓存
+  applySnapshotPatch(msg.state, structural, structural);
 }
 function applySnapshotPatch(patch, tileDirty = false, entityDirty = tileDirty) {
   const map = G.state.map;
