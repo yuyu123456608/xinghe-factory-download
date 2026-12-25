@@ -13,7 +13,7 @@ const TAU = Math.PI * 2;
 const BELTS = [
   { y: 452, dir: 1, speed: 0.16, items: ['iron', 'iron', 'copper', 'iron', 'coal', 'iron', 'copper', 'iron'] },
   { y: 520, dir: -1, speed: 0.13, items: ['copper', 'iron', 'iron', 'coal', 'copper', 'iron', 'iron', 'copper'] },
-  { y: 742, dir: 1, speed: 0.19, items: ['iron', 'coal', 'iron', 'iron', 'copper', 'iron', 'coal', 'iron'] },
+  { y: 726, dir: 1, speed: 0.19, items: ['iron', 'coal', 'iron', 'iron', 'copper', 'iron', 'coal', 'iron'] },
 ];
 
 function resize() {
@@ -188,14 +188,14 @@ function drawRobot(c, x, y, t, i) {
 function draw(t) {
   if (!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  // 缓慢运镜：放大并轻微平移，顶部/底部留出菜单与压暗空间
+  // 缓慢运镜：放大并轻微平移；视野中心下移到工厂下部，确保第三排传送带在手机横屏和桌面端都完整露出
   const zoom = Math.max(W / 1500, H / 860) * 1.1;
-  const panX = Math.sin(t * 0.035) * 46;
-  const panY = Math.cos(t * 0.028) * 22;
+  const panX = Math.sin(t * 0.035) * 34;
+  const panY = Math.cos(t * 0.028) * 14;
   ctx.fillStyle = '#0c0f12'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.save();
   ctx.scale(dpr, dpr);
-  ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(panX - 760, panY - 430);
+  ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(panX - 760, panY - 510);
   if (base) ctx.drawImage(base, 0, 0, W, H);
   // 传送带上的矿石
   for (const belt of BELTS) {

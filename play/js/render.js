@@ -955,7 +955,8 @@ export class Renderer {
       const noPower = !burner && !!def.electric && ((e.sat ?? 1) <= 0.02);
       if (!noFuel && !noPower) continue;
       const f = footprintOf(e);
-      const cx = e.x + f.w / 2, cy = e.y - 0.2;
+      // 警告图标放在方块正中心（不再悬在方块上方），确保不会被误认为别的建筑
+      const cx = e.x + f.w / 2, cy = e.y + f.h / 2;
       if (Math.hypot(cx - g.camera.x, cy - g.camera.y) > viewR) continue;
       ctx.save();
       ctx.translate(cx, cy);

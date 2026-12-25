@@ -16,6 +16,13 @@ const TERRAIN_RGB = [
   [156, 91, 69], [190, 151, 85], [113, 111, 67], [47, 75, 52], [102, 110, 114]
 ];
 const ORE_RGB = { 1: [143, 167, 184], 2: [217, 135, 82], 3: [48, 52, 60], 4: [183, 170, 145], 5: [121, 215, 106], 6: [38, 35, 33], 7: [40, 71, 49], 8: [47, 127, 168] };
+// 地图类型：与 Factorio 2.0 地貌页对应（常规 / 湖泊 / 岛屿）
+const MAP_TYPES = [
+  { id: 'normal', name: '常规', desc: '星球地表，包含草地、森林、荒漠与湖泊' },
+  { id: 'lakes', name: '湖泊', desc: '湖泊数量更多、大小更接近，陆地区域被水域分隔成片' },
+  { id: 'island', name: '岛屿', desc: '岛屿地形：出生点所在的一座大岛，四周都是无尽海洋' }
+];
+const mapTypeInfo = id => MAP_TYPES.find(t => t.id === id) || MAP_TYPES[0];
 
 let api = null;
 let preset = 'standard';
@@ -23,7 +30,9 @@ let seed = 0;
 let gen = normalizeGen();
 let activeTab = 'res';
 let previewTimer = 0;
+let previewZoom = 1, previewPanX = 0, previewPanY = 0;
 let initialized = false;
+const PREVIEW_ZOOM_MIN = 1, PREVIEW_ZOOM_MAX = 4;
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
 const setPath = (obj, path, val) => {
@@ -75,8 +84,10 @@ function renderLandPane() {
       ${sliders.map(s => sliderHTML(s[0], s[1], s[2], s[3], s[4], s[5]).replace('<input ', `<input${on ? '' : ' disabled'} `)).join('')}
     </div>`;
   };
+  const mt = mapTypeInfo(gen.mapType);
+  const typeOptions = MAP_TYPES.map(t => `<option value="${t.id}"${t.id === mt.id ? ' selected' : ''}>${t.name}</option>`).join('');
   return `<div class="me-section-title">地图类型</div>
-    <div class="me-row me-row-inline"><span class="me-static-label">地图类型</span><select class="me-select" disabled><option>常规</option></select><span class="me-hint">星球地表，包含草地、森林、荒漠与湖泊</span></div>
+    <div class="me-row me-row-inline"><span class="me-static-label">地图类型</span><select class="me-select" data-path="mapType" aria-label="地图类型">${typeOptions}</select><span class="me-hint" id="meMapTypeHint">${mt.desc}</span></div>
     <div class="me-section-title">地形</div>
     ${row('水域', 'land.water', [['尺寸', 'land.waterSize', 0.5, 2, 0.05, v => pct(v)], ['覆盖', 'land.waterCoverage', 0.5, 2, 0.05, v => pct(v)]])}
     ${row('森林', 'land.forest', [['尺寸', 'land.forestSize', 0.5, 2, 0.05, v => pct(v)], ['覆盖', 'land.forestCoverage', 0, 2, 0.05, v => pct(v)]])}
@@ -146,12 +157,12 @@ function syncHeader() {
 // ── 预览 ───────────────────────────────────────────────────
 function paintPreview(st) {
   const cv = $('mePreview'); if (!cv) return;
-  const c = cv.getContext('2d'); const S = cv.width; // 320×320，每像素 2×2 格
+  const c = cv.getContext('2d'); const S = cv.width; // 640×640，与地图逐格对应，放大后仍能看清矿脉和海岸
   const img = c.createImageData(S, S);
   const { terrain, ore, oreAmt } = st.map;
   for (let py = 0; py < S; py++) {
     for (let px = 0; px < S; px++) {
-      const tx = Math.min(W - 1, px * 2), ty = Math.min(H - 1, py * 2);
+      const tx = Math.min(W - 1, Math.max(0, Math.floor(px * W / S))), ty = Math.min(H - 1, Math.max(0, Math.floor(py * H / S)));
       const i = ty * W + tx;
       let rgb = TERRAIN_RGB[terrain[i]] || TERRAIN_RGB[0];
       const o = ore[i], a = oreAmt[i];
@@ -163,16 +174,86 @@ function paintPreview(st) {
   }
   c.putImageData(img, 0, 0);
   c.imageSmoothingEnabled = false;
+  const m = S / 320; // 标记尺寸随内部分辨率等比缩放
   // 虫巢（红点）
   for (const nest of st.nests || []) {
-    const x = Math.round(nest.x / 2), y = Math.round(nest.y / 2);
-    c.fillStyle = '#e0442e'; c.fillRect(x - 2, y - 2, 5, 5);
-    c.fillStyle = '#ffb199'; c.fillRect(x - 1, y - 1, 2, 2);
+    const x = Math.round(nest.x * S / W), y = Math.round(nest.y * S / H);
+    c.fillStyle = '#e0442e'; c.fillRect(x - 2 * m, y - 2 * m, 5 * m, 5 * m);
+    c.fillStyle = '#ffb199'; c.fillRect(x - 1 * m, y - 1 * m, 2 * m, 2 * m);
   }
   // 出生点（白十字）
-  const sx = Math.round((st.spawn?.x ?? W / 2) / 2), sy = Math.round((st.spawn?.y ?? H / 2) / 2);
-  c.fillStyle = '#ffffff'; c.fillRect(sx - 5, sy - 1, 11, 3); c.fillRect(sx - 1, sy - 5, 3, 11);
-  c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 1; c.strokeRect(sx - 6.5, sy - 6.5, 14, 14);
+  const sx = Math.round((st.spawn?.x ?? W / 2) * S / W), sy = Math.round((st.spawn?.y ?? H / 2) * S / H);
+  c.fillStyle = '#ffffff'; c.fillRect(sx - 5 * m, sy - 1 * m, 11 * m, 3 * m); c.fillRect(sx - 1 * m, sy - 5 * m, 3 * m, 11 * m);
+  c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = m; c.strokeRect(sx - 6.5 * m, sy - 6.5 * m, 14 * m, 14 * m);
+}
+
+function applyPreviewTransform() {
+  const cv = $('mePreview'); if (!cv) return;
+  cv.style.transform = `translate(${previewPanX.toFixed(1)}px, ${previewPanY.toFixed(1)}px) scale(${previewZoom.toFixed(3)})`;
+  cv.style.cursor = previewZoom > 1.001 ? 'grab' : 'zoom-in';
+  const val = $('meZoomReset'); if (val) val.textContent = Math.round(previewZoom * 100) + '%';
+  const out = $('meZoomOut'); if (out) out.disabled = previewZoom <= PREVIEW_ZOOM_MIN + 0.001;
+  const inn = $('meZoomIn'); if (inn) inn.disabled = previewZoom >= PREVIEW_ZOOM_MAX - 0.001;
+}
+function clampPreviewPan() {
+  const cv = $('mePreview'), wrap = cv?.parentElement;
+  if (!cv || !wrap) return;
+  const bw = cv.offsetWidth || 0, bh = cv.offsetHeight || 0;
+  const maxX = Math.max(0, (bw * previewZoom - wrap.clientWidth) / 2);
+  const maxY = Math.max(0, (bh * previewZoom - wrap.clientHeight) / 2);
+  previewPanX = clamp(previewPanX, -maxX, maxX);
+  previewPanY = clamp(previewPanY, -maxY, maxY);
+}
+function setPreviewZoom(z) {
+  previewZoom = clamp(Number(z) || 1, PREVIEW_ZOOM_MIN, PREVIEW_ZOOM_MAX);
+  if (previewZoom <= PREVIEW_ZOOM_MIN + 0.001) { previewZoom = 1; previewPanX = 0; previewPanY = 0; }
+  clampPreviewPan();
+  applyPreviewTransform();
+  return previewZoom;
+}
+function bindPreviewGestures() {
+  const wrap = document.querySelector('.me-preview-wrap');
+  if (!wrap || wrap.dataset.zoomBound) return;
+  wrap.dataset.zoomBound = '1';
+  const pts = new Map();
+  let drag = null, pinch = null;
+  const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  wrap.addEventListener('pointerdown', e => {
+    if (e.target.closest('.me-zoom, .me-preview-loading')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (pts.size === 1) { drag = { x: e.clientX, y: e.clientY, panX: previewPanX, panY: previewPanY }; pinch = null; }
+    else if (pts.size === 2) { pinch = { d: dist(), z: previewZoom }; drag = null; }
+  });
+  wrap.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && pinch) {
+      setPreviewZoom(pinch.z * dist() / pinch.d);
+      e.preventDefault();
+    } else if (pts.size === 1 && drag && previewZoom > 1.001) {
+      previewPanX = drag.panX + (e.clientX - drag.x);
+      previewPanY = drag.panY + (e.clientY - drag.y);
+      clampPreviewPan(); applyPreviewTransform();
+      e.preventDefault();
+    }
+  });
+  const end = e => {
+    pts.delete(e.pointerId);
+    if (pts.size === 1) { const p = [...pts.values()][0]; drag = { x: p.x, y: p.y, panX: previewPanX, panY: previewPanY }; pinch = null; }
+    else if (pts.size === 0) { drag = null; pinch = null; }
+  };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
+  wrap.addEventListener('wheel', e => {
+    e.preventDefault();
+    setPreviewZoom(previewZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
+  }, { passive: false });
+  wrap.addEventListener('dblclick', e => {
+    if (e.target.closest('.me-zoom')) return;
+    setPreviewZoom(previewZoom > 1.001 ? 1 : 2);
+  });
 }
 
 function renderPreview() {
@@ -229,6 +310,7 @@ async function copyText(text) {
 function applyPreset(id) {
   preset = MAP_PRESETS[id] ? id : 'standard';
   gen = normalizeGen();
+  setPreviewZoom(1);
   syncHeader(); renderPane(); schedulePreview();
 }
 function reroll() {
@@ -239,7 +321,14 @@ function reroll() {
 function onChange(e, committed = false) {
   const el = e.target; const path = el?.dataset?.path;
   if (!path) return;
-  if (el.type === 'checkbox') {
+  if (el.tagName === 'SELECT') {
+    setPath(gen, path, el.value);
+    if (path === 'mapType') {
+      const hint = $('meMapTypeHint'); if (hint) hint.textContent = mapTypeInfo(el.value).desc;
+    }
+    $('meModified')?.classList.toggle('hidden', !isModified());
+    schedulePreview(20);
+  } else if (el.type === 'checkbox') {
     setPath(gen, path, !!el.checked);
     // 切换启用项后整页重绘以同步滑杆的禁用状态
     renderPane();
@@ -291,11 +380,16 @@ function bindOnce() {
     if (!Number.isFinite(v) || v < 1) v = randomSeed();
     seed = v; syncHeader(); schedulePreview(20);
   });
-  $('mePane')?.addEventListener('input', e => { if (e.target?.type !== 'checkbox') onChange(e, false); });
+  $('mePane')?.addEventListener('input', e => { if (e.target?.type !== 'checkbox' && e.target?.tagName !== 'SELECT') onChange(e, false); });
   $('mePane')?.addEventListener('change', e => {
     if (e.target?.type === 'checkbox') onChange(e, true);
-    else if (e.target?.type === 'range') onChange(e, true);
+    else if (e.target?.type === 'range' || e.target?.tagName === 'SELECT') onChange(e, true);
   });
+  $('meZoomIn')?.addEventListener('click', () => { setPreviewZoom(previewZoom * 1.35); api?.onInteract?.(); });
+  $('meZoomOut')?.addEventListener('click', () => { setPreviewZoom(previewZoom / 1.35); api?.onInteract?.(); });
+  $('meZoomReset')?.addEventListener('click', () => { setPreviewZoom(1); api?.onInteract?.(); });
+  bindPreviewGestures();
+  window.addEventListener('resize', () => { clampPreviewPan(); applyPreviewTransform(); });
   document.querySelectorAll('.me-tab').forEach(b => b.addEventListener('click', () => {
     activeTab = b.dataset.meTab; renderPane(); api?.onInteract?.();
   }));
@@ -325,6 +419,7 @@ export function initMapEditor(options = {}) {
 export function openMapEditor() {
   bindOnce();
   if (!seed) seed = randomSeed();
+  setPreviewZoom(1);
   syncHeader(); renderPane(); schedulePreview();
 }
 

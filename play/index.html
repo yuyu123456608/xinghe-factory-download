@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261225-fix79">
+  <meta name="app-version" content="20261225-fix80">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261225-fix79">
+  <link rel="stylesheet" href="style.css?v=20261225-fix80">
 </head>
 <body>
 <div id="app">
@@ -309,7 +309,12 @@
         <div class="me-right">
           <div class="me-preview-head"><span>地图预览</span><span id="mePreviewInfo">640 × 640</span></div>
           <div class="me-preview-wrap">
-            <canvas id="mePreview" width="320" height="320"></canvas>
+            <canvas id="mePreview" width="640" height="640"></canvas>
+            <div class="me-zoom" id="meZoom" role="group" aria-label="地图预览缩放">
+              <button type="button" id="meZoomOut" title="缩小地图预览" aria-label="缩小">−</button>
+              <button type="button" id="meZoomReset" class="me-zoom-val" title="重置缩放">100%</button>
+              <button type="button" id="meZoomIn" title="放大地图预览" aria-label="放大">+</button>
+            </div>
             <div class="me-preview-loading hidden" id="mePreviewLoading">生成中…</div>
           </div>
           <div class="me-preview-legend">
@@ -452,7 +457,7 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261225-fix79"></script>
+<script type="module" src="js/main.js?v=20261225-fix80"></script>
 </body>
 </html>
 

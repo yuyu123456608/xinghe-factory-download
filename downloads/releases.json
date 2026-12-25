@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix79",
+  "current": "20261225-fix80",
   "releases": [
+    {
+      "version": "20261225-fix80",
+      "releasedAt": "2026-12-25",
+      "note": "地图编辑器“地貌设定”的“地图类型”改为可用下拉（常规/湖泊/岛屿），新增岛屿与湖泊真实地形生成；右侧地图预览支持按钮、双指捏合、滚轮和双击放大到 400% 并可拖动平移，内部分辨率提升到 640×640 放大后仍清晰；主菜单背景视野下移并调整第三排传送带，手机横屏三排传送带全部可见；“多人游戏”入口只保留右侧房间号/联机/快速上手面板；无燃料无电的红色三角警示图标从方块上方移到方块正中心。",
+      "apkName": "XingheFactory-Android-0a09fbdb.apk",
+      "bytes": 464781,
+      "sha256": "0a09fbdba1de95ef83caa80f429a3ebd5a4c4db5d6af44c4bf50e73be35e79a8",
+      "recordedAt": "2026-12-25T09:36:31.475Z",
+      "rollbackTo": "20261225-fix79"
+    },
     {
       "version": "20261225-fix79",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 423673,
       "sha256": "60286a3c07c34fac82d9a79735e42592b6fbeaf94e563822fcdbf719ff7aa0c6",
       "recordedAt": "2026-12-24T18:06:41.595Z",
-      "rollbackTo": "20261224-fix71"
+      "rollbackTo": "20261224-fix71",
+      "pruned": true
     },
     {
       "version": "20261224-fix71",

@@ -433,6 +433,8 @@ export function normalizeGen(raw) {
   const res = {};
   for (const k of GEN_RES_KEYS) res[k] = genResCfg(RES_MAP_KEYS[k] ? r[RES_MAP_KEYS[k]] : r[k]);
   return {
+    // 地图类型（对应 Factorio 2.0 地貌页：常规 / 湖泊 / 岛屿），默认 normal 与旧地图输出完全一致
+    mapType: ['normal', 'lakes', 'island'].includes(g.mapType) ? g.mapType : 'normal',
     res,
     land: {
       water: l.water !== false,
@@ -497,10 +499,11 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   const TAU = Math.PI * 2;
   const { terrain, ore, oreAmt } = state.map;
   const GL = gen.land, GR = gen.res, GE = gen.enemy;
+  const mapType = gen.mapType || 'normal';
   const patchMult = preset.patchMult ?? 1;
   const oreMult = preset.oreMult ?? 1;
   const baseWater = preset.water ?? 0.325;
-  const waterLevel = GL.water ? baseWater + (GL.waterCoverage - 1) * 0.085 : -999;
+  const waterLevel = GL.water ? baseWater + (GL.waterCoverage - 1) * 0.085 + (mapType === 'lakes' ? 0.06 : 0) : -999;
   const effectiveStartingArea = (preset.startingArea ?? 1) * GE.startingArea;
 
   // 地形：按 Factorio 2.0.77 原版 Nauvis 默认地图规则校准（地貌连续、大片草地/泥地/荒漠、成片森林与湖泊）
@@ -513,7 +516,11 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
       // 低频域扭曲：让海岸线和群系边界呈自然弯曲，避免规则圆形/直线
       const wx = x + (fbm(x * 0.011 + 3.1, y * 0.011 - 7.9, seed + 401) - 0.5) * 24;
       const wy = y + (fbm(x * 0.011 - 8.7, y * 0.011 + 2.3, seed + 433) - 0.5) * 24;
-      const elev = fbm(wx * 0.014 / GL.waterSize, wy * 0.014 / GL.waterSize, seed);
+      const baseElev = fbm(wx * 0.014 / GL.waterSize, wy * 0.014 / GL.waterSize, seed);
+      // 湖泊类型：把低频大陆噪声与中频湖泊噪声混合，生成更多大小接近的独立湖泊；常规/岛屿仍用原高程
+      const elev = mapType === 'lakes'
+        ? baseElev * 0.55 + fbm(wx * 0.024 / GL.waterSize, wy * 0.024 / GL.waterSize, seed + 601) * 0.45
+        : baseElev;
       const moisture = fbm(wx * 0.012 / GL.humiditySize - 13.7, wy * 0.012 / GL.humiditySize + 21.4, seed + 97) + humShift;
       const aux = fbm(wx * 0.010 / GL.typeSize + 7.3, wy * 0.010 / GL.typeSize - 11.8, seed + 173) + typeShift;
       const forest = fbm(wx * 0.040 / GL.forestSize + 19.1, wy * 0.040 / GL.forestSize - 5.3, seed + 211);
@@ -531,6 +538,13 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
       } else {
         // 干旱荒漠：aux（原版 terrain type）区分黄沙荒漠与红沙漠
         t = aux > 0.535 ? 5 : 6;
+      }
+      // 岛屿类型：以出生点为中心生成一座带自然岸线起伏的大岛，岛外全部为无尽海洋
+      if (mapType === 'island') {
+        const dx = (x - S.x) / (W * 0.34), dy = (y - S.y) / (H * 0.34);
+        const ang = Math.atan2(dy, dx);
+        const edge = 1 + (fbm(Math.cos(ang) * 1.7 + 11.3, Math.sin(ang) * 1.7 - 4.2, seed + 613) - 0.5) * 0.42;
+        if (Math.hypot(dx, dy) > edge) t = 1;
       }
       terrain[IDX(x, y)] = t;
     }
