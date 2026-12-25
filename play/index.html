@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="app-version" content="20261225-fix77">
+  <meta name="app-version" content="20261225-fix78">
   <title>星核工厂 · 网页多人自动化建造</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=20261225-fix77">
+  <link rel="stylesheet" href="style.css?v=20261225-fix78">
 </head>
 <body>
 <div id="app">
@@ -160,21 +160,41 @@
   <!-- 全局提示：必须放在 HUD 外层，大厅里也能看到入房错误提示 -->
   <div id="toasts"></div>
 
-  <!-- 大厅 -->
+  <!-- 大厅：Factorio 风格主菜单 + 单人/多人面板 + 地图编辑器 -->
   <div id="lobby">
-    <div class="lobby-bg"></div>
-    <div class="lobby-inner">
-      <header class="lobby-head">
-        <div class="logo-big">
-          <div class="logo-mark">SF</div>
-          <div>
-            <h1>星核工厂</h1>
-            <p>网页多人自动化建造 · 采集 · 传送带 · 电力 · 石油 · 铁路 · 机器人 · 虫族 · 火箭</p>
-          </div>
-        </div>
+    <canvas id="menuBg" aria-hidden="true"></canvas>
+    <div id="mainMenu">
+      <div class="mm-top">
         <div class="online-badge"><span class="dot live"></span> 服务器在线</div>
-      </header>
+      </div>
+      <div class="mm-center">
+        <div class="mm-logo">
+          <svg class="mm-gear" viewBox="0 0 64 64" aria-hidden="true"><path d="M27 4h10l1.6 7.2a19 19 0 0 1 5.3 2.2l6.6-3 5 8.6-5.3 5a19 19 0 0 1 0 5.9l5.3 5-5 8.6-6.6-3a19 19 0 0 1-5.3 2.2L37 60H27l-1.6-7.2a19 19 0 0 1-5.3-2.2l-6.6 3-5-8.6 5.3-5a19 19 0 0 1 0-5.9l-5.3-5 5-8.6 6.6 3a19 19 0 0 1 5.3-2.2L27 4z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><circle cx="32" cy="32" r="8" fill="none" stroke="currentColor" stroke-width="4"/></svg>
+          <div class="mm-title">星核工厂</div>
+          <div class="mm-sub">STAR CORE FACTORY</div>
+        </div>
+        <nav class="mm-menu" aria-label="主菜单">
+          <button class="mm-btn" id="menuContinue">继续</button>
+          <button class="mm-btn" id="menuSingle">单人游戏</button>
+          <button class="mm-btn" id="menuMulti">多人游戏</button>
+          <button class="mm-btn" id="menuEditor">地图编辑器</button>
+          <button class="mm-btn" id="menuSettings">设置</button>
+          <button class="mm-btn" id="menuExit">退出</button>
+        </nav>
+      </div>
+      <div class="mm-foot">
+        <span id="mmVersion">星核工厂</span>
+        <span class="mm-credit">原创素材 · Canvas 程序化绘制</span>
+      </div>
+    </div>
 
+    <div id="lobbyPanel" class="hidden" data-mode="single">
+      <div class="lp-bar">
+        <button class="btn lp-back" id="lobbyBack">← 返回</button>
+        <div class="lp-title" id="lobbyPanelTitle">单人游戏</div>
+        <div class="online-badge"><span class="dot live"></span> 服务器在线</div>
+      </div>
+      <div class="lobby-inner">
       <div class="lobby-grid">
         <section class="card lobby-main">
           <div class="name-row">
@@ -252,6 +272,75 @@
           <div><b>⑤ 联机</b><p>房主点“保存”可随时落盘；朋友输入 4 位房间号加入。按 <kbd>回车</kbd> 可以聊天。</p></div>
         </div>
       </section>
+      </div>
+    </div>
+
+    <!-- 地图编辑器（Factorio 风格地图生成器） -->
+    <div id="mapEditor" class="hidden">
+      <div class="me-top">
+        <div class="me-field me-preset-field">
+          <label for="mePreset">预设</label>
+          <select id="mePreset">
+            <option value="standard">默认预设</option>
+            <option value="lakes">湖泊</option>
+            <option value="rich">富矿</option>
+            <option value="warlike">死亡世界</option>
+          </select>
+          <span id="meModified" class="me-modified hidden">[有改动]</span>
+        </div>
+        <button id="meReroll" class="me-icon-btn" type="button" title="随机种子" aria-label="随机种子"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6M17 3v4h-4M7 21v-4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="me-field me-seed-field">
+          <label for="meSeed">地图种子</label>
+          <input id="meSeed" type="number" inputmode="numeric" autocomplete="off">
+        </div>
+        <div id="mePresetDesc" class="me-desc"></div>
+      </div>
+      <div class="me-body">
+        <div class="me-left">
+          <div class="me-tabs" role="tablist">
+            <button class="me-tab active" data-me-tab="res" role="tab">资源设定</button>
+            <button class="me-tab" data-me-tab="land" role="tab">地貌设定</button>
+            <button class="me-tab" data-me-tab="enemy" role="tab">敌方设定</button>
+            <button class="me-tab" data-me-tab="adv" role="tab">高级设定</button>
+          </div>
+          <div class="me-pane" id="mePane"></div>
+        </div>
+        <div class="me-right">
+          <div class="me-preview-head"><span>地图预览</span><span id="mePreviewInfo">640 × 640</span></div>
+          <div class="me-preview-wrap">
+            <canvas id="mePreview" width="320" height="320"></canvas>
+            <div class="me-preview-loading hidden" id="mePreviewLoading">生成中…</div>
+          </div>
+          <div class="me-preview-legend">
+            <span><i style="background:#1d436c"></i>水域</span>
+            <span><i style="background:#2f4b34"></i>森林</span>
+            <span><i style="background:#8fa7b8"></i>铁矿</span>
+            <span><i style="background:#d98752"></i>铜矿</span>
+            <span><i style="background:#30343c"></i>煤矿</span>
+            <span><i style="background:#b7aa91"></i>石矿</span>
+            <span><i style="background:#79d76a"></i>铀矿</span>
+            <span><i style="background:#e0442e"></i>虫巢</span>
+          </div>
+        </div>
+      </div>
+      <div class="me-foot">
+        <button id="meShareCode" class="me-btn ghost" type="button">地图共享代码</button>
+        <div class="me-foot-right">
+          <button id="meBack" class="me-btn" type="button">返回</button>
+          <button id="meStart" class="me-btn primary" type="button">开始游戏</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="exitOverlay" class="hidden" role="dialog" aria-modal="true">
+      <div class="exit-card">
+        <h3>退出游戏</h3>
+        <p id="exitText">确定要退出《星核工厂》吗？</p>
+        <div class="exit-actions">
+          <button id="exitCancel" class="me-btn" type="button">取消</button>
+          <button id="exitConfirm" class="me-btn primary" type="button">退出</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -362,7 +451,7 @@
   <button class="btn primary" id="rotateBtn">横屏全屏游玩</button>
 </div>
 <script src="js/peerjs.min.js"></script>
-<script type="module" src="js/main.js?v=20261225-fix77"></script>
+<script type="module" src="js/main.js?v=20261225-fix78"></script>
 </body>
 </html>
 

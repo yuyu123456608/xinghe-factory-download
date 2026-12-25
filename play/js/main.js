@@ -8,6 +8,8 @@ import { sanitizeShareCode, isValidShareCode, uploadShareCode, downloadShareCode
 import { EQUIPMENT, ARMOR_GRID, VEHICLE_GRID, equipGridCells, equipmentStats } from '../shared/equipment.js';
 import { drawItemIcon, itemIconHTML, hydrateIcons } from './icons.js';
 import { Renderer } from './render.js';
+import { initMapEditor, openMapEditor, closeMapEditor } from './map-editor.js';
+import { startMenuScene, stopMenuScene } from './menu-scene.js';
 import { decodeMapPack } from './map-pack.js';
 import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask, fuelValue, fuelSlotStackLimit, fuelRoom, furnaceInputLimit, footprintOf, blueprintSize } from '../shared/world.js';
 
@@ -425,7 +427,8 @@ function onJoined(msg) {
   G.blueprintInstant = false; G.buildCapture = false; G.captureStart = null; G.preEdit = false; G.cameraLocked = false; G.zoom = 1.05;
   G.chatLog = (G.state.chat || []).slice(-8).map(c => ({ ...c }));
   G.effects = [];
-  $('lobby').classList.add('hidden'); $('hud').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
+  $('lobby').classList.add('hidden'); stopMenuScene();
+  $('hud').classList.remove('hidden'); $('modal').classList.add('hidden'); closeBigMap(); $('bigMapOverlay')?.classList.add('hidden');
   $('deathOverlay').classList.add('hidden'); $('victoryOverlay').classList.add('hidden');
   if (!G.renderer) { G.renderer = new Renderer($('game'), G); } else { G.renderer.mapBuilt = false; }
   G.renderer._miniSeed = null;
@@ -697,6 +700,7 @@ function returnToLobby() {
   rememberPlayerName(G.playerName, { normalizeInput: true });
   wsSend({ t: 'list-saves' });
   loadSaves();
+  showMainMenu();
 }
 function showFatal(text) { const f = $('fatal'); f.textContent = text; f.classList.remove('hidden'); }
 
@@ -848,13 +852,14 @@ function renderSaveList(saves) {
       </div>
     </div>`;
   }).join('');
+  syncContinueButton();
 }
 async function loadServerInfo() {
   if (G.p2p) {
     $('lanList').innerHTML = '<span>P2P 直连模式</span><span>输入 4 位房间号即可加入</span>';
     const lanTitle = document.querySelector('.lan-title'); if (lanTitle) lanTitle.textContent = 'P2P 联机';
     const lanTip = document.querySelector('.lan-box .small'); if (lanTip) lanTip.textContent = '支持跨网络加入；双方网络限制严格时会自动尝试公共 TURN 中继。';
-    const badge = document.querySelector('.online-badge'); if (badge) badge.innerHTML = '<span class="dot live"></span> P2P 联机已就绪';
+    document.querySelectorAll('.online-badge').forEach(badge => { badge.innerHTML = '<span class="dot live"></span> P2P 联机已就绪'; });
     const tip = document.querySelector('.lobby-tip'); if (tip) tip.textContent = '开房后把 4 位房间号告诉朋友；朋友不用和你同一局域网，输入房间号就能通过 WebRTC 直连或中继加入。房主离开时自动把存档保存到本机浏览器并关闭房间。';
     return;
   }
@@ -892,9 +897,85 @@ function commitPlayerNameFromInput() {
   const raw = input && input.value.trim() ? input.value : G.playerName;
   return rememberPlayerName(raw, { normalizeInput: true });
 }
+// ── Factorio 风格主菜单 ─────────────────────────────────────
+function usableSaves() {
+  return (G._saves || []).filter(s => s && (s.w === W || s.w === 192)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+function syncContinueButton() {
+  const btn = $('menuContinue'); if (!btn) return;
+  const ok = usableSaves().length > 0;
+  btn.disabled = !ok;
+  btn.title = ok ? '打开最近保存的存档' : '还没有存档';
+}
+function showMainMenu() {
+  $('mainMenu')?.classList.remove('hidden');
+  $('lobbyPanel')?.classList.add('hidden');
+  $('mapEditor')?.classList.add('hidden');
+  $('exitOverlay')?.classList.add('hidden');
+  closeMapEditor();
+  syncContinueButton();
+  startMenuScene();
+}
+function showLobbyPanel(mode) {
+  const multi = mode === 'multi';
+  $('mainMenu')?.classList.add('hidden');
+  $('mapEditor')?.classList.add('hidden');
+  closeMapEditor();
+  const p = $('lobbyPanel'); if (!p) return;
+  p.classList.remove('hidden'); p.dataset.mode = multi ? 'multi' : 'single';
+  const title = $('lobbyPanelTitle'); if (title) title.textContent = multi ? '多人游戏' : '单人游戏';
+  loadServerInfo(); loadSaves();
+}
+function showMapEditor() {
+  $('mainMenu')?.classList.add('hidden');
+  $('lobbyPanel')?.classList.add('hidden');
+  $('exitOverlay')?.classList.add('hidden');
+  $('mapEditor')?.classList.remove('hidden');
+  openMapEditor();
+}
+function initMainMenu() {
+  if (G._mainMenuInit) return; G._mainMenuInit = true;
+  initMapEditor({
+    onStart: opts => {
+      ensureAudio();
+      const ok = sendRoomRequest({ t: 'create-room', newSaveName: opts.saveName, seed: opts.seed, preset: opts.preset, gen: opts.gen, noEnemies: opts.noEnemies, creative: opts.creative, name: currentName() });
+      if (ok) $('mapEditor')?.classList.add('hidden');
+    },
+    onBack: () => showMainMenu(),
+    toast: (text, kind) => toast(text, kind),
+    onInteract: () => ensureAudio()
+  });
+  $('menuContinue')?.addEventListener('click', () => {
+    ensureAudio();
+    const list = usableSaves(); if (!list.length) { showLobbyPanel('single'); toast('还没有存档，先新建一个世界吧', 'warn'); return; }
+    hostOpenSave(list[0].id);
+  });
+  $('menuSingle')?.addEventListener('click', () => { ensureAudio(); showLobbyPanel('single'); });
+  $('menuMulti')?.addEventListener('click', () => { ensureAudio(); showLobbyPanel('multi'); });
+  $('menuEditor')?.addEventListener('click', () => { ensureAudio(); showMapEditor(); });
+  $('menuSettings')?.addEventListener('click', () => { ensureAudio(); if (!G.modal) openModal('settings'); });
+  $('menuExit')?.addEventListener('click', () => {
+    ensureAudio();
+    $('exitText').textContent = '确定要退出《星核工厂》吗？';
+    $('exitOverlay')?.classList.remove('hidden');
+  });
+  $('exitCancel')?.addEventListener('click', () => $('exitOverlay')?.classList.add('hidden'));
+  $('exitConfirm')?.addEventListener('click', () => {
+    const native = window.sfNative;
+    if (native && typeof native.exitApp === 'function') { try { native.exitApp(); return; } catch (e) { /* fallthrough */ } }
+    try { window.close(); } catch (e) { /* ignore */ }
+    setTimeout(() => { if (!document.hidden) $('exitText').textContent = '浏览器不允许脚本直接关闭页面，请手动关闭当前标签页或应用。'; }, 180);
+  });
+  $('lobbyBack')?.addEventListener('click', () => { closeMapEditor(); showMainMenu(); });
+  const ver = document.querySelector('meta[name="app-version"]')?.content;
+  if (ver && $('mmVersion')) $('mmVersion').textContent = '版本 ' + ver;
+  syncContinueButton();
+  startMenuScene();
+}
 function initLobby() {
   rememberPlayerName(G.playerName, { normalizeInput: true });
   loadServerInfo(); loadSaves();
+  initMainMenu();
   $('lobbyName').addEventListener('input', e => {
     const v = normalizePlayerName(e.target.value, '');
     if (v) rememberPlayerName(v);
@@ -1638,13 +1719,16 @@ function resetAllKeybinds() {
 }
 function initInput() {
   window.addEventListener('keydown', e => {
-    if (!G.joined) return;
     if (G.keyCapture && G.modal === 'settings') {
       if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       if (e.code === 'Escape') { G.keyCapture = null; renderModal('settings'); return; }
       if (IGNORED_KEY_CODES.has(e.code)) return;
       assignKeybinding(G.keyCapture, e.code);
+      return;
+    }
+    if (!G.joined) {
+      if (G.modal && e.code === 'Escape') { closeModal(); e.preventDefault(); }
       return;
     }
     if (e.target?.id === 'chatInput') return;
@@ -3597,7 +3681,7 @@ function handleTaskAction(act, id) {
 // ── 模态框 ──────────────────────────────────────────────────
 function toggleModal(type) { if (G.modal === type) closeModal(); else openModal(type); }
 function openModal(type, opts = {}) {
-  if (!G.joined) return;
+  if (!G.joined && type !== 'settings') return;
   if (G.bigMapOpen) closeBigMap();
   if (type === 'inventory') {
     if (!opts.keepTransfer) G.invTransferTarget = null;

@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix77",
+  "current": "20261225-fix78",
   "releases": [
+    {
+      "version": "20261225-fix78",
+      "releasedAt": "2026-12-25",
+      "note": "主界面改为 Factorio 风格全屏工厂动态背景与竖排主菜单（继续/单人游戏/多人游戏/地图编辑器/设置/退出）；新增仿 Factorio 地图编辑器（预设、种子、资源/地貌/敌方/高级四页签与实时地图预览）；无燃料或无电机器上方显示闪烁红色三角油泵/闪电图标；出生点周围随机环形范围保底刷新铁/铜/煤/石与湖泊。",
+      "apkName": "XingheFactory-Android-689cc646.apk",
+      "bytes": 460685,
+      "sha256": "689cc6461e11b7860ceb69d97c4bb9aa2c2aeb83f653c190b642461c563eab2c",
+      "recordedAt": "2026-12-25T05:13:41.637Z",
+      "rollbackTo": "20261225-fix77"
+    },
     {
       "version": "20261225-fix77",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 423673,
       "sha256": "db8c617f3364b346b110b4b43ad555311ee200dbe1f030b9ca98c05b16529d0d",
       "recordedAt": "2026-12-24T16:57:27.480Z",
-      "rollbackTo": "20261224-fix69"
+      "rollbackTo": "20261224-fix69",
+      "pruned": true
     },
     {
       "version": "20261224-fix69",

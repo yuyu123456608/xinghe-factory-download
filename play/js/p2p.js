@@ -752,7 +752,7 @@ export class P2PTransport {
         const saveName = String(msg.newSaveName || '新的星核').slice(0, 28);
         const seed = Number(msg.seed) || Math.floor(Math.random() * 1e9);
         const preset = MAP_PRESETS[msg.preset] ? msg.preset : 'standard';
-        state = createGame(seed, saveName, preset, { noEnemies: !!msg.noEnemies, creative: !!msg.creative });
+        state = createGame(seed, saveName, preset, { noEnemies: !!msg.noEnemies, creative: !!msg.creative, gen: msg.gen });
         state.saveId = saveIdNew();
         saveId = state.saveId; isNew = true;
         await writeLocalSave(state);

@@ -932,6 +932,62 @@ export class Renderer {
     // 玩家名字与血条用清晰文字叠在场景上，保证可读
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.drawPlayerLabels(ctx, ctxObj, Wpx, Hpx);
+    this.drawStatusIcons(ctxObj, Wpx, Hpx);
+  }
+
+  // 无燃料 / 无电提示：仿 Factorio 红色三角内黑色油泵 / 闪电符号，按时间闪烁
+  drawStatusIcons(o, Wpx, Hpx) {
+    const g = o.g, st = o.st;
+    if (!st || !st.entities) return;
+    const phase = (o.now * 1.3) % 1;
+    if (phase > 0.68) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(Wpx / 2, Hpx / 2); ctx.scale(TILE * g.zoom, TILE * g.zoom); ctx.translate(-g.camera.x, -g.camera.y);
+    const viewR = Math.hypot(Wpx / 2, Hpx / 2) / (TILE * g.zoom) + 3;
+    for (const id in st.entities) {
+      const e = st.entities[id];
+      if (!e || e.dead || e.ghost) continue;
+      const def = BUILDINGS[e.type];
+      if (!def) continue;
+      const burner = !!(def.burner || def.inserter?.fuel);
+      const noFuel = burner && !((e.fuel || 0) > 0);
+      const noPower = !burner && !!def.electric && ((e.sat ?? 1) <= 0.02);
+      if (!noFuel && !noPower) continue;
+      const f = footprintOf(e);
+      const cx = e.x + f.w / 2, cy = e.y - 0.2;
+      if (Math.hypot(cx - g.camera.x, cy - g.camera.y) > viewR) continue;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(0.92, 0.92);
+      // 柔和黑色底衬，保证在亮色地形和火光上都清晰
+      ctx.fillStyle = 'rgba(0,0,0,.35)';
+      ctx.beginPath(); ctx.moveTo(0, -0.46); ctx.lineTo(0.54, 0.46); ctx.lineTo(-0.54, 0.46); ctx.closePath(); ctx.fill();
+      // 红色三角
+      ctx.beginPath(); ctx.moveTo(0, -0.5); ctx.lineTo(0.52, 0.42); ctx.lineTo(-0.52, 0.42); ctx.closePath();
+      ctx.fillStyle = '#e23b26'; ctx.fill();
+      ctx.lineWidth = 0.075; ctx.lineJoin = 'round'; ctx.strokeStyle = '#5e1209'; ctx.stroke();
+      ctx.lineWidth = 0.03; ctx.strokeStyle = 'rgba(255,150,120,.55)';
+      ctx.beginPath(); ctx.moveTo(-0.38, 0.36); ctx.lineTo(0, -0.36); ctx.stroke();
+      ctx.fillStyle = '#1c1512'; ctx.strokeStyle = '#1c1512';
+      if (noFuel) {
+        // 油泵：机身 + 右侧出油嘴 + 底座 + 观察窗
+        ctx.fillRect(-0.19, -0.11, 0.28, 0.27);
+        ctx.fillRect(0.07, -0.03, 0.17, 0.09);
+        ctx.fillRect(0.16, -0.13, 0.085, 0.22);
+        ctx.fillRect(-0.25, 0.19, 0.42, 0.075);
+        ctx.fillRect(-0.07, -0.16, 0.1, 0.05);
+        ctx.fillStyle = '#e23b26'; ctx.fillRect(-0.13, -0.055, 0.12, 0.075);
+        ctx.fillStyle = '#1c1512'; ctx.fillRect(-0.035, -0.055, 0.025, 0.075);
+      } else {
+        // 闪电
+        ctx.beginPath();
+        ctx.moveTo(0.06, -0.2); ctx.lineTo(-0.15, 0.045); ctx.lineTo(-0.02, 0.045);
+        ctx.lineTo(-0.08, 0.24); ctx.lineTo(0.15, -0.03); ctx.lineTo(0.02, -0.03); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   drawPlayerLabels(ctx, o, Wpx, Hpx) {
@@ -3073,7 +3129,7 @@ export class Renderer {
     ctx.restore();
   }
   ensureMiniMap(st) {
-    const miniKey = st.seed + ':' + (st.preset || 'standard') + ':' + W + 'x' + H;
+    const miniKey = st.seed + ':' + (st.preset || 'standard') + ':' + W + 'x' + H + (st.gen ? ':' + JSON.stringify(st.gen) : '');
     if (this._miniMap && this._miniSeed === miniKey) return;
     if (this._miniMap) { try { this._miniMap.width = 0; this._miniMap.height = 0; } catch (e) { /* ignore */ } }
     this._miniMap = document.createElement('canvas'); this._miniMap.width = W; this._miniMap.height = H;

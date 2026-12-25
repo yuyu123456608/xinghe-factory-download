@@ -413,10 +413,56 @@ function makeRuinLoot(type, rng) {
   return loot;
 }
 
+const GEN_RES_KEYS = ['iron', 'copper', 'stone', 'coal', 'uranium', 'oil'];
+function genNum(v, lo, hi, def = 1) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return def;
+  return Math.max(lo, Math.min(hi, n));
+}
+function genResCfg(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return { enabled: r.enabled !== false, freq: genNum(r.freq, 0, 3, 1), size: genNum(r.size, 0.3, 2.5, 1), amt: genNum(r.amt, 0.2, 4, 1) };
+}
+// 地图编辑器参数归一化：所有默认值为 1 / true，保证默认预设与原有 createGame 输出完全一致
+export function normalizeGen(raw) {
+  const g = raw && typeof raw === 'object' ? raw : {};
+  const r = g.res && typeof g.res === 'object' ? g.res : {};
+  const l = g.land && typeof g.land === 'object' ? g.land : {};
+  const e = g.enemy && typeof g.enemy === 'object' ? g.enemy : {};
+  const a = g.adv && typeof g.adv === 'object' ? g.adv : {};
+  const res = {};
+  for (const k of GEN_RES_KEYS) res[k] = genResCfg(RES_MAP_KEYS[k] ? r[RES_MAP_KEYS[k]] : r[k]);
+  return {
+    res,
+    land: {
+      water: l.water !== false,
+      waterSize: genNum(l.waterSize, 0.5, 2, 1), waterCoverage: genNum(l.waterCoverage, 0.5, 2, 1),
+      forest: l.forest !== false,
+      forestSize: genNum(l.forestSize, 0.5, 2, 1), forestCoverage: genNum(l.forestCoverage, 0, 2.5, 1),
+      cliff: l.cliff !== false, cliffDensity: genNum(l.cliffDensity, 0, 2.5, 1),
+      humiditySize: genNum(l.humiditySize, 0.5, 2, 1), humidityBias: genNum(l.humidityBias, 0.5, 1.5, 1),
+      typeSize: genNum(l.typeSize, 0.5, 2, 1), typeBias: genNum(l.typeBias, 0.5, 1.5, 1)
+    },
+    enemy: {
+      nests: e.nests !== false, freq: genNum(e.freq, 0, 3, 1), size: genNum(e.size, 0.5, 2.5, 1),
+      peaceful: e.peaceful === true, attacks: e.attacks !== false,
+      attackInterval: genNum(e.attackInterval, 0.4, 2.5, 1),
+      startingArea: genNum(e.startingArea, 0.4, 2.5, 1),
+      evoTime: genNum(e.evoTime, 0, 4, 1), evoKill: genNum(e.evoKill, 0, 4, 1), evoPollution: genNum(e.evoPollution, 0, 4, 1)
+    },
+    adv: { ruins: Math.round(genNum(a.ruins, 0, 30, 10)), creative: a.creative === true }
+  };
+}
+// 编辑器资源键名与地图 ore 种类对应关系（允许 UI 使用 iron/copper 等直观键名，也兼容旧键名）
+const RES_MAP_KEYS = { iron: 'iron', copper: 'copper', stone: 'stone', coal: 'coal', uranium: 'uranium', oil: 'oil' };
+const RES_KIND_KEY = { 1: 'iron', 2: 'copper', 3: 'coal', 4: 'stone', 5: 'uranium', 6: 'oil' };
+
 export function createGame(seed = 20261219, name = '新的星核', presetId = 'standard', options = {}) {
   const preset = MAP_PRESETS[presetId] || MAP_PRESETS.standard;
-  const noEnemies = !!(options && (options.noEnemies || options.peaceful));
-  const creative = !!(options && options.creative);
+  const gen = normalizeGen(options && options.gen);
+  const hasCustomGen = !!(options && options.gen && typeof options.gen === 'object');
+  const noEnemies = !!(options && (options.noEnemies || options.peaceful)) || gen.enemy.peaceful || !gen.enemy.nests;
+  const creative = !!(options && options.creative) || gen.adv.creative;
   const S = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
   const state = {
     version: 1, seed, name, preset: preset.id, noEnemies, creative,
@@ -444,27 +490,33 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     stats: { itemsProduced: 0, enemiesKilled: 0, buildingsBuilt: 0, researchDone: 0 },
     _tileMap: new Map()
   };
+  if (hasCustomGen) state.gen = gen;
   if (creative) unlockCreativeContent(state);
   const rng = mulberry32(seed);
   const layoutRng = mulberry32((seed ^ 0x7f4a7c15) >>> 0);
   const TAU = Math.PI * 2;
   const { terrain, ore, oreAmt } = state.map;
-  const waterLevel = preset.water ?? 0.325;
+  const GL = gen.land, GR = gen.res, GE = gen.enemy;
   const patchMult = preset.patchMult ?? 1;
   const oreMult = preset.oreMult ?? 1;
+  const baseWater = preset.water ?? 0.325;
+  const waterLevel = GL.water ? baseWater + (GL.waterCoverage - 1) * 0.085 : -999;
+  const effectiveStartingArea = (preset.startingArea ?? 1) * GE.startingArea;
 
   // 地形：按 Factorio 2.0.77 原版 Nauvis 默认地图规则校准（地貌连续、大片草地/泥地/荒漠、成片森林与湖泊）
   // terrain 值：0 草地 / 1 水 / 2 沙地 / 3 泥地 / 4 悬崖 / 5 红沙漠 / 6 黄沙荒漠 / 7 干草地 / 8 林地草地 / 9 岩石高地（旧存档兼容）
-  const treeCoverage = preset.treeCoverage ?? 1;
+  const treeCoverage = (preset.treeCoverage ?? 1) * (GL.forest ? GL.forestCoverage : 0);
+  const humShift = (GL.humidityBias - 1) * 0.16;
+  const typeShift = (GL.typeBias - 1) * 0.14;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       // 低频域扭曲：让海岸线和群系边界呈自然弯曲，避免规则圆形/直线
       const wx = x + (fbm(x * 0.011 + 3.1, y * 0.011 - 7.9, seed + 401) - 0.5) * 24;
       const wy = y + (fbm(x * 0.011 - 8.7, y * 0.011 + 2.3, seed + 433) - 0.5) * 24;
-      const elev = fbm(wx * 0.014, wy * 0.014, seed);
-      const moisture = fbm(wx * 0.012 - 13.7, wy * 0.012 + 21.4, seed + 97);
-      const aux = fbm(wx * 0.010 + 7.3, wy * 0.010 - 11.8, seed + 173);
-      const forest = fbm(wx * 0.040 + 19.1, wy * 0.040 - 5.3, seed + 211);
+      const elev = fbm(wx * 0.014 / GL.waterSize, wy * 0.014 / GL.waterSize, seed);
+      const moisture = fbm(wx * 0.012 / GL.humiditySize - 13.7, wy * 0.012 / GL.humiditySize + 21.4, seed + 97) + humShift;
+      const aux = fbm(wx * 0.010 / GL.typeSize + 7.3, wy * 0.010 / GL.typeSize - 11.8, seed + 173) + typeShift;
+      const forest = fbm(wx * 0.040 / GL.forestSize + 19.1, wy * 0.040 / GL.forestSize - 5.3, seed + 211);
       let t = 0;
       if (elev < waterLevel) t = 1;
       else if (moisture >= 0.545) {
@@ -516,6 +568,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   // 丰度公式按官方 rich(1) = slider * patch * max((1000 + d) / 2600, 1)：本作地图 640×640，d 远小于 1600，故无“越远越富”，只受矿种系数、起始区系数与矿块内位置影响
   const patch = (cx, cy, r, kind, baseAmt, opt = {}) => {
     const rr = r * patchMult;
+    const amtMult = opt.amtMult ?? 1;
     const edge = opt.edge ?? 0.55;
     const minSpawn = opt.minSpawnDist ?? 4.6;
     const lobeRng = mulberry32(((seed ^ Math.imul(kind, 0x9e3779b1) ^ Math.imul(cx | 0, 374761393) ^ Math.imul(cy | 0, 668265263)) >>> 0));
@@ -544,78 +597,79 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
         const core = clamp(q, 0, 1);
         const richness = (0.66 + 0.9 * core) * (0.86 + hash2(x, y, seed + 77) * 0.28);
         ore[i] = kind;
-        oreAmt[i] = baseAmt === 'inf' ? 1e9 : Math.round(baseAmt * oreMult * richness);
+        oreAmt[i] = baseAmt === 'inf' ? 1e9 : Math.round(baseAmt * oreMult * amtMult * richness);
       }
     }
   };
   const siteEff = (r) => r * patchMult * 1.48;
 
-  // 一级资源（起始区保底）：铁、铜、煤、石各一处，方位随种子，始终留在出生点 12 格内并保证在陆地上
-  // amt 采用官方起始区富集系数：铁 1.5×、铜 1.2×、煤 1.1×、石 1.1×（常规基地值 × 起始区系数）
+  // 一级资源（起始区保底）：在出生点周围一个范围内随机选择方位和距离，必定刷新铁、铜、煤、石各一处与一处小湖。
+  // 不再固定在出生点上下左右四个固定方向；矿心与湖心都落在出生点 11 格左右，地块主体在 12 格内，保证起步可采集、可取水。
   const starterDefs = [
-    { kind: 1, r: 6.5, amt: Math.round(4500 * 1.5) }, // 铁矿 6750
-    { kind: 2, r: 6.0, amt: Math.round(3800 * 1.2) }, // 铜矿 4560
-    { kind: 3, r: 5.3, amt: Math.round(3600 * 1.1) }, // 煤田 3960
-    { kind: 4, r: 5.4, amt: Math.round(3400 * 1.1) }  // 石料 3740
-  ];
-  const layoutBase = layoutRng() * TAU;
-  const kindOrder = [0, 1, 2, 3];
-  for (let i = kindOrder.length - 1; i > 0; i--) {
-    const j = Math.floor(layoutRng() * (i + 1));
-    [kindOrder[i], kindOrder[j]] = [kindOrder[j], kindOrder[i]];
-  }
+    { kind: 1, key: 'iron', r: 6.5, amt: Math.round(4500 * 1.5) }, // 铁矿 6750
+    { kind: 2, key: 'copper', r: 6.0, amt: Math.round(3800 * 1.2) }, // 铜矿 4560
+    { kind: 3, key: 'coal', r: 5.3, amt: Math.round(3600 * 1.1) }, // 煤田 3960
+    { kind: 4, key: 'stone', r: 5.4, amt: Math.round(3400 * 1.1) }  // 石料 3740
+  ].filter(def => GR[def.key].enabled);
   const starterSites = [];
-  for (let slot = 0; slot < 4; slot++) {
-    const def = starterDefs[kindOrder[slot]];
-    const baseAng = layoutBase + slot * (Math.PI / 2);
-    let best = null, bestScore = -1;
-    // 在该扇区内挑选陆地占比最高的位置：避免矿区落到湖里，也避免 30 次漂移后与其他矿区重叠
-    for (let tries = 0; tries < 28; tries++) {
-      const ang = baseAng + (layoutRng() - 0.5) * 0.72;
-      const rad = 9.8 + layoutRng() * 1.4; // 9.8–11.2 格
+  let starterLake = null;
+  // 出生点附近的小湖：随机方位 + 随机距离，先挖湖再铺矿
+  if (GL.water) {
+    const lakeR = (4.5 + layoutRng() * 0.5) * clamp(GL.waterSize, 0.8, 1.3);
+    const lakeAng = layoutRng() * TAU;
+    const lakeRad = lakeR + 5.8 + layoutRng() * 0.8; // 约 10.3–11.1 格，湖岸靠近出生点，水面主体在 12 格内
+    const lakeCx = Math.round(S.x + Math.cos(lakeAng) * lakeRad) + 0.5;
+    const lakeCy = Math.round(S.y + Math.sin(lakeAng) * lakeRad) + 0.5;
+    const lakeReach = Math.ceil(lakeR + 3);
+    for (let y = Math.max(0, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 1, Math.round(lakeCy) + lakeReach); y++) {
+      for (let x = Math.max(0, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 1, Math.round(lakeCx) + lakeReach); x++) {
+        const wob = (fbm(x * 0.17 + 4.2, y * 0.17 - 8.1, seed + 19) - 0.5) * 2.4;
+        const d = Math.hypot(x + 0.5 - lakeCx, (y + 0.5 - lakeCy) * 1.12);
+        if (d < lakeR + wob) terrain[IDX(x, y)] = 1;
+      }
+    }
+    // 湖泊外圈 1 格沙岸（只铺在陆地一侧）
+    for (let y = Math.max(1, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 2, Math.round(lakeCy) + lakeReach); y++) {
+      for (let x = Math.max(1, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 2, Math.round(lakeCx) + lakeReach); x++) {
+        const i = IDX(x, y);
+        if (terrain[i] === 1) continue;
+        if (terrain[i - 1] === 1 || terrain[i + 1] === 1 || terrain[i - W] === 1 || terrain[i + W] === 1) terrain[i] = 2;
+      }
+    }
+    starterLake = { cx: lakeCx, cy: lakeCy, r: lakeR };
+    // 保留出生点中央一小块干净空地，避免湖岸和矿脉把多格建筑堵在出生点脚下
+    clearArea(S.x + 0.5, S.y + 0.5, 6.0, 0);
+  }
+  // 在出生点周围的圆环范围内随机放置四种基础矿：约束为陆地、避开小湖、彼此分开，不占固定象限
+  for (const def of starterDefs) {
+    const sizeMult = clamp(GR[def.key].size, 0.6, 1.45);
+    const r = def.r * sizeMult;
+    let site = null, fallback = null, fallbackQuality = -99;
+    for (let tries = 0; tries < 1400; tries++) {
+      const ang = layoutRng() * TAU;
+      const minRad = r * 0.52 + 3.5;
+      const maxRad = Math.max(minRad + 0.4, 9.8);
+      const rad = minRad + layoutRng() * (maxRad - minRad);
       const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
-      const score = landScore(cx, cy, def.r * 1.12);
-      if (score > bestScore) { bestScore = score; best = { cx, cy, r: def.r, ang, def }; }
-      if (score >= 0.89) break;
+      if (dist(cx + 0.5, cy + 0.5, S.x + 0.5, S.y + 0.5) > 10.0) continue;
+      if (terrain[IDX(cx, cy)] === 1) continue;
+      const score = landScore(cx, cy, r * 1.05);
+      const lakeGap = starterLake ? dist(cx + 0.5, cy + 0.5, starterLake.cx, starterLake.cy) - (starterLake.r + r * 0.35 + 0.8) : 10;
+      const siteGap = starterSites.length ? Math.min(...starterSites.map(p => dist(p.cx + 0.5, p.cy + 0.5, cx + 0.5, cy + 0.5) - ((p.r + r) * 0.55 + 0.6))) : 10;
+      const quality = score + Math.min(0, lakeGap) * 0.12 + Math.min(0, siteGap) * 0.16;
+      if (quality > fallbackQuality) { fallbackQuality = quality; fallback = { cx, cy, r, ang, def }; }
+      if (score < 0.58 || lakeGap < 0 || siteGap < 0) continue;
+      site = { cx, cy, r, ang, def };
+      break;
     }
-    starterSites.push(best);
-  }
-
-  // 出生点附近的小湖（原版保证起始区始终有湖）：放在四个矿区之间最大的角度空隙，先挖湖再铺矿
-  const sortedStarterAngles = starterSites.map(p => ((p.ang % TAU) + TAU) % TAU).sort((a, b) => a - b);
-  let lakeGap = 0, bestGap = -1;
-  for (let gi = 0; gi < 4; gi++) {
-    const ga = sortedStarterAngles[gi];
-    const gb = gi === 3 ? sortedStarterAngles[0] + TAU : sortedStarterAngles[gi + 1];
-    if (gb - ga > bestGap) { bestGap = gb - ga; lakeGap = gi; }
-  }
-  const a0 = sortedStarterAngles[lakeGap];
-  const a1 = lakeGap === 3 ? sortedStarterAngles[0] + TAU : sortedStarterAngles[lakeGap + 1];
-  const lakeAng = (a0 + a1) / 2 + (layoutRng() - 0.5) * 0.04;
-  const lakeRad = 11.4 + layoutRng() * 1.1; // 11.4–12.5 格，保证湖岸与水面落在出生点 12 格内，方便起步抽水
-  const lakeCx = Math.round(S.x + Math.cos(lakeAng) * lakeRad) + 0.5;
-  const lakeCy = Math.round(S.y + Math.sin(lakeAng) * lakeRad) + 0.5;
-  const lakeR = 4.7 + layoutRng() * 0.5; // 4.7–5.2 格
-  const lakeReach = Math.ceil(lakeR + 3);
-  for (let y = Math.max(0, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 1, Math.round(lakeCy) + lakeReach); y++) {
-    for (let x = Math.max(0, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 1, Math.round(lakeCx) + lakeReach); x++) {
-      const wob = (fbm(x * 0.17 + 4.2, y * 0.17 - 8.1, seed + 19) - 0.5) * 2.4;
-      const d = Math.hypot(x + 0.5 - lakeCx, (y + 0.5 - lakeCy) * 1.12);
-      if (d < lakeR + wob) terrain[IDX(x, y)] = 1;
-    }
-  }
-  // 湖泊外圈 1 格沙岸（只铺在陆地一侧）
-  for (let y = Math.max(1, Math.round(lakeCy) - lakeReach); y <= Math.min(H - 2, Math.round(lakeCy) + lakeReach); y++) {
-    for (let x = Math.max(1, Math.round(lakeCx) - lakeReach); x <= Math.min(W - 2, Math.round(lakeCx) + lakeReach); x++) {
-      const i = IDX(x, y);
-      if (terrain[i] === 1) continue;
-      if (terrain[i - 1] === 1 || terrain[i + 1] === 1 || terrain[i - W] === 1 || terrain[i + W] === 1) terrain[i] = 2;
-    }
+    if (!site) site = fallback;
+    if (site) starterSites.push(site);
   }
   // 铺出生点的四个基础矿区；小幅整平会压住湖面边缘但不会覆盖湖心，保证抽水岸线仍在
   for (const site of starterSites) {
+    const resCfg = GR[site.def.key];
     clearArea(site.cx + 0.5, site.cy + 0.5, site.r * patchMult * 0.62, 0);
-    patch(site.cx + 0.5, site.cy + 0.5, site.r, site.def.kind, site.def.amt, { edge: 0.55, minSpawnDist: 4.2 });
+    patch(site.cx + 0.5, site.cy + 0.5, site.r, site.def.kind, site.def.amt, { edge: 0.55, minSpawnDist: 6.0, amtMult: resCfg.amt });
   }
 
   // 二级与外围资源：按原版默认频率（每种矿各自均匀随机分布在地图可用陆地上，越靠外侧没有额外富集）
@@ -645,9 +699,12 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
     return null;
   };
   for (const spec of outerSpecs) {
-    for (let c = 0; c < spec.count; c++) {
+    const cfg = GR[RES_KIND_KEY[spec.kind]];
+    if (!cfg || !cfg.enabled) continue;
+    const count = Math.max(0, Math.round(spec.count * cfg.freq));
+    for (let c = 0; c < count; c++) {
       let site = null;
-      const r = (spec.minR + layoutRng() * (spec.maxR - spec.minR));
+      const r = (spec.minR + layoutRng() * (spec.maxR - spec.minR)) * cfg.size;
       let rr = r;
       // 先按期望半径寻找位置；若失败则退到较小半径，再退到兜底陆地
       for (let retry = 0; retry < 4 && !site; retry++) {
@@ -667,70 +724,80 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
       }
       if (!site) continue;
       outerSites.push({ ...site, kind: spec.kind });
-      patch(site.x, site.y, rr, spec.kind, baseAmtFor[spec.kind] * (0.9 + layoutRng() * 0.2), { edge: 0.58, minSpawnDist: 6 });
+      patch(site.x, site.y, rr, spec.kind, baseAmtFor[spec.kind] * (0.9 + layoutRng() * 0.2), { edge: 0.58, minSpawnDist: 6, amtMult: cfg.amt });
     }
   }
 
   // 铀矿：原版不在起始区生成，仅分布在外围陆地，矿块比基础矿小且更稀疏（base_density 0.9）
-  for (let c = 0; c < 2; c++) {
-    let placed = false;
-    for (let tries = 0; tries < 800 && !placed; tries++) {
-      const ang = layoutRng() * TAU;
-      const rad = 82 + Math.sqrt(layoutRng()) * (Math.min(W, H) / 2 - 100);
-      const r = 3.6 + layoutRng() * 1.9;
-      const eff = siteEff(r);
-      const cx = Math.round(S.x + Math.cos(ang) * rad) + 0.5, cy = Math.round(S.y + Math.sin(ang) * rad) + 0.5;
-      if (cx < eff + 10 || cy < eff + 10 || cx >= W - eff - 10 || cy >= H - eff - 10) continue;
-      if (dist(cx, cy, S.x, S.y) < 76) continue;
-      if (!isLandish(cx, cy, eff * 0.82, 0.75)) continue;
-      if (outerSites.some(p => dist(p.x, p.y, cx, cy) < (p.r + eff) * 0.72 + 4)) continue;
-      outerSites.push({ x: cx, y: cy, r: eff, kind: 5 });
-      patch(cx, cy, r, 5, 1450 * (0.9 + layoutRng() * 0.2), { edge: 0.52, minSpawnDist: 6 });
-      placed = true;
+  {
+    const cfg = GR.uranium;
+    const count = cfg.enabled ? Math.max(0, Math.round(2 * cfg.freq)) : 0;
+    for (let c = 0; c < count; c++) {
+      let placed = false;
+      for (let tries = 0; tries < 800 && !placed; tries++) {
+        const ang = layoutRng() * TAU;
+        const rad = 82 + Math.sqrt(layoutRng()) * (Math.min(W, H) / 2 - 100);
+        const r = (3.6 + layoutRng() * 1.9) * cfg.size;
+        const eff = siteEff(r);
+        const cx = Math.round(S.x + Math.cos(ang) * rad) + 0.5, cy = Math.round(S.y + Math.sin(ang) * rad) + 0.5;
+        if (cx < eff + 10 || cy < eff + 10 || cx >= W - eff - 10 || cy >= H - eff - 10) continue;
+        if (dist(cx, cy, S.x, S.y) < 76) continue;
+        if (!isLandish(cx, cy, eff * 0.82, 0.75)) continue;
+        if (outerSites.some(p => dist(p.x, p.y, cx, cy) < (p.r + eff) * 0.72 + 4)) continue;
+        outerSites.push({ x: cx, y: cy, r: eff, kind: 5 });
+        patch(cx, cy, r, 5, 1450 * (0.9 + layoutRng() * 0.2), { edge: 0.52, minSpawnDist: 6, amtMult: cfg.amt });
+        placed = true;
+      }
     }
   }
 
   // 油田：原版 2.0 原油为无限资源，每片油田由多个分散的小油井组成（随机 2–4 井规模，基地密度折算为 2 片、每片 6–9 井）
   // 每口油井初始储量按原版最小值 60000、常规 300000 的区间取值；抽油机每周期 10 原油并衰减到 20%（world.js 生产中已实现）
-  for (let f = 0; f < 2; f++) {
-    let placed = false;
-    for (let tries = 0; tries < 900 && !placed; tries++) {
-      const ang = layoutRng() * TAU;
-      const rad = f === 0 ? 62 + Math.sqrt(layoutRng()) * 58 : 116 + Math.sqrt(layoutRng()) * 112;
-      const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
-      if (cx < 14 || cy < 14 || cx >= W - 14 || cy >= H - 14) continue;
-      if (!isLandish(cx, cy, 5.0, 0.8)) continue;
-      if (outerSites.some(p => dist(p.x, p.y, cx, cy) < p.r + 7)) continue;
-      const wells = [];
-      const want = 6 + Math.floor(layoutRng() * 4);
-      for (let w = 0; w < want; w++) {
-        for (let wt = 0; wt < 60; wt++) {
-          const wa = layoutRng() * TAU, wd = Math.sqrt(layoutRng()) * 5.8;
-          const wx = Math.round(cx + Math.cos(wa) * wd), wy = Math.round(cy + Math.sin(wa) * wd);
-          if (wx < 6 || wy < 6 || wx >= W - 6 || wy >= H - 6) continue;
-          const wi = IDX(wx, wy);
-          if (terrain[wi] === 1 || terrain[wi] === 4 || ore[wi] !== 0) continue;
-          if (dist(wx, wy, S.x, S.y) < 58) continue;
-          if (wells.some(o => dist(o.x, o.y, wx, wy) < 2.05)) continue;
-          wells.push({ x: wx, y: wy });
-          break;
+  {
+    const cfg = GR.oil;
+    const fieldCount = cfg.enabled ? Math.max(0, Math.round(2 * cfg.freq)) : 0;
+    const oilSize = clamp(cfg.size, 0.6, 1.6);
+    const wellSpread = 5.8 * clamp(cfg.size, 0.75, 1.5);
+    for (let f = 0; f < fieldCount; f++) {
+      let placed = false;
+      for (let tries = 0; tries < 900 && !placed; tries++) {
+        const ang = layoutRng() * TAU;
+        const rad = f === 0 ? 62 + Math.sqrt(layoutRng()) * 58 : 116 + Math.sqrt(layoutRng()) * 112;
+        const cx = Math.round(S.x + Math.cos(ang) * rad), cy = Math.round(S.y + Math.sin(ang) * rad);
+        if (cx < 14 || cy < 14 || cx >= W - 14 || cy >= H - 14) continue;
+        if (!isLandish(cx, cy, 5.0 * oilSize, 0.8)) continue;
+        if (outerSites.some(p => dist(p.x, p.y, cx, cy) < p.r + 7)) continue;
+        const wells = [];
+        const want = Math.max(3, Math.round((6 + Math.floor(layoutRng() * 4)) * clamp(oilSize, 0.7, 1.4)));
+        for (let w = 0; w < want; w++) {
+          for (let wt = 0; wt < 60; wt++) {
+            const wa = layoutRng() * TAU, wd = Math.sqrt(layoutRng()) * wellSpread;
+            const wx = Math.round(cx + Math.cos(wa) * wd), wy = Math.round(cy + Math.sin(wa) * wd);
+            if (wx < 6 || wy < 6 || wx >= W - 6 || wy >= H - 6) continue;
+            const wi = IDX(wx, wy);
+            if (terrain[wi] === 1 || terrain[wi] === 4 || ore[wi] !== 0) continue;
+            if (dist(wx, wy, S.x, S.y) < 58) continue;
+            if (wells.some(o => dist(o.x, o.y, wx, wy) < 2.05)) continue;
+            wells.push({ x: wx, y: wy });
+            break;
+          }
         }
+        if (wells.length < Math.min(4, want)) continue;
+        for (const wd of wells) {
+          const wi = IDX(wd.x, wd.y);
+          ore[wi] = 6; oreAmt[wi] = 1e9;
+          outerSites.push({ x: wd.x + 0.5, y: wd.y + 0.5, r: 2.6, kind: 6 });
+        }
+        outerSites.push({ x: cx + 0.5, y: cy + 0.5, r: 8, kind: 6 });
+        placed = true;
       }
-      if (wells.length < 4) continue;
-      for (const wd of wells) {
-        const wi = IDX(wd.x, wd.y);
-        ore[wi] = 6; oreAmt[wi] = 1e9;
-        outerSites.push({ x: wd.x + 0.5, y: wd.y + 0.5, r: 2.6, kind: 6 });
-      }
-      outerSites.push({ x: cx + 0.5, y: cy + 0.5, r: 8, kind: 6 });
-      placed = true;
     }
   }
 
   // 悬崖：按原版默认 100% 悬崖频率/规模折算，生成更长的蜿蜒岩脊（单条 22–60 格、连续性强、少碎点）
   // 原版起始区 100% 时内部不生成悬崖，这里以出生点 38 格（死亡世界 75% 时为 28.5 格）作为安全半径
-  const cliffRatio = preset.cliff ?? 0.020;
-  const startingArea = preset.startingArea ?? 1;
+  const cliffRatio = GL.cliff ? (preset.cliff ?? 0.020) * GL.cliffDensity : 0;
+  const startingArea = effectiveStartingArea;
   const cliffSafe = 38 * startingArea;
   let landTiles = 0;
   for (let i = 0; i < W * H; i++) if (terrain[i] !== 1) landTiles++;
@@ -780,8 +847,8 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
 
   // 虫巢：原版 2.0 敌方基地——远离起始区随机分布在外围陆地，避开矿脉、树木与油田；默认 6 处、死亡世界 12 处
   // 每处血量按 biter-spawner 原版 350（死亡世界规模 200% 折算为 700）
-  const nestCount = noEnemies ? 0 : Math.min(preset.nestCount ?? 6, 24);
-  const nestHp = Math.round(350 * (preset.nestHpMult ?? 1));
+  const nestCount = noEnemies ? 0 : Math.min(Math.round((preset.nestCount ?? 6) * GE.freq), 24);
+  const nestHp = Math.round(350 * (preset.nestHpMult ?? 1) * GE.size);
   const nestSafe = Math.max(60, 44 * MAP_SCALE * startingArea);
   const nestMaxR = Math.min(W, H) / 2 - 34;
   const nestSpotOk = (tx, ty) => {
@@ -836,8 +903,10 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
       if (wPlaced) spawnWorm(state, wx + 0.5, wy + 0.5, wormTier);
     }
   }
-  // 遗址：分散在出生点 16–52 格的中近距离陆地上（半径随地图尺寸比例外扩），共 10 处，拆除后回收里面的物资
-  const ruinTypes = ['ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-lab', 'ruin-lab'];
+  // 遗址：分散在出生点 16–52 格的中近距离陆地上（半径随地图尺寸比例外扩），默认 10 处，可在高级设定里调整；拆除后回收里面的物资
+  const baseRuinTypes = ['ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-camp', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-workshop', 'ruin-lab', 'ruin-lab'];
+  const ruinCount = clamp(Math.round(gen.adv.ruins), 0, 30);
+  const ruinTypes = Array.from({ length: ruinCount }, (_, i) => baseRuinTypes[i % baseRuinTypes.length]);
   const ruinRng = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
   const ruinPositions = [];
   let ruinAttempts = 0;
@@ -860,7 +929,7 @@ export function createGame(seed = 20261219, name = '新的星核', presetId = 's
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = IDX(x, y);
     if (terrain[i] !== 1 || ore[i] !== 0) continue;
-    const inLake = Math.hypot(x + 0.5 - lakeCx, y + 0.5 - lakeCy) <= lakeR + 1.2;
+    const inLake = !!starterLake && Math.hypot(x + 0.5 - starterLake.cx, y + 0.5 - starterLake.cy) <= starterLake.r + 1.2;
     if (inLake) lakeWaterTiles.push({ x, y, i });
     if (hash2(x, y, seed + 811) < 0.028) {
       ore[i] = 8; oreAmt[i] = 5; anyFish = true;
@@ -3157,7 +3226,8 @@ function updatePumpjack(state, e, dt, events) {
     const extracted = state.oilExtracted[key] || 0;
     // 官方：每开采 300 原油，丰度下降 1%，最低不低于 20%；100% 丰度对应 10 原油/秒。
     const yieldPct = Math.max(0.2, initial - 0.01 * Math.floor(extracted / 300));
-    const rate = 10 * yieldPct * (e.sat ?? 1) * mods.speed;
+    const oilAmtMult = state.gen?.res?.oil?.amt ?? 1;
+    const rate = 10 * yieldPct * (e.sat ?? 1) * mods.speed * oilAmtMult;
     const room = fluidNetworkRoom(state, e, 'crude-oil');
     const baseAdd = Math.min(room, dt * rate);
     if (baseAdd > 0) {
@@ -6710,8 +6780,9 @@ function updateCombat(state, dt, events) {
   const presetCfg = MAP_PRESETS[state.preset] || MAP_PRESETS.standard;
   // 原版默认进化来源：时间 0.000004/秒、污染 0.0000009/单位（仅按产生量）、摧毁虫巢 0.002/座；
   // 总进化按 total/(1+total) 压缩，因此边际增量乘以 (1 - 当前进化度)²。
-  const evoTime = 0.000004 * (presetCfg.evoMult ?? 1);
-  const evoPoll = pollRate * 0.0000009 * (presetCfg.pollutionEvoMult ?? 1);
+  const genEnemy = state.gen?.enemy;
+  const evoTime = 0.000004 * (presetCfg.evoMult ?? 1) * (genEnemy?.evoTime ?? 1);
+  const evoPoll = pollRate * 0.0000009 * (presetCfg.pollutionEvoMult ?? 1) * (genEnemy?.evoPollution ?? 1);
   const evoDelta = dt * evoTime + dt * evoPoll;
   const evoLeft = 1 - (state.evolution || 0);
   state.evolution = clamp((state.evolution || 0) + evoDelta * evoLeft * evoLeft, 0, 1);
@@ -6742,6 +6813,8 @@ function updateCombat(state, dt, events) {
   // 原版有组织进攻：已编入进攻队的虫子在 1～10 分钟随机周期后出发
   state.attackTimer -= dt;
   if (state.attackTimer <= 0) {
+    if (genEnemy?.attacks === false) { state.attackTimer = 1e9; }
+    else {
     const alivePlayers = Object.values(state.players).filter(p => !p.dead && p.online !== false);
     const targetP = alivePlayers[0] || null;
     const mustered = (state.enemies || []).filter(en => en && en.hp > 0 && en.muster && !en.agg);
@@ -6754,8 +6827,9 @@ function updateCombat(state, dt, events) {
       events.push({ type: 'toast-all', text: `虫族从巢穴出动，${count} 只虫子正在逼近${spitterCount ? `（含 ${spitterCount} 只喷吐虫）` : ''}！` });
       events.push({ type: 'sfx', name: 'alert' });
     }
-    const iv = presetCfg.attackInterval ?? 1;
-    state.attackTimer = (60 + Math.random() * 540) * iv;
+    const iv = (presetCfg.attackInterval ?? 1) * (genEnemy?.attackInterval ?? 1);
+    state.attackTimer = genEnemy?.attacks === false ? 1e9 : (60 + Math.random() * 540) * iv;
+    }
   }
 
   }
@@ -6972,7 +7046,7 @@ function updateCombat(state, dt, events) {
     if (n.hp <= 0) {
       state.nests.splice(i, 1);
       const evoLeft = 1 - (state.evolution || 0);
-      state.evolution = clamp((state.evolution || 0) + 0.002 * evoLeft * evoLeft, 0, 1);
+      state.evolution = clamp((state.evolution || 0) + 0.002 * (state.gen?.enemy?.evoKill ?? 1) * evoLeft * evoLeft, 0, 1);
       events.push({ type: 'explosion', x: n.x + 0.5, y: n.y + 0.5, color: '#ff7a45', ttl: 0.7 });
       events.push({ type: 'toast-all', text: '一座虫巢被摧毁了！' });
     }
@@ -6991,6 +7065,7 @@ export function exportLightState(state) {
   const tasks = ensureTasks(state);
   return {
     version: state.version, seed: state.seed, preset: state.preset || 'standard', noEnemies: !!state.noEnemies, creative: !!state.creative, name: state.name, createdAt: state.createdAt, updatedAt: state.updatedAt,
+    ...(state.gen ? { gen: state.gen } : {}),
     time: state.time, dayTime: state.dayTime, w: state.w, h: state.h, spawn: state.spawn,
     entities: state.entities, nextId: state.nextId, players: state.players,
     research: state.research, unlockedRecipes: state.unlockedRecipes,
