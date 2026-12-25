@@ -10,6 +10,11 @@ let W = 0, H = 0, dpr = 1;
 const rnd = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const TAU = Math.PI * 2;
 
+// 场景按固定世界坐标绘制，与当前屏幕宽高无关；相机只在这个世界里取景。
+// 之前底图按屏幕 W×H 绘制，手机横屏高度只有 ~390，导致 y=452/520/726 的三条传送带全被裁掉，只剩悬浮的矿石。
+const WORLD_W = 1520, WORLD_H = 940;
+const BELT_SPAN = 118, BELT_ITEM_COUNT = 14;
+
 const BELTS = [
   { y: 452, dir: 1, speed: 0.16, items: ['iron', 'iron', 'copper', 'iron', 'coal', 'iron', 'copper', 'iron'] },
   { y: 520, dir: -1, speed: 0.13, items: ['copper', 'iron', 'iron', 'coal', 'copper', 'iron', 'iron', 'copper'] },
@@ -29,14 +34,15 @@ function resize() {
 let base = null;
 function buildBase() {
   base = document.createElement('canvas');
-  base.width = Math.max(1, Math.round(W * dpr)); base.height = Math.max(1, Math.round(H * dpr));
+  const bs = Math.min(2, Math.max(1.5, dpr));
+  base.width = Math.round(WORLD_W * bs); base.height = Math.round(WORLD_H * bs);
   const b = base.getContext('2d');
-  b.setTransform(dpr, 0, 0, dpr, 0, 0);
-  b.fillStyle = '#14181c'; b.fillRect(0, 0, W, H);
+  b.setTransform(bs, 0, 0, bs, 0, 0);
+  b.fillStyle = '#14181c'; b.fillRect(0, 0, WORLD_W, WORLD_H);
   // 大块钢板
   const tile = 96;
-  for (let gy = 0; gy * tile < H + tile; gy++) {
-    for (let gx = 0; gx * tile < W + tile; gx++) {
+  for (let gy = 0; gy * tile < WORLD_H + tile; gy++) {
+    for (let gx = 0; gx * tile < WORLD_W + tile; gx++) {
       const n = rnd(gx * 31.7 + gy * 17.3);
       b.fillStyle = n > 0.72 ? '#1a2025' : n > 0.36 ? '#171c21' : '#151a1e';
       b.fillRect(gx * tile + 1, gy * tile + 1, tile - 2, tile - 2);
@@ -49,31 +55,31 @@ function buildBase() {
       }
     }
   }
-  // 远处暗色工业结构块
+  // 远处暗色工业结构块（顶部管线区与最底部地面收边）
   b.fillStyle = 'rgba(8,10,12,.55)';
-  b.fillRect(0, 0, W, 120); b.fillRect(0, H - 190, W, 190);
+  b.fillRect(0, 0, WORLD_W, 120); b.fillRect(0, WORLD_H - 80, WORLD_W, 80);
   // 冷却管道
   for (let i = 0; i < 3; i++) {
     const py = 150 + i * 26 + 18;
-    b.fillStyle = '#232a30'; b.fillRect(0, py, W, 16);
-    b.fillStyle = '#2d363d'; b.fillRect(0, py + 2, W, 4);
-    b.fillStyle = 'rgba(0,0,0,.5)'; b.fillRect(0, py + 13, W, 4);
-    for (let x = 40; x < W; x += 170) { b.fillStyle = '#3a444c'; b.fillRect(x, py - 3, 12, 22); b.fillStyle = 'rgba(0,0,0,.4)'; b.fillRect(x + 9, py - 3, 3, 22); }
+    b.fillStyle = '#232a30'; b.fillRect(0, py, WORLD_W, 16);
+    b.fillStyle = '#2d363d'; b.fillRect(0, py + 2, WORLD_W, 4);
+    b.fillStyle = 'rgba(0,0,0,.5)'; b.fillRect(0, py + 13, WORLD_W, 4);
+    for (let x = 40; x < WORLD_W; x += 170) { b.fillStyle = '#3a444c'; b.fillRect(x, py - 3, 12, 22); b.fillStyle = 'rgba(0,0,0,.4)'; b.fillRect(x + 9, py - 3, 3, 22); }
   }
   // 传送带底座
   for (const belt of BELTS) {
     const bh = 46;
-    b.fillStyle = 'rgba(0,0,0,.5)'; b.fillRect(0, belt.y + bh - 8, W, 14);
-    b.fillStyle = '#1f252a'; b.fillRect(0, belt.y - 8, W, bh + 12);
-    b.fillStyle = '#30383f'; b.fillRect(0, belt.y - 6, W, 6);
-    b.fillStyle = '#3a4249'; b.fillRect(0, belt.y + bh + 1, W, 5);
-    b.fillStyle = '#0f1215'; b.fillRect(0, belt.y + 1, W, bh - 2);
-    for (let x = 0; x < W + 36; x += 36) {
+    b.fillStyle = 'rgba(0,0,0,.5)'; b.fillRect(0, belt.y + bh - 8, WORLD_W, 14);
+    b.fillStyle = '#1f252a'; b.fillRect(0, belt.y - 8, WORLD_W, bh + 12);
+    b.fillStyle = '#30383f'; b.fillRect(0, belt.y - 6, WORLD_W, 6);
+    b.fillStyle = '#3a4249'; b.fillRect(0, belt.y + bh + 1, WORLD_W, 5);
+    b.fillStyle = '#0f1215'; b.fillRect(0, belt.y + 1, WORLD_W, bh - 2);
+    for (let x = 0; x < WORLD_W + 36; x += 36) {
       b.fillStyle = 'rgba(255,255,255,.045)'; b.fillRect(x, belt.y + 3, 2, bh - 6);
       b.fillStyle = 'rgba(0,0,0,.55)'; b.fillRect(x + 2, belt.y + 3, 3, bh - 6);
     }
     // 两侧黄黑警示条（纯色块）
-    for (let x = 0; x < W + 28; x += 28) {
+    for (let x = 0; x < WORLD_W + 28; x += 28) {
       b.fillStyle = (Math.floor(x / 28) % 2 === 0) ? '#7a6326' : '#25292c';
       b.fillRect(x, belt.y - 12, 28, 4);
       b.fillStyle = (Math.floor(x / 28) % 2 === 0) ? '#25292c' : '#7a6326';
@@ -82,16 +88,16 @@ function buildBase() {
   }
   // 地面接缝
   b.strokeStyle = 'rgba(0,0,0,.38)'; b.lineWidth = 2;
-  for (let y = 190; y < H - 190; y += 150) { b.beginPath(); b.moveTo(0, y); b.lineTo(W, y); b.stroke(); }
+  for (let y = 190; y < WORLD_H - 80; y += 150) { b.beginPath(); b.moveTo(0, y); b.lineTo(WORLD_W, y); b.stroke(); }
 }
 
 function beltX(itemIndex, belt, t) {
-  const count = belt.items.length;
-  const span = 118;
-  let x = itemIndex * span + belt.dir * ((t * belt.speed * 38) % span);
-  if (belt.dir > 0 && x > W + 40) x -= count * span + 80;
-  if (belt.dir < 0) x = W - x;
-  return x;
+  const period = BELT_ITEM_COUNT * BELT_SPAN;
+  const travel = (t * belt.speed * 38) % BELT_SPAN;
+  let raw = itemIndex * BELT_SPAN + travel;
+  if (belt.dir < 0) raw = -raw;
+  let x = raw % period; if (x < 0) x += period;
+  return x - BELT_SPAN;
 }
 
 function drawItem(c, x, y, kind) {
@@ -196,15 +202,15 @@ function draw(t) {
   ctx.save();
   ctx.scale(dpr, dpr);
   ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(panX - 760, panY - 510);
-  if (base) ctx.drawImage(base, 0, 0, W, H);
-  // 传送带上的矿石
+  if (base) ctx.drawImage(base, 0, 0, WORLD_W, WORLD_H);
+  // 传送带上的矿石（按世界宽度铺满三条传送带）
   for (const belt of BELTS) {
-    belt.items.forEach((kind, idx) => {
-      let x = beltX(idx, belt, t);
-      if (belt.dir > 0 && x > W + 30) x -= belt.items.length * 118 + 60;
-      if (belt.dir < 0 && x < -30) x += belt.items.length * 118 + 60;
+    for (let idx = 0; idx < BELT_ITEM_COUNT; idx++) {
+      const kind = belt.items[idx % belt.items.length];
+      const x = beltX(idx, belt, t);
+      if (x > WORLD_W + 20 || x < -40) continue;
       drawItem(ctx, x, belt.y + 22, kind);
-    });
+    }
   }
   // 熔炉阵列
   for (let i = 0; i < 4; i++) drawFurnace(ctx, 420 + i * 132, 330, t, i);

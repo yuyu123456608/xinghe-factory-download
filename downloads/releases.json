@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix80",
+  "current": "20261225-fix81",
   "releases": [
+    {
+      "version": "20261225-fix81",
+      "releasedAt": "2026-12-25",
+      "note": "修复主菜单背景传送带缺失：底图改为固定世界尺寸绘制（此前按手机屏幕高度裁切，导致三条传送带底座全部丢失、只剩悬浮矿石），现在手机横屏与桌面端都能看到完整的三条传送带和黄黑警示条，矿石铺满整条传送带；保留 fix80 的地图类型下拉（常规/湖泊/岛屿）、640×640 高清预览与按钮/捏合/滚轮/双击放大平移、多人入口只保留右侧面板、红色三角警示图标居中。",
+      "apkName": "XingheFactory-Android-5d57047a.apk",
+      "bytes": 464781,
+      "sha256": "5d57047a3fbdd7e5757f50c0ab77daebc9b430bfa34fa332bc6bafa08a5249ff",
+      "recordedAt": "2026-12-25T10:04:10.343Z",
+      "rollbackTo": "20261225-fix80"
+    },
     {
       "version": "20261225-fix80",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 427769,
       "sha256": "e13884780af10aede8aa91a8f36e06ad2fd40de6e6c73a398747d7bee471eff1",
       "recordedAt": "2026-12-24T18:47:22.840Z",
-      "rollbackTo": "20261224-fix72"
+      "rollbackTo": "20261224-fix72",
+      "pruned": true
     },
     {
       "version": "20261224-fix72",
