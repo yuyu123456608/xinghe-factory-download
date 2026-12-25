@@ -1,6 +1,16 @@
 {
-  "current": "20261225-fix76",
+  "current": "20261225-fix77",
   "releases": [
+    {
+      "version": "20261225-fix77",
+      "releasedAt": "2026-12-25",
+      "note": "修复电脑端网页滚轮缩远后显著卡顿：地形/静态建筑分块缓存容量改为随当前视野自适应并保留缓冲，不再逐帧淘汰重建仍在屏幕内的分块；超大屏/移动端缩远时自动切换半分辨率分块 LOD 控制显存。",
+      "apkName": "XingheFactory-Android-46fcae2d.apk",
+      "bytes": 444153,
+      "sha256": "46fcae2da1860de267f85ccd61c519f7ddeded626ade907cf716d00ab468ca29",
+      "recordedAt": "2026-12-25T04:05:11.171Z",
+      "rollbackTo": "20261225-fix76"
+    },
     {
       "version": "20261225-fix76",
       "releasedAt": "2026-12-25",
@@ -79,7 +89,8 @@
       "bytes": 419577,
       "sha256": "98f3c23c4e257a243b892b0af27e5280365110e8bfb6bf21ef3cf4bc94f89092",
       "recordedAt": "2026-12-24T16:01:53.321Z",
-      "rollbackTo": "20261224-fix68"
+      "rollbackTo": "20261224-fix68",
+      "pruned": true
     },
     {
       "version": "20261224-fix68",

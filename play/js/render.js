@@ -280,6 +280,13 @@ export class Renderer {
     this.staticChunks = new Map();
     this._staticChunkLists = new Map();
     this._staticSigs = new Map();
+    // 缩远 LOD：视野拉大后分块数量成倍增加，远缩放档位改用半分辨率分块，控制显存与构建开销；
+    // 带迟滞避免滚轮在阈值附近来回抖动时反复重建分块
+    this._zoomLodScale = 1;
+    this._frameChunkNeed = 0;
+    this._frameStaticNeed = 0;
+    this._chunkBuildCount = 0;
+    this._staticBuildCount = 0;
     // 手机/平板 WebView 显存较紧：限制主画布像素比与地形分块缓存数量，避免长时间游玩后闪退
     this.isMobile = (typeof window !== 'undefined') && (
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
@@ -356,13 +363,22 @@ export class Renderer {
       this._vignette = null; this._vignetteKey = '';
     }
   }
+  // 缩远后可见分块数可能远超固定上限：缓存容量至少覆盖当前视野全部分块 + 一圈缓冲，避免每帧淘汰仍在视野内的分块
   maxChunks() {
-    if (this.lowQuality) return this.isMobile ? 8 : 16;
-    return this.isMobile ? 12 : 24;
+    const base = this.lowQuality ? (this.isMobile ? 8 : 16) : (this.isMobile ? 12 : 24);
+    const extra = this.isMobile ? 6 : 8;
+    return Math.max(base, Math.min(256, (this._frameChunkNeed || 0) + extra));
+  }
+  // 缩远档位（zoom < 0.68 进入，> 0.84 退出）分块降为半分辨率；移动端或可见分块过多的桌面大屏才启用，普通 1080p 桌面保持全分辨率避免切档重建
+  _updateZoomLod(z) {
+    if (!Number.isFinite(z)) return;
+    const wantLow = this.isMobile || (this._frameChunkNeed || 0) > 56;
+    if (this._zoomLodScale >= 1 && wantLow && z < 0.68) this._zoomLodScale = 0.5;
+    else if (this._zoomLodScale < 1 && z > 0.84) this._zoomLodScale = 1;
   }
   chunkScale() {
-    if (this.lowQuality) return this.isMobile ? 0.55 : 0.7;
-    return this.isMobile ? 0.75 : 1;
+    const base = this.lowQuality ? (this.isMobile ? 0.55 : 0.7) : (this.isMobile ? 0.75 : 1);
+    return Math.min(base, this._zoomLodScale || 1);
   }
   dropChunk(key) {
     const c = this.mapChunks.get(key);
@@ -404,8 +420,9 @@ export class Renderer {
     this.staticChunks.delete(key);
   }
   maxStaticChunks() {
-    if (this.lowQuality) return this.isMobile ? 4 : 8;
-    return this.isMobile ? 8 : 16;
+    const base = this.lowQuality ? (this.isMobile ? 4 : 8) : (this.isMobile ? 8 : 16);
+    const extra = this.isMobile ? 6 : 8;
+    return Math.max(base, Math.min(256, (this._frameStaticNeed || 0) + extra));
   }
   _isStaticChunkEntity(e) {
     if (!e || e.ghost) return false;
@@ -446,17 +463,21 @@ export class Renderer {
     const key = cx + ',' + cy;
     const list = this._staticChunkLists.get(key);
     if (!list || !list.length) return null;
+    const scale = this.chunkScale();
     let c = this.staticChunks.get(key);
+    if (c && Math.abs((c._chunkScale || 1) - scale) > 0.001) { this.dropStaticChunk(key); c = null; }
     if (c) { this.staticChunks.delete(key); this.staticChunks.set(key, c); return c; }
-    const size = CHUNK_TILES * STATIC_CHUNK_PX;
+    const size = Math.max(1, Math.round(CHUNK_TILES * STATIC_CHUNK_PX * scale));
     c = document.createElement('canvas');
     c.width = size; c.height = size;
+    c._chunkScale = scale;
     const sctx = c.getContext('2d');
-    sctx.scale(STATIC_CHUNK_PX, STATIC_CHUNK_PX);
+    sctx.scale(STATIC_CHUNK_PX * scale, STATIC_CHUNK_PX * scale);
     sctx.translate(-cx * CHUNK_TILES, -cy * CHUNK_TILES);
     const o = { g: this.game, st: this.game.state, now: 0, dt: 0, snapAge: 0, lowQuality: true, visible: () => true };
     for (const e of list) this.drawEntity(sctx, e, o);
     this.staticChunks.set(key, c);
+    this._staticBuildCount++;
     while (this.staticChunks.size > this.maxStaticChunks()) {
       const oldest = this.staticChunks.keys().next().value;
       this.dropStaticChunk(oldest);
@@ -482,6 +503,7 @@ export class Renderer {
       for (let x = x0; x < Math.min(W, x0 + CHUNK_TILES); x++) this.drawMapTile(ctx, x, y);
     }
     this.mapChunks.set(key, c);
+    this._chunkBuildCount++;
     while (this.mapChunks.size > this.maxChunks()) {
       const oldest = this.mapChunks.keys().next().value;
       this.dropChunk(oldest);
@@ -728,12 +750,15 @@ export class Renderer {
     ctx.translate(-g.camera.x, -g.camera.y);
 
     // 地图（只绘制可见范围内的分块）
+    const halfW0 = Wpx / 2 / (TILE * g.zoom), halfH0 = Hpx / 2 / (TILE * g.zoom);
+    const cx0 = Math.max(0, Math.floor((g.camera.x - halfW0) / CHUNK_TILES));
+    const cx1 = Math.min(Math.ceil(W / CHUNK_TILES) - 1, Math.floor((g.camera.x + halfW0) / CHUNK_TILES));
+    const cy0 = Math.max(0, Math.floor((g.camera.y - halfH0) / CHUNK_TILES));
+    const cy1 = Math.min(Math.ceil(H / CHUNK_TILES) - 1, Math.floor((g.camera.y + halfH0) / CHUNK_TILES));
+    this._frameChunkNeed = Math.max(0, (cx1 - cx0 + 1) * (cy1 - cy0 + 1));
+    this._frameStaticNeed = this._frameChunkNeed;
+    this._updateZoomLod(g.zoom);
     if (this.mapBuilt) {
-      const halfW0 = Wpx / 2 / (TILE * g.zoom), halfH0 = Hpx / 2 / (TILE * g.zoom);
-      const cx0 = Math.max(0, Math.floor((g.camera.x - halfW0) / CHUNK_TILES));
-      const cx1 = Math.min(Math.ceil(W / CHUNK_TILES) - 1, Math.floor((g.camera.x + halfW0) / CHUNK_TILES));
-      const cy0 = Math.max(0, Math.floor((g.camera.y - halfH0) / CHUNK_TILES));
-      const cy1 = Math.min(Math.ceil(H / CHUNK_TILES) - 1, Math.floor((g.camera.y + halfH0) / CHUNK_TILES));
       for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
         const chunk = this.getChunk(cx, cy);
         const tx = cx * CHUNK_TILES, ty = cy * CHUNK_TILES;
@@ -787,7 +812,8 @@ export class Renderer {
         if (!sc) continue;
         const tx = cx * CHUNK_TILES, ty = cy * CHUNK_TILES;
         const tw = Math.min(CHUNK_TILES, W - tx), th = Math.min(CHUNK_TILES, H - ty);
-        ctx.drawImage(sc, 0, 0, tw * STATIC_CHUNK_PX, th * STATIC_CHUNK_PX, tx, ty, tw, th);
+        const scs = sc._chunkScale || 1;
+        ctx.drawImage(sc, 0, 0, tw * STATIC_CHUNK_PX * scs, th * STATIC_CHUNK_PX * scs, tx, ty, tw, th);
       }
     }
 

@@ -1,5 +1,5 @@
 {
-  "note": "修复存档码/蓝图码上传提示“Storage limit reached”：不再向已写满的 MantleDB 公共 namespace 写入，新码改用 TextDB.dev 主存储并在失败时自动切换 TextDB.online 备用存储；旧版 MantleDB 分享码仍可正常读取导入。",
+  "note": "修复电脑端网页滚轮缩远后显著卡顿：地形/静态建筑分块缓存容量改为随当前视野自适应并保留缓冲，不再逐帧淘汰重建仍在屏幕内的分块；超大屏/移动端缩远时自动切换半分辨率分块 LOD 控制显存。",
   "releasedAt": "2026-12-25",
-  "version": "20261225-fix76"
+  "version": "20261225-fix77"
 }
