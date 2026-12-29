@@ -906,7 +906,7 @@ function renderSaveList(saves) {
       </div>
       <div class="save-actions">
         <button class="btn sm primary" data-open-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>${multi ? '开房' : '继续游戏'}</button>
-        ${multi ? `<button class="btn sm" data-share-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>存档码</button>` : ''}
+        <button class="btn sm" data-share-save="${s.id}" ${legacy ? 'disabled title="旧版地图存档无法读取"' : ''}>存档码</button>
         <button class="btn sm" data-rename-save="${s.id}" data-save-name="${escapeHTML(s.name)}">重命名</button>
         <button class="btn sm" data-dup-save="${s.id}">复制</button>
         <button class="btn sm danger-ghost" data-delete-save="${s.id}">${G.pendingDeleteSave === s.id ? '确认删除' : '删除'}</button>
