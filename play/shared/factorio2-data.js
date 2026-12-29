@@ -14897,7 +14897,7 @@ export const F2_TECHS = {
   "oil-processing": {
     "id": "oil-processing",
     "name": "石油加工",
-    "desc": "触发条件：开采 资源。",
+    "desc": "触发条件：采出 1 份原油。",
     "cost": {},
     "unitCost": {},
     "time": 0,
@@ -14915,7 +14915,8 @@ export const F2_TECHS = {
     "trigger": {
       "type": "mine-entity",
       "count": 1,
-      "item": null
+      "item": "crude-oil",
+      "entity": "crude-oil"
     }
   },
   "advanced-oil-processing": {

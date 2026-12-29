@@ -4318,7 +4318,7 @@ function renderTechModal(body) {
 function triggerMetClient(t) {
   const st = G.state; const tr = t?.trigger; if (!tr) return false;
   if (tr.type === 'craft-item') return (st.craftCounts?.[tr.item] || 0) >= (tr.count || 1);
-  if (tr.type === 'mine-entity') return (st.minedEntities?.[tr.entity] || 0) >= (tr.count || 1);
+  if (tr.type === 'mine-entity') return ((st.minedEntities?.[tr.entity] || st.minedEntities?.[tr.item]) || 0) >= (tr.count || 1);
   if (tr.type === 'send-item-to-orbit') return (st.minedEntities?.['orbit:' + tr.item] || 0) >= (tr.count || 1);
   return false;
 }

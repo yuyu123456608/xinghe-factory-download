@@ -172,7 +172,7 @@ function triggerMet(state, tech) {
   const tr = tech?.trigger;
   if (!tr) return false;
   if (tr.type === 'craft-item') return (state.craftCounts?.[tr.item] || 0) >= (tr.count || 1);
-  if (tr.type === 'mine-entity') return (state.minedEntities?.[tr.entity] || 0) >= (tr.count || 1);
+  if (tr.type === 'mine-entity') return ((state.minedEntities?.[tr.entity] || state.minedEntities?.[tr.item]) || 0) >= (tr.count || 1);
   if (tr.type === 'send-item-to-orbit') return (state.minedEntities?.['orbit:' + tr.item] || 0) >= (tr.count || 1);
   return false;
 }
