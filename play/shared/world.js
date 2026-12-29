@@ -2502,10 +2502,25 @@ export function depositItem(state, target, item, n = 1, lane = undefined) {
   if (target.ghost) return 0;
   const def = BUILDINGS[target.type];
   if (!def) return 0;
-  if (def.chest || def.vehicle || target.type === 'train') {
-    const take = target.type === 'train'
-      ? Math.min(n, Math.max(0, 3000 - invTotal(target.inv)))
-      : Math.min(n, containerRoomFor(target, item));
+  if (target.type === 'train') {
+    // 机车只接收可燃燃料并直接加进燃料槽；货运/火炮车厢只收固体物品；液罐车厢只收流体
+    if (target.km === 'loco') {
+      if (fuelValue(item) <= 0) return 0;
+      const room = fuelRoom(target.train, item);
+      const take = Math.min(n, room);
+      if (take <= 0) return 0;
+      const put = addFuel(target.train, item, take);
+      if (put > 0) target.fuel = target.train.fuel;
+      return put;
+    }
+    if (target.km === 'fluid' ? !ITEMS[item]?.fluid : !!ITEMS[item]?.fluid) return 0;
+    const take = Math.min(n, Math.max(0, 3000 - invTotal(target.inv)));
+    if (take <= 0) return 0;
+    invAdd(target.inv, item, take);
+    return take;
+  }
+  if (def.chest || def.vehicle) {
+    const take = Math.min(n, containerRoomFor(target, item));
     if (take <= 0) return 0;
     invAdd(target.inv, item, take);
     return take;
@@ -2572,17 +2587,29 @@ function getTypeList(state, key, pred) {
 function getTrainList(state) {
   return getTypeList(state, 'train', e => e.type === 'train');
 }
+// 只有停稳的列车（站内装卸、静止车厢、无车站停靠或等信号/缺燃料/前方有车/铁轨中断）才允许机械臂装卸；
+// 正常行驶中的列车不会在路过站台时被机械臂抓走或塞入物品。
+function trainCarAccessible(e) {
+  if (!e) return false;
+  if (e.staticWagon) return true;
+  if (e.state === 'loading' || e.state === 'idle') return true;
+  if (e.state === 'moving' && e.blocked) return true;
+  return false;
+}
 function findTrainCarAt(state, x, y) {
   const list = getTrainList(state);
   if (!list.length) return null;
   for (let ti = 0; ti < list.length; ti++) {
     const e = list[ti];
-    if (!e.carPos) continue;
+    if (!e.carPos || !trainCarAccessible(e)) continue;
+    const cars = e.cars || [];
     for (let ci = 0; ci < e.carPos.length; ci++) {
       const cp = e.carPos[ci];
+      const car = cars[ci];
+      if (!car) continue;
       if (cp && Math.abs(cp.x - (x + 0.5)) <= 0.72 && Math.abs(cp.y - (y + 0.5)) <= 0.72) {
-        const car = e.cars[ci];
-        return { proxy: true, train: e, car, inv: car.inv, x, y, type: 'train', fuel: car.km === 'loco' ? e.fuel : 0, name: car.km === 'loco' ? '列车车头' : '货运车厢' };
+        const name = car.km === 'loco' ? '列车车头' : car.km === 'fluid' ? '液罐车厢' : car.km === 'artillery' ? '火炮车厢' : '货运车厢';
+        return { proxy: true, train: e, car, carIndex: ci, km: car.km, inv: car.inv, x, y, type: 'train', fuel: car.km === 'loco' ? e.fuel : 0, name };
       }
     }
   }
@@ -2614,6 +2641,16 @@ export function containerHasTakeable(target, filterItem = null) {
     for (const it in target.out) if (target.out[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.out[it] };
     return null;
   }
+  if (target.type === 'train' && target.km === 'loco') {
+    const tr = target.train;
+    if (tr && (tr.fuel || 0) > 0) {
+      const fi = tr.fuelItem || 'coal';
+      const cnt = Math.floor((tr.fuel || 0) / (fuelValue(fi) || 1) + 1e-9);
+      if (cnt > 0 && (!filterItem || fi === filterItem)) return { it: fi, n: cnt };
+    }
+    for (const it in target.inv) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
+    return null;
+  }
   if (def.chest || target.type === 'train') {
     for (const it in target.inv) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
     return null;
@@ -2639,6 +2676,24 @@ export function takeFromContainer(target, item, n) {
       remain -= take; got += take;
       if (it.n <= 0) target.items.splice(i, 1);
     }
+    return got;
+  }
+  if (target.type === 'train' && target.km === 'loco') {
+    const tr = target.train;
+    let remain = Math.max(0, Math.floor(Number(n) || 0));
+    let got = 0;
+    const fv = fuelValue(item);
+    if (tr && fv > 0 && (tr.fuel || 0) > 0 && (tr.fuelItem || 'coal') === item) {
+      const avail = Math.floor((tr.fuel || 0) / fv + 1e-9);
+      const take = Math.min(remain, avail);
+      if (take > 0) {
+        tr.fuel = Math.max(0, tr.fuel - take * fv);
+        if (tr.fuel <= 1e-6) { tr.fuel = 0; tr.fuelItem = null; }
+        target.fuel = tr.fuel;
+        remain -= take; got += take;
+      }
+    }
+    if (remain > 0 && target.inv) got += invRemove(target.inv, item, remain);
     return got;
   }
   // 生产机器成品存放在 out 里，箱子/实验室/炮塔存放在 inv 里
@@ -2681,10 +2736,12 @@ function destinationAcceptsItem(state, dst, item, lane = undefined) {
   }
   const def = BUILDINGS[dst.type];
   if (!def) return false;
-  if (def.chest || dst.type === 'train') {
-    if (dst.type === 'train') return invTotal(dst.inv || {}) < 3000;
-    return containerRoomFor(dst, item) > 0;
+  if (dst.type === 'train') {
+    if (dst.km === 'loco') return fuelValue(item) > 0 && fuelRoom(dst.train, item) > 0;
+    if (dst.km === 'fluid' ? !ITEMS[item]?.fluid : !!ITEMS[item]?.fluid) return false;
+    return invTotal(dst.inv || {}) < 3000;
   }
+  if (def.chest) return containerRoomFor(dst, item) > 0;
   if (def.turret) {
     if (item !== def.turret.ammo && item !== def.turret.ammo2) return false;
     return (dst.inv?.[item] || 0) < 200;
@@ -2725,6 +2782,15 @@ function sourceTakeableItems(src) {
   if (!def) return [];
   const list = [];
   if (def.machine || def.reactor || def.rocketSilo) { for (const it in src.out) if (src.out[it] > 0) list.push({ it, n: src.out[it] }); }
+  else if (src.type === 'train' && src.km === 'loco') {
+    const tr = src.train;
+    if (tr && (tr.fuel || 0) > 0) {
+      const fi = tr.fuelItem || 'coal';
+      const cnt = Math.floor((tr.fuel || 0) / (fuelValue(fi) || 1) + 1e-9);
+      if (cnt > 0) list.push({ it: fi, n: cnt });
+    }
+    for (const it in src.inv) if (src.inv[it] > 0) list.push({ it, n: src.inv[it] });
+  }
   else if (def.chest || src.type === 'train') { for (const it in src.inv) if (src.inv[it] > 0) list.push({ it, n: src.inv[it] }); }
   else if (def.turret) { for (const it of [def.turret.ammo2, def.turret.ammo]) if (src.inv?.[it] > 0) list.push({ it, n: src.inv[it] }); }
   return list;
@@ -5831,8 +5897,17 @@ function trainTailPoints(e) {
 function buildDepartureRoute(e, forwardRoute) {
   const fwd = forwardRoute.map(p => ({ x: p.x, y: p.y }));
   if (!fwd.length) return { route: [], dist: 0 };
+  if (fwd.length < 2) return { route: fwd, dist: 0 };
   const tail = trainTailPoints(e);
   if (!tail.length) return { route: fwd, dist: 0 };
+  // 只有当前车厢确实位于出发方向的后方时才能把旧车尾路线接在前面；
+  // 若列车在终点站掉头出发（车头在前、车厢在车头后方却正好位于新路线前方），
+  // 旧车尾路线会造成车厢重叠、倒着穿过车头，此时直接以当前车头为新路线起点，
+  // 让车厢按出发方向重新排在车头后方。
+  const fx = fwd[1].x - fwd[0].x, fy = fwd[1].y - fwd[0].y;
+  const head = e.carPos?.[0] || { x: fwd[0].x, y: fwd[0].y };
+  const c1 = e.carPos?.[1] || tail[tail.length - 1];
+  if (!c1 || (c1.x - head.x) * fx + (c1.y - head.y) * fy >= -1e-4) return { route: fwd, dist: 0 };
   const route = tail.concat(fwd);
   let d = 0;
   for (let i = 1; i <= tail.length; i++) d += Math.hypot(route[i].x - route[i - 1].x, route[i].y - route[i - 1].y);
@@ -5867,6 +5942,29 @@ function tryCoupleWagon(state, x, y, carType) {
   updateTrainCarPositions(state, best);
   return best;
 }
+// 每个火车站有一个固定的站台侧：朝向循环顺序中的上一个车站。
+// 列车正常从上一站方向驶来时车头停在站台铁轨格、车厢拖在站台侧；
+// 如果列车首次从反方向驶来，则让它越过站台再停，使车厢仍停在固定的站台侧，装卸位置不会因首次来向不同而错位。
+function stationPlatformSide(state, station) {
+  const stations = trainStations(state);
+  if (stations.length < 2) return null;
+  const idx = stations.findIndex(s => s.id === station.id);
+  if (idx < 0) return null;
+  const prev = stations[(idx - 1 + stations.length) % stations.length];
+  const myTiles = stationRailTiles(state, station);
+  const prevTiles = stationRailTiles(state, prev);
+  if (!myTiles.length || !prevTiles.length) return null;
+  let best = null, bestD = 1e9;
+  for (const mt of myTiles) for (const pt of prevTiles) {
+    const d = Math.hypot(mt.x - pt.x, mt.y - pt.y);
+    if (d < bestD) { bestD = d; best = { my: mt, prev: pt }; }
+  }
+  if (!best) return null;
+  let dx = best.prev.x - best.my.x, dy = best.prev.y - best.my.y;
+  if (Math.abs(dx) >= Math.abs(dy)) { dx = dx >= 0 ? 1 : -1; dy = 0; } else { dy = dy >= 0 ? 1 : -1; dx = 0; }
+  if (!dx && !dy) return null;
+  return { myTile: best.my, pdx: dx, pdy: dy };
+}
 function assignTrainToStation(state, e, station) {
   if (!station) return false;
   const targets = stationRailTiles(state, station);
@@ -5874,8 +5972,35 @@ function assignTrainToStation(state, e, station) {
   const head = e.carPos?.[0] || { x: (e.locoX ?? (e.x + 0.5)), y: (e.locoY ?? (e.y + 0.5)) };
   const start = nearestRailTile(state, head.x, head.y);
   if (!start) return false;
-  const forward = findRailRoute(state, start.x, start.y, targets);
+  let forward = findRailRoute(state, start.x, start.y, targets);
   if (!forward || !forward.length) return false;
+  // 站台侧对齐：若从反方向进站，则找一个越过站台的车头停靠格，让所有车厢仍落在固定站台侧
+  const side = stationPlatformSide(state, station);
+  if (side && forward.length >= 2) {
+    const end = forward[forward.length - 1];
+    const atMyTile = Math.abs(end.x - (side.myTile.x + 0.5)) < 1e-6 && Math.abs(end.y - (side.myTile.y + 0.5)) < 1e-6;
+    if (atMyTile) {
+      const prevPt = forward[forward.length - 2];
+      const cameDot = (end.x - prevPt.x) * side.pdx + (end.y - prevPt.y) * side.pdy;
+      if (cameDot > 1e-4) {
+        const n = e.cars?.length || 0;
+        if (n >= 2) {
+          let okPath = true;
+          for (let k = 1; k <= n; k++) if (!isRailAt(state, side.myTile.x + side.pdx * k, side.myTile.y + side.pdy * k)) { okPath = false; break; }
+          if (okPath) {
+            const ox = side.myTile.x + side.pdx * n, oy = side.myTile.y + side.pdy * n;
+            const overRoute = findRailRoute(state, start.x, start.y, [{ x: ox, y: oy }]);
+            if (overRoute && overRoute.length >= 2) {
+              const oe = overRoute[overRoute.length - 1], op = overRoute[overRoute.length - 2];
+              const overDot = (oe.x - op.x) * side.pdx + (oe.y - op.y) * side.pdy;
+              const passesStation = overRoute.some(pt => Math.abs(pt.x - (side.myTile.x + 0.5)) < 1e-6 && Math.abs(pt.y - (side.myTile.y + 0.5)) < 1e-6);
+              if (overDot > 1e-4 && passesStation) forward = overRoute;
+            }
+          }
+        }
+      }
+    }
+  }
   const built = buildDepartureRoute(e, forward);
   e.route = built.route; e.dist = built.dist; e.state = 'moving'; e.stationId = station.id; e.waitTimer = 0; e.blocked = null;
   updateTrainCarPositions(state, e);
@@ -6110,19 +6235,26 @@ function updateTrains(state, dt, events) {
           if ((e.fuel || 0) <= 0) {
             e.blocked = 'fuel';
             e.waitTimer = 1;
-          } else if (cargo >= minLoad) {
-            if (departTrain(state, e)) {
-              const before = e._arriveCargo ?? cargo;
-              if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
-              e.cargoStats.trips += 1;
-              e.cargoStats.loaded += Math.max(0, cargo - before);
-              e.cargoStats.unloaded += Math.max(0, before - cargo);
-              e.lastCargoDelta = cargo - before;
-              e._arriveCargo = cargo;
+          } else {
+            // 满载阈值只用于装货站：到站后货量比到站时少，说明这一站正在卸货，停靠时间结束就发车；
+            // 否则卸货站会因为货量低于阈值而永远不发车。
+            const arrivedCargo = Math.max(0, Number(e._arriveCargo ?? cargo) || 0);
+            const unloadingStop = cargo < arrivedCargo - 1e-6;
+            const mayDepart = minLoad <= 0 || cargo >= minLoad || unloadingStop;
+            if (mayDepart) {
+              if (departTrain(state, e)) {
+                const before = e._arriveCargo ?? cargo;
+                if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
+                e.cargoStats.trips += 1;
+                e.cargoStats.loaded += Math.max(0, cargo - before);
+                e.cargoStats.unloaded += Math.max(0, before - cargo);
+                e.lastCargoDelta = cargo - before;
+                e._arriveCargo = cargo;
+              }
+            } else if (!e._waitingCargoNotice) {
+              e._waitingCargoNotice = true;
+              events.push({ type: 'toast-all', text: `列车在「${state.entities[e.stationId]?.stationName || '车站'}」等待装货：当前 ${cargo} / 目标 ${minLoad}` });
             }
-          } else if (!e._waitingCargoNotice) {
-            e._waitingCargoNotice = true;
-            events.push({ type: 'toast-all', text: `列车在「${state.entities[e.stationId]?.stationName || '车站'}」等待装货：当前 ${cargo} / 目标 ${minLoad}` });
           }
         }
       }
