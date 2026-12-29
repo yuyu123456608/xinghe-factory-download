@@ -1953,8 +1953,8 @@ function canAcceptFromBelt(state, type, tx, ty, item, enterDir) {
   if (enterDir === undefined) return { next, forceLane: null };
   const d = ((Math.round(Number(enterDir) || 0) % 4) + 4) % 4;
   if (d === tdir) return { next, forceLane: null };
-  // 只有普通直行传送带可以从左右两侧并入：目标保持直行，物品并入靠来料一侧的轨道
-  if (next.type === 'belt' && normalizeBeltTurn(next.beltTurn) === 0) {
+  // 所有直行传送带（基础/高速/极速）都可以从左右两侧并入：目标保持直行，物品并入靠来料一侧的轨道
+  if (BUILDINGS[next.type]?.belt && normalizeBeltTurn(next.beltTurn) === 0) {
     if (d === (tdir + 1) % 4) return { next, forceLane: 0 };
     if (d === (tdir + 3) % 4) return { next, forceLane: 1 };
   }
