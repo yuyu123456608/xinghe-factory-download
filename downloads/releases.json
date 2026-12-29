@@ -1,6 +1,16 @@
 {
-  "current": "20261229-fix93",
+  "current": "20261229-fix94",
   "releases": [
+    {
+      "version": "20261229-fix94",
+      "releasedAt": "2026-12-29",
+      "note": "修复单人游戏大厅存档卡片缺少「存档码」按钮的问题：此前只有多人模式下存档卡片才显示存档码按钮，单人游戏只能看到底部导入框，无法导出存档码。现在单人和多人大厅的每张存档卡片都会显示「存档码」按钮，点击即可生成 16 位存档码；导入入口保持不变。",
+      "apkName": "XingheFactory-Android-f6ba40e8.apk",
+      "bytes": 489352,
+      "sha256": "f6ba40e854d9e1e645b57ff2408b625bf99f3d411b97eb1b34cad07db0557df9",
+      "recordedAt": "2026-12-29T14:21:05.000Z",
+      "rollbackTo": "20261229-fix93"
+    },
     {
       "version": "20261229-fix93",
       "releasedAt": "2026-12-29",
