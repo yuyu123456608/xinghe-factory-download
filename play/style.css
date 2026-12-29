@@ -329,7 +329,8 @@ body.touch-mode #rightDock { bottom: 132px; }
 .craft-row canvas { width: 32px; height: 32px; flex: 0 0 auto; }
 .craft-info { flex: 1; min-width: 0; }
 .craft-info strong { display: block; font-size: 12.5px; margin-bottom: 2px; }
-.craft-ing { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.craft-ing { font-size: 11px; color: var(--muted); white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; word-break: break-word; }
+.craft-ing > span { white-space: nowrap; }
 .craft-ing .lack { color: #ff8c7c; }
 .craft-btns { display: flex; gap: 4px; }
 .queue-box { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
