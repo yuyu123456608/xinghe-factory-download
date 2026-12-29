@@ -15,6 +15,8 @@ const LANE_SPACING = SPACING * 2; // 双轨：每条轨道每格 4 件，整格 
 const TRAIN_CAR_SPACING = 0.95;
 const TRAIN_SPEED = 3.0;
 const TRAIN_CAR_ITEM = { loco: 'locomotive', cargo: 'cargo-wagon', fluid: 'fluid-wagon', artillery: 'artillery-wagon' };
+export const FLUID_WAGON_CAP = 25000;
+const FLUID_WAGON_RATE = 1200; // 液罐车厢与相邻流体网络直连装卸速度（流体/秒）
 const IDX = (x, y) => y * W + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -1682,7 +1684,10 @@ export function initEntityState(state, e, opts = {}) {
     e.cmp = e.cmp || '>'; e.outValue = e.outValue ?? 1;
   }
   if (def.lamp) { e.lit = false; e.label = e.label || ''; }
-  if (def.railStop) { e.stationName = e.stationName || ('车站 ' + id); }
+  if (def.railStop) {
+    e.stationName = e.stationName || ('车站 ' + id);
+    if (!['off', 'load', 'unload'].includes(e.fluidMode)) e.fluidMode = 'off';
+  }
   if (def.train) {
     e.cars = e.cars || [
       { km: 'loco', inv: {} }, { km: 'cargo', inv: {} }, { km: 'cargo', inv: {} }
@@ -2513,7 +2518,20 @@ export function depositItem(state, target, item, n = 1, lane = undefined) {
       if (put > 0) target.fuel = target.train.fuel;
       return put;
     }
-    if (target.km === 'fluid' ? !ITEMS[item]?.fluid : !!ITEMS[item]?.fluid) return 0;
+    const isFluid = !!ITEMS[item]?.fluid;
+    if (target.km === 'fluid') {
+      if (!isFluid || !target.car) return 0;
+      const car = target.car;
+      car.fluids = car.fluids || {};
+      const curType = Object.keys(car.fluids).find(k => (car.fluids[k] || 0) > 1e-6);
+      if (curType && curType !== item) return 0; // 液罐车厢一次只能装一种流体
+      const used = trainCarFluidTotal(car);
+      const take = Math.min(n, Math.max(0, FLUID_WAGON_CAP - used));
+      if (take <= 0) return 0;
+      car.fluids[item] = (car.fluids[item] || 0) + take;
+      return take;
+    }
+    if (isFluid) return 0;
     const take = Math.min(n, Math.max(0, 3000 - invTotal(target.inv)));
     if (take <= 0) return 0;
     invAdd(target.inv, item, take);
@@ -2651,6 +2669,15 @@ export function containerHasTakeable(target, filterItem = null) {
     for (const it in target.inv) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
     return null;
   }
+  if (target.type === 'train' && target.km === 'fluid' && target.car) {
+    const fs = target.car.fluids || {};
+    for (const it in fs) {
+      const cnt = Math.floor((fs[it] || 0) + 1e-9);
+      if (cnt > 0 && (!filterItem || it === filterItem)) return { it, n: cnt };
+    }
+    for (const it in target.inv) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
+    return null;
+  }
   if (def.chest || target.type === 'train') {
     for (const it in target.inv) if (target.inv[it] > 0 && (!filterItem || it === filterItem)) return { it, n: target.inv[it] };
     return null;
@@ -2690,6 +2717,22 @@ export function takeFromContainer(target, item, n) {
         tr.fuel = Math.max(0, tr.fuel - take * fv);
         if (tr.fuel <= 1e-6) { tr.fuel = 0; tr.fuelItem = null; }
         target.fuel = tr.fuel;
+        remain -= take; got += take;
+      }
+    }
+    if (remain > 0 && target.inv) got += invRemove(target.inv, item, remain);
+    return got;
+  }
+  if (target.type === 'train' && target.km === 'fluid' && target.car) {
+    const car = target.car;
+    car.fluids = car.fluids || {};
+    let remain = Math.max(0, Math.floor(Number(n) || 0));
+    let got = 0;
+    if (ITEMS[item]?.fluid && (car.fluids[item] || 0) >= 1) {
+      const take = Math.min(remain, Math.floor(car.fluids[item] + 1e-9));
+      if (take > 0) {
+        car.fluids[item] -= take;
+        if (car.fluids[item] <= 1e-9) delete car.fluids[item];
         remain -= take; got += take;
       }
     }
@@ -2738,7 +2781,14 @@ function destinationAcceptsItem(state, dst, item, lane = undefined) {
   if (!def) return false;
   if (dst.type === 'train') {
     if (dst.km === 'loco') return fuelValue(item) > 0 && fuelRoom(dst.train, item) > 0;
-    if (dst.km === 'fluid' ? !ITEMS[item]?.fluid : !!ITEMS[item]?.fluid) return false;
+    if (dst.km === 'fluid') {
+      if (!ITEMS[item]?.fluid || !dst.car) return false;
+      const car = dst.car;
+      const curType = Object.keys(car.fluids || {}).find(k => (car.fluids[k] || 0) > 1e-6);
+      if (curType && curType !== item) return false;
+      return trainCarFluidTotal(car) < FLUID_WAGON_CAP - 1e-6;
+    }
+    if (ITEMS[item]?.fluid) return false;
     return invTotal(dst.inv || {}) < 3000;
   }
   if (def.chest) return containerRoomFor(dst, item) > 0;
@@ -2789,6 +2839,11 @@ function sourceTakeableItems(src) {
       const cnt = Math.floor((tr.fuel || 0) / (fuelValue(fi) || 1) + 1e-9);
       if (cnt > 0) list.push({ it: fi, n: cnt });
     }
+    for (const it in src.inv) if (src.inv[it] > 0) list.push({ it, n: src.inv[it] });
+  }
+  else if (src.type === 'train' && src.km === 'fluid' && src.car) {
+    const fs = src.car.fluids || {};
+    for (const it in fs) { const cnt = Math.floor((fs[it] || 0) + 1e-9); if (cnt > 0) list.push({ it, n: cnt }); }
     for (const it in src.inv) if (src.inv[it] > 0) list.push({ it, n: src.inv[it] });
   }
   else if (def.chest || src.type === 'train') { for (const it in src.inv) if (src.inv[it] > 0) list.push({ it, n: src.inv[it] }); }
@@ -3781,19 +3836,23 @@ export function canPlaceType(state, type, x, y, dir, opts = {}) {
     }
     if (!adjWater) return { ok: false, why: '抽水机必须紧邻湖水' };
   }
+  const railTileOk = (tx, ty) => {
+    if (opts.railTileSet && opts.railTileSet.has(ty * W + tx)) return true;
+    const n = entityAt(state, tx, ty);
+    return !!(n && n.type === 'rail' && (!n.ghost || opts.ghostRailOk));
+  };
   if (def.railStop) {
     const probe = { type, x, y };
     let adjRail = false;
     for (const t of entityAdjacentTiles(probe)) {
       if (!inMap(t.x, t.y)) continue;
-      const n = entityAt(state, t.x, t.y);
-      if (n && n.type === 'rail') { adjRail = true; break; }
+      if (railTileOk(t.x, t.y)) { adjRail = true; break; }
     }
     if (!adjRail) return { ok: false, why: '火车站必须紧邻铁轨' };
   }
   if (def.railSignal) {
     let adjRail = false;
-    for (const d of DIRS) if (isRailAt(state, x + d.dx, y + d.dy)) { adjRail = true; break; }
+    for (const d of DIRS) if (inMap(x + d.dx, y + d.dy) && railTileOk(x + d.dx, y + d.dy)) { adjRail = true; break; }
     if (!adjRail) return { ok: false, why: '铁路信号灯必须紧邻铁轨' };
   }
   return { ok: true };
@@ -4647,7 +4706,7 @@ export function applyAction(state, playerId, a, events) {
       let minX = x1, minY = y1, maxX = x2, maxY = y2;
       for (const id in state.entities) {
         const e = state.entities[id];
-        if (e.ghost || ['train', 'rail'].includes(e.type)) continue;
+        if (e.ghost || e.type === 'train') continue; // 列车不进蓝图；铁轨/车站/信号灯可保存
         const f = footprintOf(e);
         // 与框选范围有任意占格相交即纳入蓝图（多格建筑不会被框选边缘裁掉）
         if (e.x > x2 || e.y > y2 || e.x + f.w - 1 < x1 || e.y + f.h - 1 < y1) continue;
@@ -4661,8 +4720,18 @@ export function applyAction(state, playerId, a, events) {
         if (BUILDINGS[e.type].belt) copy.beltTurn = normalizeBeltTurn(e.beltTurn);
         if (BUILDINGS[e.type].splitter && Number.isInteger(Number(e.splitterOutputs)) && Number(e.splitterOutputs) >= 1 && Number(e.splitterOutputs) <= 7) copy.splitterOutputs = Number(e.splitterOutputs);
         if (BUILDINGS[e.type].machine && e.recipe) copy.recipe = e.recipe;
-        if (BUILDINGS[e.type].railStop) copy.stationName = e.stationName;
+        if (BUILDINGS[e.type].railStop) {
+          copy.stationName = e.stationName;
+          copy.fluidMode = ['off', 'load', 'unload'].includes(e.fluidMode) ? e.fluidMode : 'off';
+        }
         if (BUILDINGS[e.type].circuitOut) Object.assign(copy, { signal: e.signal, value: e.value, aSignal: e.aSignal, op: e.op, bConst: e.bConst, outSignal: e.outSignal, cmp: e.cmp, outValue: e.outValue });
+        if (['auto-switch', 'stock', 'indicator'].includes(e.circuitPreset)) {
+          copy.circuitPreset = e.circuitPreset;
+          if (typeof e.presetItem === 'string' && ITEMS[e.presetItem]) copy.presetItem = e.presetItem;
+          if (e.presetMode === 'above' || e.presetMode === 'below') copy.presetMode = e.presetMode;
+          if (Number.isFinite(Number(e.presetValue))) copy.presetValue = Number(e.presetValue);
+          if (Number.isFinite(Number(e.presetPeriod))) copy.presetPeriod = Number(e.presetPeriod);
+        }
         if (BUILDINGS[e.type].inserter) Object.assign(copy, { condSignal: e.condSignal, condOp: e.condOp, condValue: e.condValue });
         if (BUILDINGS[e.type].logistic === 'requester') copy.requests = { ...e.requests };
         ents.push(copy);
@@ -4685,14 +4754,17 @@ export function applyAction(state, playerId, a, events) {
       }
       const clean = [];
       for (const be of ents.slice(0, 1600)) {
-        if (!be || !BUILDINGS[be.type] || ['train', 'rail'].includes(be.type)) continue;
+        if (!be || !BUILDINGS[be.type] || be.type === 'train') continue; // 允许铁轨/车站/信号灯导入
         const dx = Math.floor(Number(be.dx)), dy = Math.floor(Number(be.dy));
         if (!(dx >= 0 && dy >= 0 && dx < w && dy < h)) continue;
         const copy = { type: be.type, dx, dy, dir: ((Math.round(Number(be.dir) || 0) % 4) + 4) % 4 };
         if (BUILDINGS[be.type].belt) copy.beltTurn = normalizeBeltTurn(be.beltTurn);
         if (BUILDINGS[be.type].splitter && Number.isInteger(Number(be.splitterOutputs)) && Number(be.splitterOutputs) >= 1 && Number(be.splitterOutputs) <= 7) copy.splitterOutputs = Number(be.splitterOutputs);
         if (BUILDINGS[be.type].machine && be.recipe && RECIPES[be.recipe]) copy.recipe = be.recipe;
-        if (BUILDINGS[be.type].railStop) copy.stationName = String(be.stationName || '').slice(0, 24);
+        if (BUILDINGS[be.type].railStop) {
+          copy.stationName = String(be.stationName || '').slice(0, 24);
+          copy.fluidMode = ['off', 'load', 'unload'].includes(be.fluidMode) ? be.fluidMode : 'off';
+        }
         if (BUILDINGS[be.type].circuitOut) {
           for (const k of ['signal', 'aSignal', 'outSignal', 'op', 'cmp']) if (typeof be[k] === 'string') copy[k] = be[k].slice(0, 24);
           for (const k of ['value', 'bConst', 'outValue']) if (Number.isFinite(Number(be[k]))) copy[k] = Number(be[k]);
@@ -4747,8 +4819,18 @@ export function applyAction(state, playerId, a, events) {
       const bp = state.blueprints[a.id];
       if (!bp) return;
       const flipH = !!a.flipH, flipV = !!a.flipV;
-      let placed = 0;
+      const railTileSet = new Set();
       for (const be of bp.entities) {
+        if (be.type !== 'rail') continue;
+        const pl = blueprintPlacement(be, bp, flipH, flipV);
+        const rx = a.x + pl.x, ry = a.y + pl.y;
+        if (inMap(rx, ry)) railTileSet.add(ry * W + rx);
+      }
+      // 先放铁轨，再放依赖铁轨的车站/信号灯，避免同一次蓝图放置因顺序导致校验失败
+      const ordered = bp.entities.slice().sort((e1, e2) => (e2.type === 'rail' ? 1 : 0) - (e1.type === 'rail' ? 1 : 0));
+      const placedRailTiles = new Set();
+      let placed = 0;
+      for (const be of ordered) {
         const place = blueprintPlacement(be, bp, flipH, flipV);
         const x = a.x + place.x, y = a.y + place.y;
         if (!inMap(x, y)) continue;
@@ -4762,18 +4844,22 @@ export function applyAction(state, playerId, a, events) {
           if (flipH) splitterOutputs = flipSplitterMask(splitterOutputs, 'h');
           if (flipV) splitterOutputs = flipSplitterMask(splitterOutputs, 'v');
         }
-        if (!canPlaceType(state, be.type, x, y, dir).ok) continue;
+        // 幽灵蓝图可依赖蓝图内尚未落地的铁轨；直接落地时只把已经实际放下的铁轨当作有效邻轨
+        const checkOpts = a.instant ? { railTileSet: placedRailTiles } : { ghostRailOk: true, railTileSet };
+        if (!canPlaceType(state, be.type, x, y, dir, checkOpts).ok) continue;
         const opts = { ghost: !a.instant };
         if (BUILDINGS[be.type].belt) opts.beltTurn = beltTurn;
         if (BUILDINGS[be.type].splitter && splitterOutputs !== undefined) opts.splitterOutputs = splitterOutputs;
         if (be.recipe) opts.recipe = be.recipe;
         if (be.stationName) opts.stationName = be.stationName;
+        if (BUILDINGS[be.type].railStop && ['off', 'load', 'unload'].includes(be.fluidMode)) opts.fluidMode = be.fluidMode;
         for (const k of ['signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
         if (a.instant && !state.creative) {
           if (invCount(p.inv, BUILDINGS[be.type].item) <= 0) continue;
           invRemove(p.inv, BUILDINGS[be.type].item, 1);
         }
         addEntity(state, be.type, x, y, dir, opts);
+        if (be.type === 'rail') placedRailTiles.add(y * W + x);
         placed++;
       }
       if (placed) events.push({ type: 'sfx', name: 'place' });
@@ -4819,12 +4905,23 @@ export function applyAction(state, playerId, a, events) {
       if (!rps.length) { events.push({ type: 'toast', text: '自动施工需要至少一座通电的机器人指令中心（并装入建设机器人）', to: playerId }); return; }
       const anchor = p ? { x: Math.floor(p.x), y: Math.floor(p.y) } : { x: Math.floor(rps[0].x), y: Math.floor(rps[0].y) };
       const bpSize = blueprintSize(bp);
+      const railSetAt = (x0, y0) => {
+        const set = new Set();
+        for (const be of bp.entities) {
+          if (be.type !== 'rail') continue;
+          const place = blueprintPlacement(be, bp, false, false);
+          const rx = x0 + place.x, ry = y0 + place.y;
+          if (inMap(rx, ry)) set.add(ry * W + rx);
+        }
+        return set;
+      };
       const canAt = (x0, y0) => {
         if (x0 < 1 || y0 < 1 || x0 + bpSize.w >= W - 1 || y0 + bpSize.h >= H - 1) return false;
+        const railTileSet = railSetAt(x0, y0);
         for (const be of bp.entities) {
-          if (be.type === 'train' || be.type === 'rail') return false;
+          if (be.type === 'train') return false;
           const place = blueprintPlacement(be, bp, false, false);
-          if (!canPlaceType(state, be.type, x0 + place.x, y0 + place.y, place.dir).ok) return false;
+          if (!canPlaceType(state, be.type, x0 + place.x, y0 + place.y, place.dir, { ghostRailOk: true, railTileSet }).ok) return false;
         }
         return true;
       };
@@ -4838,13 +4935,16 @@ export function applyAction(state, playerId, a, events) {
       }
       if (!start) { events.push({ type: 'toast', text: '基地附近 30 格内找不到能放下整张蓝图的空地，请清理障碍或靠近空地再试', to: playerId }); return; }
       let placed = 0;
-      for (const be of bp.entities) {
+      const startRailSet = railSetAt(start.x, start.y);
+      const ordered = bp.entities.slice().sort((e1, e2) => (e2.type === 'rail' ? 1 : 0) - (e1.type === 'rail' ? 1 : 0));
+      for (const be of ordered) {
         const place = blueprintPlacement(be, bp, false, false);
         const x = start.x + place.x, y = start.y + place.y;
-        if (!inMap(x, y) || !canPlaceType(state, be.type, x, y, place.dir).ok) continue;
+        if (!inMap(x, y) || !canPlaceType(state, be.type, x, y, place.dir, { ghostRailOk: true, railTileSet: startRailSet }).ok) continue;
         const opts = { ghost: true };
         if (BUILDINGS[be.type].belt) opts.beltTurn = normalizeBeltTurn(be.beltTurn);
         if (BUILDINGS[be.type].splitter && Number.isInteger(Number(be.splitterOutputs)) && Number(be.splitterOutputs) >= 1 && Number(be.splitterOutputs) <= 7) opts.splitterOutputs = Number(be.splitterOutputs);
+        if (BUILDINGS[be.type].railStop && ['off', 'load', 'unload'].includes(be.fluidMode)) opts.fluidMode = be.fluidMode;
         for (const k of ['recipe', 'stationName', 'signal', 'value', 'aSignal', 'op', 'bConst', 'outSignal', 'cmp', 'outValue', 'condSignal', 'condOp', 'condValue', 'requests', 'circuitPreset', 'presetItem', 'presetMode', 'presetValue', 'presetPeriod']) if (be[k] !== undefined) opts[k] = structuredCloneSafe(be[k]);
         addEntity(state, be.type, x, y, place.dir, opts);
         placed++;
@@ -4864,6 +4964,44 @@ export function applyAction(state, playerId, a, events) {
       events.push({ type: 'sfx', name: 'place' });
       break;
     }
+    case 'station-fluid': {
+      const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
+      if (!e || e.ghost || !BUILDINGS[e.type]?.railStop) return;
+      const mode = ['off', 'load', 'unload'].includes(a.mode) ? a.mode : 'off';
+      e.fluidMode = mode;
+      events.push({ type: 'toast', text: mode === 'load' ? '车站已设为「装液」：液罐车厢停稳后从紧邻的管道/储液罐自动装液' : mode === 'unload' ? '车站已设为「卸液」：液罐车厢停稳后向紧邻的管道/储液罐自动卸液' : '车站液体装卸已关闭', to: playerId });
+      events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
+      break;
+    }
+    case 'train-schedule': {
+      const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
+      if (!e || e.ghost || e.type !== 'train' || e.staticWagon) return;
+      if (a.op === 'reset') {
+        delete e.schedule;
+        events.push({ type: 'toast', text: '列车时刻表已恢复为自动：按全部车站的建造顺序循环停靠', to: playerId });
+      } else {
+        const ids = trainStationsFor(state, e).map(s => s.id);
+        if (a.op === 'add') {
+          const st = state.entities[a.stationId];
+          if (!st || st.ghost || !BUILDINGS[st.type]?.railStop) return;
+          if (!ids.includes(st.id)) ids.push(st.id);
+          e.schedule = ids;
+          events.push({ type: 'toast', text: `已把「${st.stationName || '车站'}」加入列车时刻表`, to: playerId });
+        } else if (a.op === 'remove') {
+          e.schedule = ids.filter(id => id !== a.stationId);
+          events.push({ type: 'toast', text: '已从列车时刻表移除该车站', to: playerId });
+        } else if (a.op === 'move') {
+          const idx = ids.indexOf(a.stationId);
+          const to = idx + Math.round(Number(a.delta) || 0);
+          if (idx >= 0 && to >= 0 && to < ids.length && to !== idx) {
+            [ids[idx], ids[to]] = [ids[to], ids[idx]];
+            e.schedule = ids;
+          }
+        }
+      }
+      events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
+      break;
+    }
     case 'train-dispatch': {
       const e = a.id ? state.entities[a.id] : entityAt(state, a.x, a.y);
       if (!e || e.ghost || e.type !== 'train') return;
@@ -4880,7 +5018,7 @@ export function applyAction(state, playerId, a, events) {
         if (e.staticWagon) return;
         if ((e.fuel || 0) <= 0) {
           events.push({ type: 'toast', text: '列车缺少燃料，无法发车', to: playerId });
-        } else if (e.state === 'loading' || (e.state === 'idle' && trainStations(state).length)) {
+        } else if (e.state === 'loading' || (e.state === 'idle' && trainStationsFor(state, e).length)) {
           if (departTrain(state, e)) events.push({ type: 'toast', text: '列车已手动发车', to: playerId });
           else events.push({ type: 'toast', text: '没有可到达的其他车站', to: playerId });
         } else events.push({ type: 'toast', text: '列车当前无法发车（需要在车站且有燃料）', to: playerId });
@@ -5802,6 +5940,19 @@ function findRailRoute(state, sx, sy, targets) {
 function trainStations(state) {
   return Object.values(state.entities).filter(e => !e.ghost && BUILDINGS[e.type]?.railStop).sort((a, b) => a.id - b.id);
 }
+// 列车有效时刻表：未自定义时自动按全部车站的建造顺序；自定义时按 e.schedule 顺序，自动忽略已拆除的车站并去重
+function trainStationsFor(state, e) {
+  const all = trainStations(state);
+  if (!e || !Array.isArray(e.schedule)) return all;
+  const byId = new Map(all.map(s => [s.id, s]));
+  const out = [], seen = new Set();
+  for (const id of e.schedule) {
+    if (seen.has(id)) continue;
+    const s = byId.get(id);
+    if (s) { seen.add(id); out.push(s); }
+  }
+  return out;
+}
 function sampleRoute(route, d) {
   if (!route || !route.length) return null;
   if (route.length === 1) return { x: route[0].x, y: route[0].y };
@@ -5945,8 +6096,9 @@ function tryCoupleWagon(state, x, y, carType) {
 // 每个火车站有一个固定的站台侧：朝向循环顺序中的上一个车站。
 // 列车正常从上一站方向驶来时车头停在站台铁轨格、车厢拖在站台侧；
 // 如果列车首次从反方向驶来，则让它越过站台再停，使车厢仍停在固定的站台侧，装卸位置不会因首次来向不同而错位。
-function stationPlatformSide(state, station) {
-  const stations = trainStations(state);
+function stationPlatformSide(state, station, train = null) {
+  let stations = train ? trainStationsFor(state, train) : trainStations(state);
+  if (stations.length < 2) stations = trainStations(state);
   if (stations.length < 2) return null;
   const idx = stations.findIndex(s => s.id === station.id);
   if (idx < 0) return null;
@@ -5975,7 +6127,7 @@ function assignTrainToStation(state, e, station) {
   let forward = findRailRoute(state, start.x, start.y, targets);
   if (!forward || !forward.length) return false;
   // 站台侧对齐：若从反方向进站，则找一个越过站台的车头停靠格，让所有车厢仍落在固定站台侧
-  const side = stationPlatformSide(state, station);
+  const side = stationPlatformSide(state, station, e);
   if (side && forward.length >= 2) {
     const end = forward[forward.length - 1];
     const atMyTile = Math.abs(end.x - (side.myTile.x + 0.5)) < 1e-6 && Math.abs(end.y - (side.myTile.y + 0.5)) < 1e-6;
@@ -6007,7 +6159,7 @@ function assignTrainToStation(state, e, station) {
   return true;
 }
 function departTrain(state, e) {
-  const stations = trainStations(state);
+  const stations = trainStationsFor(state, e);
   if (!stations.length) {
     e.state = 'idle'; e.route = null; e.dist = 0; e.stationId = null; e.blocked = 'nostation';
     return false;
@@ -6039,10 +6191,122 @@ function trainCargoTotal(e) {
   for (const car of e.cars || []) for (const v of Object.values(car.inv || {})) n += v || 0;
   return n;
 }
+export function trainCarFluidTotal(car) {
+  if (!car || !car.fluids) return 0;
+  let n = 0;
+  for (const v of Object.values(car.fluids)) n += Number(v) || 0;
+  return n;
+}
+function normalizeTrainCars(e) {
+  const cars = e.cars || [];
+  for (let i = 0; i < cars.length; i++) {
+    const car = cars[i];
+    if (!car || car.km !== 'fluid') continue;
+    if (!car.fluids || typeof car.fluids !== 'object') car.fluids = {};
+    // 旧存档中放进液罐车厢物品栏的流体物品迁移到液罐流体仓（1 件折 1 单位）
+    if (car.inv) {
+      for (const k of Object.keys(car.inv)) {
+        if (!ITEMS[k]?.fluid) continue;
+        const n = Math.max(0, Math.floor(Number(car.inv[k]) || 0));
+        if (n <= 0) { delete car.inv[k]; continue; }
+        const room = Math.max(0, FLUID_WAGON_CAP - trainCarFluidTotal(car));
+        const curType = Object.keys(car.fluids).find(t => (car.fluids[t] || 0) > 1e-6);
+        const take = (curType && curType !== k) ? 0 : Math.min(n, room);
+        if (take > 0) car.fluids[k] = (car.fluids[k] || 0) + take;
+        if (take >= n) delete car.inv[k]; else car.inv[k] = n - take;
+      }
+    }
+  }
+}
+// 找出紧邻某格（液罐车厢所在铁轨格）的所有独立流体网络入口实体
+function fluidNetworksAdjacentToTile(state, tx, ty) {
+  const seen = new Set(), nets = [];
+  for (const d of DIRS) {
+    const e = entityAt(state, tx + d.dx, ty + d.dy);
+    if (!e || e.ghost || !BUILDINGS[e.type]?.fluid || fluidCap(e) <= 0) continue;
+    const net = fluidNetwork(state, e);
+    let minId = e.id;
+    for (const n of net) if (n.id < minId) minId = n.id;
+    if (seen.has(minId)) continue;
+    seen.add(minId); nets.push(e);
+  }
+  return nets;
+}
+// 液罐车厢与相邻流体网络直连装卸。返回实际转移量（流体单位）
+function transferWagonFluid(state, car, netStart, mode, budget) {
+  if (!car || budget <= 1e-9) return 0;
+  if (!car.fluids || typeof car.fluids !== 'object') car.fluids = {};
+  if (mode === 'load') {
+    let type = Object.keys(car.fluids).find(k => (car.fluids[k] || 0) > 1e-6) || null;
+    if (!type) {
+      // 空罐车厢选择相邻网络中存量最多的流体（不混装）
+      let best = -1;
+      for (const ent of fluidNetwork(state, netStart)) {
+        for (const k in (ent.fluids || {})) {
+          if (!ITEMS[k]?.fluid) continue;
+          const amt = Number(ent.fluids[k]) || 0;
+          if (amt > best && fluidNetworkAmount(state, netStart, k) > 1e-6) { best = amt; type = k; }
+        }
+      }
+      if (!type) return 0;
+    }
+    const room = Math.max(0, FLUID_WAGON_CAP - trainCarFluidTotal(car));
+    if (room <= 1e-6) return 0;
+    const avail = fluidNetworkAmount(state, netStart, type);
+    const amt = Math.min(budget, room, avail);
+    if (amt <= 1e-9) return 0;
+    const got = fluidNetworkTake(state, netStart, type, amt);
+    if (got > 0) car.fluids[type] = (car.fluids[type] || 0) + got;
+    return got;
+  }
+  if (mode === 'unload') {
+    let moved = 0;
+    for (const type of Object.keys(car.fluids)) {
+      const have = Number(car.fluids[type]) || 0;
+      if (have <= 1e-6) { delete car.fluids[type]; continue; }
+      const left = Math.min(budget - moved, have);
+      if (left <= 1e-9) break;
+      const room = fluidNetworkRoom(state, netStart, type);
+      const amt = Math.min(left, room);
+      if (amt <= 1e-9) continue;
+      const put = fluidNetworkAdd(state, netStart, type, amt);
+      if (put > 0) {
+        car.fluids[type] = have - put;
+        if (car.fluids[type] <= 1e-9) delete car.fluids[type];
+        moved += put;
+      }
+    }
+    return moved;
+  }
+  return 0;
+}
+function updateTrainFluidTransfer(state, e, dt) {
+  const st = e.stationId ? state.entities[e.stationId] : null;
+  if (!st || st.ghost || !BUILDINGS[st.type]?.railStop) return;
+  const mode = st.fluidMode || 'off';
+  if (mode !== 'load' && mode !== 'unload') return;
+  const cars = e.cars || [];
+  for (let ci = 0; ci < cars.length; ci++) {
+    const car = cars[ci];
+    if (!car || car.km !== 'fluid') continue;
+    const cp = e.carPos?.[ci];
+    if (!cp) continue;
+    const nets = fluidNetworksAdjacentToTile(state, Math.floor(cp.x), Math.floor(cp.y));
+    if (!nets.length) continue;
+    let budget = FLUID_WAGON_RATE * dt;
+    for (const netStart of nets) {
+      if (budget <= 1e-9) break;
+      const moved = transferWagonFluid(state, car, netStart, mode, budget);
+      budget -= moved;
+    }
+  }
+}
 function normalizeTrainRoutes(trainList) {
   for (let i = 0; i < trainList.length; i++) {
     const e = trainList[i];
-    if (!e || !Array.isArray(e.route) || !e.route.length) continue;
+    if (!e) continue;
+    normalizeTrainCars(e);
+    if (!Array.isArray(e.route) || !e.route.length) continue;
     // 旧版路线存的是整数格坐标，新版统一存格中心坐标（.5 偏移），只迁移一次
     if (e.route.every(pt => pt && Number.isInteger(pt.x) && Number.isInteger(pt.y))) {
       e.route = e.route.map(pt => ({ x: pt.x + 0.5, y: pt.y + 0.5 }));
@@ -6224,6 +6488,7 @@ function updateTrains(state, dt, events) {
         if (e.dist >= len - 1e-6) arriveAtStation(state, e, len);
       }
     } else if (e.state === 'loading') {
+      updateTrainFluidTransfer(state, e, dt);
       if (e.dispatchMode === 'hold') {
         e.waitTimer = 0;
         e.blocked = null;
@@ -6262,7 +6527,7 @@ function updateTrains(state, dt, events) {
       e.cd = Math.max(0, (e.cd || 0) - dt);
       if ((e.fuel || 0) <= 0) {
         e.blocked = 'fuel';
-      } else if (e.cd <= 0 && trainStations(state).length) {
+      } else if (e.cd <= 0 && trainStationsFor(state, e).length) {
         e.cd = 2;
         if (!e.route || !e.route.length) departTrain(state, e);
       }

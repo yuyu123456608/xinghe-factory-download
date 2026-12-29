@@ -2984,8 +2984,13 @@ export class Renderer {
     for (const out of tiles) { roundRect(ctx, out.x + 0.06, out.y + 0.06, 0.88, 0.88, 0.08); ctx.fill(); ctx.stroke(); }
     ctx.setLineDash([]); ctx.restore();
   }
-  clientCanPlace(st, type, x, y, tileMap, dir = 0) {
+  clientCanPlace(st, type, x, y, tileMap, dir = 0, opts = {}) {
     const def = BUILDINGS[type]; if (!def) return { ok: false, why: '未知建筑' };
+    const railOkAt = (tx, ty) => {
+      if (opts.railTileSet && opts.railTileSet.has(ty * W + tx)) return true;
+      const n = st.entities[tileMap.get(ty * W + tx)];
+      return !!(n && n.type === 'rail');
+    };
     const fp = footprintOf(type, dir);
     const fw = fp.w, fh = fp.h;
     if (x < 0 || y < 0 || x + fw > W || y + fh > H) return { ok: false, why: '超出地图' };
@@ -3032,15 +3037,14 @@ export class Renderer {
     }
     if (def.railStop) {
       let r = false;
-      for (let dx = 0; dx < fw; dx++) for (const ty of [y - 1, y + fh]) { if (ty < 0 || ty >= H) continue; const n = st.entities[tileMap.get(ty * W + x + dx)]; if (n && n.type === 'rail') r = true; }
-      for (let dy = 0; dy < fh; dy++) for (const tx of [x - 1, x + fw]) { if (tx < 0 || tx >= W) continue; const n = st.entities[tileMap.get((y + dy) * W + tx)]; if (n && n.type === 'rail') r = true; }
+      for (let dx = 0; dx < fw; dx++) for (const ty of [y - 1, y + fh]) { if (ty < 0 || ty >= H) continue; if (railOkAt(x + dx, ty)) r = true; }
+      for (let dy = 0; dy < fh; dy++) for (const tx of [x - 1, x + fw]) { if (tx < 0 || tx >= W) continue; if (railOkAt(tx, y + dy)) r = true; }
       if (!r) return { ok: false, why: '需要紧邻铁轨' };
     }
     if (def.railSignal) {
       let r = false;
       for (const d of DIRS) if (x + d.dx >= 0 && x + d.dx < W && y + d.dy >= 0 && y + d.dy < H) {
-        const n = st.entities[tileMap.get((y + d.dy) * W + (x + d.dx))];
-        if (n && n.type === 'rail') { r = true; break; }
+        if (railOkAt(x + d.dx, y + d.dy)) { r = true; break; }
       }
       if (!r) return { ok: false, why: '需要紧邻铁轨' };
     }
@@ -3101,12 +3105,18 @@ export class Renderer {
       const bp = st.blueprints[g.selected.id];
       if (bp) {
         const fh = !!g.bpFlipH, fv = !!g.bpFlipV;
+        const railTileSet = new Set();
+        for (const be of bp.entities) if (be.type === 'rail') {
+          const pl = blueprintPlacement(be, bp, fh, fv);
+          const rx = x + pl.x, ry = y + pl.y;
+          if (rx >= 0 && ry >= 0 && rx < W && ry < H) railTileSet.add(ry * W + rx);
+        }
         for (const be of bp.entities) {
           const pl = blueprintPlacement(be, bp, fh, fv);
           const bx = x + pl.x, by = y + pl.y, dir = pl.dir;
           let bt = normalizeBeltTurn(be.beltTurn); if (fh) bt = flipBeltTurn(bt, 'h'); if (fv) bt = flipBeltTurn(bt, 'v');
           let so; if (Number.isInteger(Number(be.splitterOutputs))) { so = Number(be.splitterOutputs); if (fh) so = flipSplitterMask(so, 'h'); if (fv) so = flipSplitterMask(so, 'v'); }
-          const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap, dir);
+          const chk = this.clientCanPlace(st, be.type, bx, by, g.tileMap, dir, { railTileSet });
           const bd = footprintOf({ type: be.type, dir });
           if (chk.ok) this.drawGhost(ctx, be.type, bx + bd.w / 2, by + bd.h / 2, dir, o, 0.5, { dirHint: false, beltTurn: bt, splitterOutputs: so });
           else { ctx.fillStyle = 'rgba(255,80,60,.16)'; ctx.fillRect(bx, by, bd.w, bd.h); }

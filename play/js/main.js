@@ -11,7 +11,7 @@ import { Renderer } from './render.js';
 import { initMapEditor, openMapEditor, closeMapEditor } from './map-editor.js';
 import { startMenuScene, stopMenuScene } from './menu-scene.js';
 import { decodeMapPack } from './map-pack.js';
-import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask, fuelValue, fuelSlotStackLimit, fuelRoom, furnaceInputLimit, footprintOf, blueprintSize } from '../shared/world.js';
+import { unpackLightState, isAutoFurnaceDef, furnaceRecipeForItem, flipDirection, flipBeltTurn, flipSplitterMask, fuelValue, fuelSlotStackLimit, fuelRoom, furnaceInputLimit, footprintOf, blueprintSize, FLUID_WAGON_CAP } from '../shared/world.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -178,6 +178,7 @@ function fmtTime(sec) {
   const d = Math.floor(sec / 420) + 1, h = Math.floor((sec % 420) / 17.5), m = Math.floor((sec % 17.5) * 60 / 17.5);
   return `第 ${d} 天 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
+const FLUID_WAGON_RATE_TEXT = '1200 流体/秒';
 function fmtNum(n) { n = Number(n) || 0; if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'; if (n >= 1e4) return (n / 1e3).toFixed(1) + 'k'; return String(Math.round(n)); }
 function dayText(dayTime) {
   const f = Math.max(0, Math.min(1, 0.2 + 0.8 * Math.sin(dayTime * Math.PI * 2)));
@@ -3276,13 +3277,19 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${e.lit ? '<span class="status-dot on"></span>点亮' : '<span class="status-dot"></span>熄灭'}</b></div>${e.circuitPreset === 'indicator' ? `<div class="insp-row"><span>库存指示</span><b>${escapeHTML(ITEMS[e.presetItem]?.name || e.presetItem)} ${e.stockCount ?? 0} ${e.presetMode === 'above' ? '≥' : '<'} ${e.presetValue ?? 10} → ${e.lit ? '点亮' : '熄灭'}</b></div>` : ''}<div class="insp-field"><span>备注文字</span><input data-field="label" value="${escapeHTML(e.label || '')}" placeholder="只显示在检视面板"></div>${stateSignalsHTML(e)}<div class="muted small">接入有正数信号的电路网络时自动发光，夜晚提供照明。</div></div>${circuitPresetHTML(e, def)}`;
   }
   else if (def.railStop) {
-    html += `<div class="insp-section"><div class="insp-field"><span>车站名</span><input data-field="stationName" value="${escapeHTML(e.stationName || '')}" maxlength="20"></div><div class="muted small">列车会在所有火车站之间按建造顺序循环停靠；到达后停靠 6 秒，让机械臂装卸货厢。车站需要紧邻铁轨。每个车站的车厢固定停在朝向循环顺序上一站的一侧（两个车站时即朝另一站的一侧），把装卸机械臂和箱子放在该侧即可稳定装卸。</div></div>`;
+    const fm = e.fluidMode || 'off';
+    html += `<div class="insp-section"><div class="insp-field"><span>车站名</span><input data-field="stationName" value="${escapeHTML(e.stationName || '')}" maxlength="20"></div><div class="insp-field"><span>液体装卸</span><div class="insp-btn-row"><button class="btn xs ${fm === 'off' ? 'accent' : ''}" data-act="station-fluid" data-mode="off">关闭</button><button class="btn xs ${fm === 'load' ? 'accent' : ''}" data-act="station-fluid" data-mode="load">装液</button><button class="btn xs ${fm === 'unload' ? 'accent' : ''}" data-act="station-fluid" data-mode="unload">卸液</button></div></div><div class="muted small">列车会在所有火车站之间按时刻表循环停靠；到达后停靠 6 秒，让机械臂装卸货厢。车站需要紧邻铁轨。每个车站的车厢固定停在朝向循环顺序上一站的一侧（两个车站时即朝另一站的一侧），把装卸机械臂和箱子放在该侧即可稳定装卸。<br>液罐车厢直连装卸：选择「装液」或「卸液」后，停稳的液罐车厢会直接与上下左右紧邻的管道、储液罐、泵等流体设备交换流体（${FLUID_WAGON_RATE_TEXT}），一次只能装一种流体，容量 ${FLUID_WAGON_CAP}。</div></div>`;
   }
   else if (e.type === 'train') {
     const stateName = e.state === 'moving'
       ? (e.blocked === 'fuel' ? '缺少燃料，已停车' : e.blocked === 'signal' ? '等待信号灯' : e.blocked === 'train' ? '前方有列车，等待中' : e.blocked === 'norail' ? '前方铁轨中断，已停车' : '行驶中')
       : e.state === 'loading' ? (e.dispatchMode === 'hold' ? '站内等待（手动发车）' : '正在车站装卸（等待装货阈值/6 秒）')
-      : e.blocked === 'fuel' || (e.fuel || 0) <= 0 ? '缺少燃料，已停车' : e.blocked === 'noroute' ? '没有可到达的车站' : e.blocked === 'nostation' ? '等待设置火车站' : '等待发车';
+      : e.blocked === 'fuel' || (e.fuel || 0) <= 0 ? '缺少燃料，已停车' : e.blocked === 'noroute' ? '没有可到达的车站' : e.blocked === 'nostation' ? (Array.isArray(e.schedule) && e.schedule.length === 0 ? '时刻表为空，等待添加车站' : '等待设置火车站') : '等待发车';
+    const allStations = Object.values(st.entities).filter(x => !x.ghost && BUILDINGS[x.type]?.railStop).sort((a, b) => a.id - b.id);
+    const autoSched = !Array.isArray(e.schedule);
+    const schedIds = autoSched ? allStations.map(s => s.id) : e.schedule.filter(id => allStations.some(s => s.id === id));
+    const schedStations = schedIds.map(id => allStations.find(s => s.id === id)).filter(Boolean);
+    const unlistedStations = allStations.filter(s => !schedIds.includes(s.id));
     const curSt = e.stationId && st.entities[e.stationId] ? st.entities[e.stationId].stationName : '—';
     const cargoNow = e.cars ? e.cars.reduce((s, car) => s + Object.values(car.inv || {}).reduce((a, v) => a + (v || 0), 0), 0) : 0;
     const stats = e.cargoStats || { trips: 0, loaded: 0, unloaded: 0 };
@@ -3290,10 +3297,35 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${stateName}</b></div><div class="insp-row"><span>当前/上一站</span><b>${escapeHTML(curSt)}</b></div><div class="insp-row"><span>调度模式</span><b>${mode === 'hold' ? '站内等待（不自动发车）' : '自动调度'}</b></div><div class="insp-row"><span>货厢当前载货</span><b>${cargoNow} 件 · 发车阈值 ≥ ${e.minLoad || 0}</b></div><div class="insp-row"><span>货运统计</span><b>${stats.trips} 趟 · 装货 ${stats.loaded} / 卸货 ${stats.unloaded} 件</b></div><div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e, true)}
       <div class="insp-btn-row"><button class="btn sm" data-act="train-mode" data-mode="auto">自动调度</button><button class="btn sm" data-act="train-mode" data-mode="hold">站内等待</button><button class="btn sm accent" data-act="train-depart">立即发车</button></div>
       <div class="cond-row"><span class="muted small">满载阈值</span><input id="trainMinLoadInput" type="number" min="0" max="5000" value="${e.minLoad || 0}" style="width:82px"><button class="btn sm" data-act="train-minload">设置阈值</button></div>
-      <div class="muted small">列车消耗燃料行驶，速度 3 格/秒。默认停站 6 秒后自动发车；设置满载阈值后，装货站货量不足阈值时会继续等待装货，卸货站（到站后货量减少）停靠结束即自动发车；切换“站内等待”可让列车一直停靠，适合精确装卸。把货运/液罐/火炮车厢放在列车尾部正后方的空铁轨上会自动挂接到列尾。机械臂只在列车停稳时装卸：对准车头会直接往燃料槽加煤（只能加可燃燃料），对准货运/火炮车厢可装入或取出固体物品，对准液罐车厢只处理流体物品。</div></div>`;
+      <div class="muted small">列车消耗燃料行驶，速度 3 格/秒。默认停站 6 秒后自动发车；设置满载阈值后，装货站货量不足阈值时会继续等待装货，卸货站（到站后货量减少）停靠结束即自动发车；切换“站内等待”可让列车一直停靠，适合精确装卸。把货运/液罐/火炮车厢放在列车尾部正后方的空铁轨上会自动挂接到列尾。机械臂只在列车停稳时装卸：对准车头会直接往燃料槽加煤（只能加可燃燃料），对准货运/火炮车厢可装入或取出固体物品，对准液罐车厢只处理流体物品或由车站「装液/卸液」直连管道与储液罐。</div></div>`;
+    let schedHtml = `<div class="insp-section"><div class="insp-section-title">列车时刻表<span class="muted small" style="font-weight:400;margin-left:6px">${autoSched ? '自动（全部车站按建造顺序）' : '自定义顺序'}</span></div>`;
+    if (schedStations.length) {
+      schedHtml += schedStations.map((s, idx) => `<div class="insp-row"><span><b>${idx + 1}.</b> ${escapeHTML(s.stationName || ('车站 ' + s.id))}${s.fluidMode && s.fluidMode !== 'off' ? ` <span class="muted small">（${s.fluidMode === 'load' ? '装液' : '卸液'}）</span>` : ''}${s.id === e.stationId ? ' <span class="muted small">当前停靠</span>' : ''}</span><span class="insp-btn-row"><button class="btn xs" data-act="train-schedule" data-op="move" data-station="${s.id}" data-delta="-1" ${idx === 0 ? 'disabled' : ''}>↑</button><button class="btn xs" data-act="train-schedule" data-op="move" data-station="${s.id}" data-delta="1" ${idx === schedStations.length - 1 ? 'disabled' : ''}>↓</button><button class="btn xs danger-ghost" data-act="train-schedule" data-op="remove" data-station="${s.id}">×</button></span></div>`).join('');
+    } else schedHtml += `<div class="muted small">时刻表为空：列车不会发车。请在下方添加车站，或恢复自动顺序。</div>`;
+    if (unlistedStations.length) {
+      schedHtml += `<div class="cond-row"><select id="trainScheduleAddSelect">${unlistedStations.map(s => `<option value="${s.id}">${escapeHTML(s.stationName || ('车站 ' + s.id))}</option>`).join('')}</select><button class="btn sm" data-act="train-schedule" data-op="add">添加车站</button></div>`;
+    }
+    if (!autoSched) schedHtml += `<div class="insp-btn-row"><button class="btn xs" data-act="train-schedule" data-op="reset">恢复自动顺序</button></div>`;
+    schedHtml += `<div class="muted small">列车按此顺序循环前往下一站；删除列表中的车站可跳过不停。拆除的车站会自动从时刻表忽略。</div></div>`;
+    html += schedHtml;
     e.cars.forEach((car, i) => {
       const carLabel = car.km === 'loco' ? '车头' : car.km === 'fluid' ? `液罐车厢 ${i}` : car.km === 'artillery' ? `火炮车厢 ${i}` : `货运车厢 ${i}`;
-      html += `<div class="insp-section"><div class="insp-section-title">${carLabel}</div>${car.km === 'loco' ? `<div class="insp-row"><span>燃料槽</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%（${e.fuelItem ? escapeHTML(ITEMS[e.fuelItem]?.name || e.fuelItem) : '无'}）</b></div>` : ''}${invChips(car.inv, '空')}</div>`;
+      let body = '';
+      if (car.km === 'loco') body += `<div class="insp-row"><span>燃料槽</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%（${e.fuelItem ? escapeHTML(ITEMS[e.fuelItem]?.name || e.fuelItem) : '无'}）</b></div>`;
+      if (car.km === 'fluid') {
+        const fs = Object.entries(car.fluids || {}).filter(([, v]) => v > 0.05);
+        const total = fs.reduce((sum, [, v]) => sum + v, 0);
+        if (fs.length) {
+          body += fs.map(([k, v]) => `<div class="insp-row"><span><span class="dot" style="background:${FLUID_COLORS[k] || '#6aa7d8'};margin-right:5px"></span>${escapeHTML(ITEMS[k]?.name || k)}</span><b>${fmtNum(v)} / ${FLUID_WAGON_CAP}</b></div>`).join('');
+          body += progressHTML(total / FLUID_WAGON_CAP * 100);
+        } else body += `<div class="muted small">空罐（容量 ${FLUID_WAGON_CAP}；车站设为装液/卸液后与紧邻管道或储液罐自动装卸）</div>`;
+      }
+      if (car.km === 'fluid') {
+        if (Object.keys(car.inv || {}).some(k => (car.inv[k] || 0) > 0)) body += invChips(car.inv, '');
+      } else if (car.km !== 'loco') {
+        body += invChips(car.inv, '空');
+      }
+      html += `<div class="insp-section"><div class="insp-section-title">${carLabel}</div>${body}</div>`;
     });
     html += storageTransferHTML(e, '在右下背包里搜索煤炭、木材等可燃物并存入即可给列车补充燃料。');
     html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-train">拆除列车并回收</button></div>`;
@@ -3464,9 +3496,16 @@ function initInspectorEvents() {
       G.lastInspector = 0; setTimeout(renderInspector, 180);
     }
     else if (act === 'toggle-auto-resupply') { action({ type: 'patch', x: ent.x, y: ent.y, field: 'autoResupply', value: !(ent.autoResupply !== false) }); G.lastInspector = 0; setTimeout(renderInspector, 160); }
+    else if (act === 'station-fluid') { action({ type: 'station-fluid', id: ent.id, mode: btn.dataset.mode }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
     else if (act === 'train-mode') { action({ type: 'train-dispatch', id: ent.id, mode: btn.dataset.mode }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
     else if (act === 'train-depart') { action({ type: 'train-dispatch', id: ent.id, depart: true }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
     else if (act === 'train-minload') { action({ type: 'train-dispatch', id: ent.id, minLoad: Number($('trainMinLoadInput')?.value) || 0 }); G.lastInspector = 0; setTimeout(renderInspector, 180); }
+    else if (act === 'train-schedule') {
+      const op = btn.dataset.op;
+      const stationId = op === 'add' ? Number($('trainScheduleAddSelect')?.value) : Number(btn.dataset.station);
+      action({ type: 'train-schedule', id: ent.id, op, stationId, delta: Number(btn.dataset.delta) || 0 });
+      G.lastInspector = 0; setTimeout(renderInspector, 180);
+    }
     else if (act === 'remove-train') { action({ type: 'remove-id', id: ent.id }); closeInspector(); }
     else if (act === 'add-request') {
       const item = $('reqItemSelect')?.value, count = Number($('reqCountInput')?.value) || 0;
@@ -4588,7 +4627,7 @@ function renderHelpModal(body) {
     </ul></div>
     <div class="help-card"><h4>高级系统</h4><ul>
       <li><b>石油化工：</b>抽油机放在油田上，管道连到炼油厂；化工厂需要同时接入对应流体与原料。重油/轻油可裂化，石油气做塑料和硫磺。</li>
-      <li><b>铁路：</b>铺四向连续铁轨 → 铁轨旁放火车站 → 用“机车”点到铁轨上，再把货运/液罐/火炮车厢放到列车尾部正后方的空铁轨上自动挂接。每个车站的车厢固定停在朝向循环顺序上一站的一侧（两站时即靠另一站一侧）。列车加燃料后在所有车站间循环，停站 6 秒。机械臂只在列车停稳时工作：对准车头直接往燃料槽加可燃燃料，对准货运车厢装卸固体物品，对准液罐车厢装卸流体物品。信号灯必须紧邻铁轨，把前方铁轨划为闭塞区间，区间有车时亮红灯，后续列车在信号灯前停车等待。</li>
+      <li><b>铁路：</b>铺四向连续铁轨 → 铁轨旁放火车站 → 用“机车”点到铁轨上，再把货运/液罐/火炮车厢放到列车尾部正后方的空铁轨上自动挂接。每个车站的车厢固定停在朝向循环顺序上一站的一侧（两站时即靠另一站一侧）。列车加燃料后在时刻表车站间循环，停站 6 秒；列车检视面板可自定义时刻表顺序（上移/下移/移除/添加车站/恢复自动）。车站检视面板可设「装液/卸液」：液罐车厢停稳后直接与上下左右紧邻的管道、储液罐或泵交换流体（1200 流体/秒，容量 25000，一次只装一种流体）。机械臂只在列车停稳时工作：对准车头直接往燃料槽加可燃燃料，对准货运车厢装卸固体物品，对准液罐车厢装卸流体物品。信号灯必须紧邻铁轨，把前方铁轨划为闭塞区间，区间有车时亮红灯，后续列车在信号灯前停车等待。蓝图可框选保存铁轨、火车站、信号灯及其设置，并支持放置与机器人自动施工。</li>
       <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
       <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
       <li><b>战斗：</b>手枪必须携带弹匣才能射击。普通弹匣容量 10 发、每发 5 物理伤害；穿甲弹匣容量 10 发、每发 8 物理伤害；铀弹匣每发 24。霰弹容量 10 发，每次发射 12 颗弹丸（穿甲霰弹 16 颗），每颗 8 伤害。加农炮、火箭、原子弹、火炮弹药容量均为 1。每个弹匣的剩余子弹独立显示，按 <kbd>E</kbd> 打开背包可点击切换当前弹匣。机枪炮塔射程 18 格、每秒 10 发并逐发消耗弹匣；激光炮塔射程 24 格、单发 20 伤害；喷火炮塔射程 30 格、使用管道供油；火炮炮塔射程 224 格。污染按原版 32×32 区块形成污染云，会向相邻区块扩散并被地表、树木与虫巢吸收；虫巢吸收污染后按兵种污染成本把虫子编入进攻队，每 1～10 分钟随机发动一次进攻，污染区内的虫子也会主动寻找污染源。石墙可以阻挡虫子，虫潮会混编红褐色近战虫（咬咬虫）、黄绿色喷吐虫和破土而出的沙虫。怪物按原版分为小型（前期）、中型（中期）、大型（后期）、巨型（终局）四级：随着时间、污染产量和摧毁虫巢提高进化度，高级虫族血量、伤害、攻击速度和体型都会提升，孵化冷却从 6 秒缩短到 2.5 秒；喷吐虫和沙虫的酸液会在地面留下持续伤害并减速的酸液滩。</li>
