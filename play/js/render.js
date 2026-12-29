@@ -2586,7 +2586,13 @@ export class Renderer {
       }
       ctx.restore();
     }
-    if (e.state === 'loading') { ctx.fillStyle = 'rgba(255,225,140,.9)'; ctx.font = 'bold 0.34px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('装卸中', pos[0].x, pos[0].y - 0.65); }
+    const tag = e.state === 'loading' ? (e.dispatchMode === 'hold' ? '停靠等待' : '装卸中')
+      : e.blocked === 'fuel' ? '缺燃料'
+      : e.blocked === 'signal' ? '等待信号'
+      : e.blocked === 'train' ? '前方有列车'
+      : e.blocked === 'norail' ? '铁轨中断'
+      : '';
+    if (tag && pos[0]) { ctx.fillStyle = 'rgba(255,225,140,.92)'; ctx.font = 'bold 0.34px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(tag, pos[0].x, pos[0].y - 0.65); }
   }
   drawBot(ctx, b, o) {
     const x = b.px, y = b.py;
@@ -2993,7 +2999,14 @@ export class Renderer {
     if (def.train || def.trainCar) {
       const existing = st.entities[tileMap.get(y * W + x)];
       if (!existing || existing.type !== 'rail') return { ok: false, why: '机车与车厢只能放在铁轨上' };
-      if (existing.trainOccupied) return { ok: false, why: '这段铁轨上已经停着列车或车厢' };
+      let occ = false;
+      for (const id in st.entities) {
+        const tr = st.entities[id];
+        if (!tr || tr.ghost || tr.type !== 'train' || !tr.carPos) continue;
+        for (const p of tr.carPos) if (p && Math.abs(p.x - (x + 0.5)) <= 0.68 && Math.abs(p.y - (y + 0.5)) <= 0.68) { occ = true; break; }
+        if (occ) break;
+      }
+      if (occ) return { ok: false, why: '这段铁轨上已经停着列车或车厢' };
       return { ok: true };
     }
     let minerOre = false, oil = false;
@@ -3021,6 +3034,14 @@ export class Renderer {
       let r = false;
       for (let dx = 0; dx < fw; dx++) for (const ty of [y - 1, y + fh]) { if (ty < 0 || ty >= H) continue; const n = st.entities[tileMap.get(ty * W + x + dx)]; if (n && n.type === 'rail') r = true; }
       for (let dy = 0; dy < fh; dy++) for (const tx of [x - 1, x + fw]) { if (tx < 0 || tx >= W) continue; const n = st.entities[tileMap.get((y + dy) * W + tx)]; if (n && n.type === 'rail') r = true; }
+      if (!r) return { ok: false, why: '需要紧邻铁轨' };
+    }
+    if (def.railSignal) {
+      let r = false;
+      for (const d of DIRS) if (x + d.dx >= 0 && x + d.dx < W && y + d.dy >= 0 && y + d.dy < H) {
+        const n = st.entities[tileMap.get((y + d.dy) * W + (x + d.dx))];
+        if (n && n.type === 'rail') { r = true; break; }
+      }
       if (!r) return { ok: false, why: '需要紧邻铁轨' };
     }
     return { ok: true };

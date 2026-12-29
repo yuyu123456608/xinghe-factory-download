@@ -12,6 +12,9 @@ const W = WORLD_W, H = WORLD_H;
 const MAP_SCALE = W / 192; // 地图由 192×192 扩展到更大尺寸时，外围资源/虫巢/遗址半径按比例外扩
 const SPACING = 0.125; // 官方 2.0.77 传送带每格最多 8 件（黄带 15/秒、红带 30/秒、蓝带 45/秒）
 const LANE_SPACING = SPACING * 2; // 双轨：每条轨道每格 4 件，整格 2×4=8 件
+const TRAIN_CAR_SPACING = 0.95;
+const TRAIN_SPEED = 3.0;
+const TRAIN_CAR_ITEM = { loco: 'locomotive', cargo: 'cargo-wagon', fluid: 'fluid-wagon', artillery: 'artillery-wagon' };
 const IDX = (x, y) => y * W + x;
 const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -1722,7 +1725,9 @@ export function addTrainOnRail(state, x, y, dir = 0, opts = {}) {
   const e = { id, type: 'train', x, y, dir: dir & 3, hp: def.hp || 200, maxHp: def.hp || 200, ...opts };
   initEntityState(state, e, opts);
   state.entities[id] = e;
-  under.trainOccupied = id;
+  // 列车不写入图块表，但新列车必须让按 entityRev 缓存的实体列表立即失效
+  state._entityRev = (Number(state._entityRev) || 0) + 1;
+  state._taskCounts = null;
   updateTrainCarPositions(state, e);
   return e;
 }
@@ -1796,11 +1801,16 @@ export function refundEntityToPlayer(e, player) {
   // 机器人中心里额外装载的机器人归还给玩家
   if (e.robotExtras) for (const [k, v] of Object.entries(e.robotExtras)) if (v > 0) invAdd(player.inv, k, v);
   if (def.item) invAdd(player.inv, e.sourceItem || def.item, 1);
+  // 列车车厢是实际挂在列车实体上的，拆除整列车时除车头外也要把每节车厢按物品返还
+  if (e.type === 'train' && !e.staticWagon && Array.isArray(e.cars)) {
+    for (const car of e.cars) {
+      if (!car || car.km === 'loco') continue;
+      const carItem = TRAIN_CAR_ITEM[car.km];
+      if (carItem) invAdd(player.inv, carItem, 1);
+    }
+  }
   // 机器/电炉里安装的模块随建筑一起拆回
   if (Array.isArray(e.modules)) for (const m of e.modules) invAdd(player.inv, m, 1);
-  if (e.type === 'train' && e.sourceItem === undefined && e.staticWagon && e.cars?.[0]) {
-    // 旧存档里的编组车厢没有记录来源，不再额外返还
-  }
   if (def.machine?.cats?.includes('smelting') && e.recipe) {
     // 不返还配方本身
   }
@@ -3678,7 +3688,7 @@ export function canPlaceType(state, type, x, y, dir, opts = {}) {
   if (def.train || def.trainCar) {
     const onRail = existing && existing.type === 'rail';
     if (!onRail) return { ok: false, why: '列车与车厢只能放在铁轨上' };
-    if (existing.trainOccupied) return { ok: false, why: '这段铁轨上已经停着列车或车厢' };
+    if (isRailOccupiedByTrain(state, x, y)) return { ok: false, why: '这段铁轨上已经停着列车或车厢' };
     return { ok: true };
   }
   let hasMinerOre = false, hasOil = false;
@@ -3714,6 +3724,11 @@ export function canPlaceType(state, type, x, y, dir, opts = {}) {
       if (n && n.type === 'rail') { adjRail = true; break; }
     }
     if (!adjRail) return { ok: false, why: '火车站必须紧邻铁轨' };
+  }
+  if (def.railSignal) {
+    let adjRail = false;
+    for (const d of DIRS) if (isRailAt(state, x + d.dx, y + d.dy)) { adjRail = true; break; }
+    if (!adjRail) return { ok: false, why: '铁路信号灯必须紧邻铁轨' };
   }
   return { ok: true };
 }
@@ -4003,18 +4018,23 @@ export function applyAction(state, playerId, a, events) {
         events.push({ type: 'sfx', name: 'place', x: a.x, y: a.y });
         return;
       }
-      // 铁轨上的机车与车厢：统一挂到现有的列车实体上
+      // 铁轨上的机车与车厢：车厢放在列车尾部相邻铁轨时优先挂接，否则作为独立静止车厢
       if (def.train || def.trainCar) {
         const under = entityAt(state, a.x, a.y);
         if (!under || under.type !== 'rail') { events.push({ type: 'toast', text: '机车与车厢只能放在铁轨上', to: playerId }); return; }
         if (a.ghost) return;
         if (!state.creative && invCount(p.inv, car) <= 0) return;
-        if (under.trainOccupied) { events.push({ type: 'toast', text: '这段铁轨上已经停着列车或车厢', to: playerId }); return; }
+        if (isRailOccupiedByTrain(state, a.x, a.y)) { events.push({ type: 'toast', text: '这段铁轨上已经停着列车或车厢', to: playerId }); return; }
         if (!state.creative) invRemove(p.inv, car, 1);
-        const opts = { sourceItem: car };
-        if (def.trainCar) { opts.cars = [{ km: def.trainCar, inv: {} }]; opts.staticWagon = true; }
-        const tr = addTrainOnRail(state, a.x, a.y, dir, opts);
-        if (tr) { under.trainOccupied = tr.id; state.stats.buildingsBuilt++; events.push({ type: 'sfx', name: 'place', x: a.x, y: a.y }); }
+        let tr = null;
+        if (def.trainCar) tr = tryCoupleWagon(state, a.x, a.y, def.trainCar);
+        if (!tr) {
+          const opts = { sourceItem: car };
+          if (def.trainCar) { opts.cars = [{ km: def.trainCar, inv: {} }]; opts.staticWagon = true; }
+          else if (def.locomotive) opts.cars = [{ km: 'loco', inv: {} }];
+          tr = addTrainOnRail(state, a.x, a.y, dir, opts);
+        }
+        if (tr) { state.stats.buildingsBuilt++; events.push({ type: 'sfx', name: 'place', x: a.x, y: a.y }); }
         else if (!state.creative) invAdd(p.inv, car, 1);
         return;
       }
@@ -4228,6 +4248,10 @@ export function applyAction(state, playerId, a, events) {
         removeEntityById(state, e.id);
         events.push({ type: 'toast', text: lost > 0 ? `已拆除墓碑，其中 ${lost} 件物品已销毁` : '已拆除墓碑', to: playerId });
         events.push({ type: 'sfx', name: 'remove', x: e.x, y: e.y });
+        return;
+      }
+      if (e.type === 'rail' && isRailOccupiedByTrain(state, e.x, e.y)) {
+        events.push({ type: 'toast', text: '铁轨上有列车，不能拆除', to: playerId });
         return;
       }
       refundEntityToPlayer(e, p); removeEntityById(state, e.id);
@@ -4788,9 +4812,11 @@ export function applyAction(state, playerId, a, events) {
       }
       if (a.depart) {
         if (e.staticWagon) return;
-        if (e.state === 'loading' || (e.state === 'idle' && (e.fuel || 0) > 0 && trainStations(state).length)) {
-          departTrain(state, e);
-          events.push({ type: 'toast', text: '列车已手动发车', to: playerId });
+        if ((e.fuel || 0) <= 0) {
+          events.push({ type: 'toast', text: '列车缺少燃料，无法发车', to: playerId });
+        } else if (e.state === 'loading' || (e.state === 'idle' && trainStations(state).length)) {
+          if (departTrain(state, e)) events.push({ type: 'toast', text: '列车已手动发车', to: playerId });
+          else events.push({ type: 'toast', text: '没有可到达的其他车站', to: playerId });
         } else events.push({ type: 'toast', text: '列车当前无法发车（需要在车站且有燃料）', to: playerId });
       }
       events.push({ type: 'sfx', name: 'click', x: e.x, y: e.y });
@@ -5622,18 +5648,16 @@ export function tickGame(state, dt, events) {
 }
 
 // ── 铁路与列车 ──────────────────────────────────────────────
+// 铁轨只按上下左右四向连通；不允许对角穿轨或斜穿没有铁轨的拐角
 function isRailAt(state, x, y) {
   const e = entityAt(state, x, y);
   return !!e && !e.ghost && e.type === 'rail';
 }
 function railNeighbors(state, x, y) {
   const out = [];
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    if (!dx && !dy) continue;
-    const nx = x + dx, ny = y + dy;
-    if (!isRailAt(state, nx, ny)) continue;
-    if (dx && dy && !isRailAt(state, x + dx, y) && !isRailAt(state, x, y + dy)) continue;
-    out.push({ x: nx, y: ny });
+  for (const d of DIRS) {
+    const nx = x + d.dx, ny = y + d.dy;
+    if (isRailAt(state, nx, ny)) out.push({ x: nx, y: ny });
   }
   return out;
 }
@@ -5645,8 +5669,41 @@ function stationRailTiles(state, station) {
   }
   return out;
 }
+function nearestRailTile(state, px, py) {
+  const bx = Math.floor(px), by = Math.floor(py);
+  let best = null, bestD = 1e9;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const tx = bx + dx, ty = by + dy;
+    if (!isRailAt(state, tx, ty)) continue;
+    const d = Math.hypot(tx + 0.5 - px, ty + 0.5 - py);
+    if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
+  }
+  if (best) return best;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const tx = bx + dx, ty = by + dy;
+    if (!isRailAt(state, tx, ty)) continue;
+    const d = Math.hypot(tx + 0.5 - px, ty + 0.5 - py);
+    if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
+  }
+  return best;
+}
+// 动态判断某段铁轨上是否停着/经过列车（旧 trainOccupied 只在放置时写入，列车开走后会永久占格）
+function isRailOccupiedByTrain(state, x, y, exceptId = null) {
+  const cx = x + 0.5, cy = y + 0.5;
+  const list = getTrainList(state);
+  for (let ti = 0; ti < list.length; ti++) {
+    const tr = list[ti];
+    if (!tr || tr.ghost || tr._removed || tr.id === exceptId) continue;
+    const pos = tr.carPos || [];
+    for (let i = 0; i < pos.length; i++) {
+      const p = pos[i];
+      if (p && Math.hypot(p.x - cx, p.y - cy) <= 0.68) return true;
+    }
+  }
+  return false;
+}
 function findRailRoute(state, sx, sy, targets) {
-  // 从 (sx,sy) 出发，用 BFS 找最近的目标铁轨格，返回路径点数组
+  // 从 (sx,sy) 出发，用 BFS 找最近的目标铁轨格；返回的路线点使用轨道格中心坐标
   if (!inMap(sx, sy)) return null;
   let start = isRailAt(state, sx, sy) ? { x: sx, y: sy } : null;
   if (!start) {
@@ -5674,25 +5731,30 @@ function findRailRoute(state, sx, sy, targets) {
   const path = []; let cur = found;
   while (cur) { path.push({ x: cur.x, y: cur.y }); cur = prev.get(key(cur.x, cur.y)); }
   path.reverse();
-  return path;
+  return path.map(pt => ({ x: pt.x + 0.5, y: pt.y + 0.5 }));
 }
 function trainStations(state) {
   return Object.values(state.entities).filter(e => !e.ghost && BUILDINGS[e.type]?.railStop).sort((a, b) => a.id - b.id);
 }
 function sampleRoute(route, d) {
   if (!route || !route.length) return null;
-  if (route.length === 1) return { x: route[0].x + 0.5, y: route[0].y + 0.5 };
-  if (d <= 0) return { x: route[0].x + 0.5, y: route[0].y + 0.5 };
+  if (route.length === 1) return { x: route[0].x, y: route[0].y };
+  if (d <= 0) {
+    const a = route[0], b = route[1];
+    const dx = a.x - b.x, dy = a.y - b.y, l = Math.hypot(dx, dy);
+    if (l <= 1e-6) return { x: a.x, y: a.y };
+    const k = -d / l;
+    return { x: a.x + dx * k, y: a.y + dy * k };
+  }
   let remain = d;
   for (let i = 0; i < route.length - 1; i++) {
     const a = route[i], b = route[i + 1];
-    const ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5;
-    const seg = Math.hypot(bx - ax, by - ay);
-    if (remain <= seg) { const t = seg > 0 ? remain / seg : 0; return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t }; }
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (remain <= seg) { const t = seg > 0 ? remain / seg : 0; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; }
     remain -= seg;
   }
   const last = route[route.length - 1];
-  return { x: last.x + 0.5, y: last.y + 0.5 };
+  return { x: last.x, y: last.y };
 }
 function routeLength(route) {
   if (!route || route.length < 2) return 0;
@@ -5700,97 +5762,364 @@ function routeLength(route) {
   for (let i = 0; i < route.length - 1; i++) len += Math.hypot(route[i + 1].x - route[i].x, route[i + 1].y - route[i].y);
   return len;
 }
-function updateTrainCarPositions(state, e) {
-  const carPos = [];
-  const def = BUILDINGS[e.type];
-  if (e.route && e.route.length) {
-    for (let i = 0; i < e.cars.length; i++) carPos.push(sampleRoute(e.route, e.dist - i * 0.95));
-  } else {
-    const d = DIRS[e.dir || 0];
-    for (let i = 0; i < e.cars.length; i++) carPos.push({ x: e.x + 0.5 - d.dx * i * 0.95, y: e.y + 0.5 - d.dy * i * 0.95 });
+function routePointAhead(route, dist) {
+  if (!route || !route.length) return null;
+  let remain = Math.max(0, Number(dist) || 0);
+  for (let i = 0; i < route.length - 1; i++) {
+    const a = route[i], b = route[i + 1];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (remain < seg) return b;
+    remain -= seg;
   }
+  return route[route.length - 1];
+}
+function predictTrainCarPositions(e, dist) {
+  const cars = e.cars || [];
+  const out = [];
+  if (e.route && e.route.length > 1) {
+    for (let i = 0; i < cars.length; i++) out.push(sampleRoute(e.route, dist - i * TRAIN_CAR_SPACING));
+    return out;
+  }
+  if (e.route && e.route.length === 1) {
+    const base = e.route[0], d = DIRS[e.dir & 3] || DIRS[0];
+    for (let i = 0; i < cars.length; i++) out.push({ x: base.x - d.dx * i * TRAIN_CAR_SPACING, y: base.y - d.dy * i * TRAIN_CAR_SPACING });
+    return out;
+  }
+  if (e.carPos && e.carPos.length === cars.length) {
+    for (let i = 0; i < e.carPos.length; i++) out.push({ x: e.carPos[i].x, y: e.carPos[i].y });
+    return out;
+  }
+  const base = e.carPos?.[0] || { x: (e.locoX ?? (e.x + 0.5)), y: (e.locoY ?? (e.y + 0.5)) };
+  const d = DIRS[e.dir & 3] || DIRS[0];
+  for (let i = 0; i < cars.length; i++) out.push({ x: base.x - d.dx * i * TRAIN_CAR_SPACING, y: base.y - d.dy * i * TRAIN_CAR_SPACING });
+  return out;
+}
+function updateTrainCarPositions(state, e) {
+  const carPos = predictTrainCarPositions(e, e.dist || 0);
   e.carPos = carPos;
   e.locoX = carPos[0]?.x ?? e.x + 0.5; e.locoY = carPos[0]?.y ?? e.y + 0.5;
+  // 没有后节车厢时车头朝向靠 e.dir；沿路线行驶时同步更新，避免单节机车转弯后车头仍朝旧方向
+  if (e.route && e.route.length > 1 && carPos[0]) {
+    const head = carPos[0];
+    const ahead = sampleRoute(e.route, (e.dist || 0) + 0.05);
+    if (ahead) {
+      const dx = ahead.x - head.x, dy = ahead.y - head.y;
+      if (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) {
+        if (Math.abs(dx) >= Math.abs(dy)) e.dir = dx >= 0 ? 0 : 2;
+        else e.dir = dy >= 0 ? 1 : 3;
+      }
+    }
+  }
+}
+// 把新路线接在当前列车车尾之后，避免从车站发车时所有车厢先挤到车头再重新拉开
+function trainTailPoints(e) {
+  const n = e.cars?.length || 0;
+  if (n <= 1) return [];
+  if (e.route && e.route.length > 1) {
+    const pts = [];
+    for (let i = n - 1; i >= 1; i--) {
+      const p = sampleRoute(e.route, (e.dist || 0) - i * TRAIN_CAR_SPACING);
+      if (p) pts.push({ x: p.x, y: p.y });
+    }
+    return pts;
+  }
+  if (e.carPos && e.carPos.length >= n) {
+    return e.carPos.slice(1, n).reverse().map(p => ({ x: p.x, y: p.y }));
+  }
+  return [];
+}
+function buildDepartureRoute(e, forwardRoute) {
+  const fwd = forwardRoute.map(p => ({ x: p.x, y: p.y }));
+  if (!fwd.length) return { route: [], dist: 0 };
+  const tail = trainTailPoints(e);
+  if (!tail.length) return { route: fwd, dist: 0 };
+  const route = tail.concat(fwd);
+  let d = 0;
+  for (let i = 1; i <= tail.length; i++) d += Math.hypot(route[i].x - route[i - 1].x, route[i].y - route[i - 1].y);
+  return { route, dist: d };
+}
+function tryCoupleWagon(state, x, y, carType) {
+  const tx = x + 0.5, ty = y + 0.5;
+  let best = null, bestD = 1e9;
+  const list = getTrainList(state);
+  for (let ti = 0; ti < list.length; ti++) {
+    const tr = list[ti];
+    if (!tr || tr.ghost || tr._removed || tr.staticWagon || tr.state === 'moving') continue;
+    const cars = tr.cars || [];
+    if (!cars.length) continue;
+    const tail = tr.carPos?.[cars.length - 1];
+    if (!tail) continue;
+    // 只允许挂在车尾正后方的相邻铁轨格，侧面相邻铁轨仍作为独立静止车厢
+    let ux, uy;
+    const prevCar = cars.length >= 2 ? tr.carPos?.[cars.length - 2] : null;
+    if (prevCar) {
+      const dx = prevCar.x - tail.x, dy = prevCar.y - tail.y, l = Math.hypot(dx, dy);
+      if (l > 1e-4) { ux = dx / l; uy = dy / l; }
+    }
+    if (ux === undefined) { const d = DIRS[tr.dir & 3] || DIRS[0]; ux = d.dx; uy = d.dy; }
+    const behindX = Math.floor(tail.x - ux * 0.98), behindY = Math.floor(tail.y - uy * 0.98);
+    if (behindX !== x || behindY !== y) continue;
+    const d = Math.hypot(tail.x - tx, tail.y - ty);
+    if (d < 1.45 && d < bestD) { bestD = d; best = tr; }
+  }
+  if (!best) return null;
+  best.cars.push({ km: carType, inv: {} });
+  updateTrainCarPositions(state, best);
+  return best;
 }
 function assignTrainToStation(state, e, station) {
-  if (!station) { e.state = 'idle'; e.route = null; e.dist = 0; e.stationId = null; return false; }
+  if (!station) return false;
   const targets = stationRailTiles(state, station);
-  const sx = Math.floor(e.locoX ?? e.x), sy = Math.floor(e.locoY ?? e.y);
-  const route = findRailRoute(state, sx, sy, targets);
-  if (!route) { e.state = 'idle'; e.route = null; e.dist = 0; return false; }
-  e.route = route; e.dist = 0; e.state = 'moving'; e.stationId = station.id; e.waitTimer = 0;
+  if (!targets.length) return false;
+  const head = e.carPos?.[0] || { x: (e.locoX ?? (e.x + 0.5)), y: (e.locoY ?? (e.y + 0.5)) };
+  const start = nearestRailTile(state, head.x, head.y);
+  if (!start) return false;
+  const forward = findRailRoute(state, start.x, start.y, targets);
+  if (!forward || !forward.length) return false;
+  const built = buildDepartureRoute(e, forward);
+  e.route = built.route; e.dist = built.dist; e.state = 'moving'; e.stationId = station.id; e.waitTimer = 0; e.blocked = null;
+  updateTrainCarPositions(state, e);
   return true;
 }
 function departTrain(state, e) {
   const stations = trainStations(state);
-  if (!stations.length) { e.state = 'idle'; e.route = null; e.dist = 0; e.stationId = null; return; }
-  let idx = stations.findIndex(s => s.id === e.stationId);
-  let next;
-  if (idx >= 0) next = stations[(idx + 1) % stations.length];
-  else {
-    // 没有当前站：找离车头最近的站
-    let best = 1e9;
-    for (const s of stations) {
-      const d = dist(e.locoX ?? e.x, e.locoY ?? e.y, s.x + 0.5, s.y + 0.5);
-      if (d < best) { best = d; next = s; }
-    }
+  if (!stations.length) {
+    e.state = 'idle'; e.route = null; e.dist = 0; e.stationId = null; e.blocked = 'nostation';
+    return false;
   }
-  if (!assignTrainToStation(state, e, next)) {
-    // 尝试其他车站
-    for (const s of stations) if (s !== next && assignTrainToStation(state, e, s)) return;
-    e.state = 'idle';
+  const idx = stations.findIndex(s => s.id === e.stationId);
+  const others = stations.filter(s => s.id !== e.stationId);
+  if (!others.length) {
+    // 只有一个车站时不能原地循环发车：留在站内等待，新增第二个车站后再自动出发
+    if (e.stationId) { e.state = 'loading'; e.waitTimer = 1; e.blocked = null; }
+    else { e.state = 'idle'; e.blocked = 'noroute'; }
+    return false;
   }
+  let order = [];
+  if (idx >= 0) {
+    for (let k = 1; k < stations.length; k++) order.push(stations[(idx + k) % stations.length]);
+  } else {
+    const hx = e.locoX ?? (e.x + 0.5), hy = e.locoY ?? (e.y + 0.5);
+    order = others.slice().sort((a, b) => dist(hx, hy, a.x + 0.5, a.y + 0.5) - dist(hx, hy, b.x + 0.5, b.y + 0.5));
+  }
+  for (const s of order) {
+    if (s.id === e.stationId) continue;
+    if (assignTrainToStation(state, e, s)) return true;
+  }
+  e.state = 'idle'; e.blocked = 'noroute';
+  return false;
 }
 function trainCargoTotal(e) {
   let n = 0;
   for (const car of e.cars || []) for (const v of Object.values(car.inv || {})) n += v || 0;
   return n;
 }
+function normalizeTrainRoutes(trainList) {
+  for (let i = 0; i < trainList.length; i++) {
+    const e = trainList[i];
+    if (!e || !Array.isArray(e.route) || !e.route.length) continue;
+    // 旧版路线存的是整数格坐标，新版统一存格中心坐标（.5 偏移），只迁移一次
+    if (e.route.every(pt => pt && Number.isInteger(pt.x) && Number.isInteger(pt.y))) {
+      e.route = e.route.map(pt => ({ x: pt.x + 0.5, y: pt.y + 0.5 }));
+    }
+  }
+}
+// 信号灯拓扑：以信号灯所控制的铁轨格作为闭塞区间起点，区间延伸到下一个信号灯控制的铁轨格之前
+const _railTopoCache = new WeakMap();
+function signalControlledTile(state, e) {
+  const d = DIRS[(e.dir | 0) & 3] || DIRS[0];
+  if (isRailAt(state, e.x + d.dx, e.y + d.dy)) return { x: e.x + d.dx, y: e.y + d.dy };
+  for (const dd of DIRS) if (isRailAt(state, e.x + dd.dx, e.y + dd.dy)) return { x: e.x + dd.dx, y: e.y + dd.dy };
+  return null;
+}
+function buildRailSignalTopology(state) {
+  const rev = Number(state._entityRev) || 0;
+  const cached = _railTopoCache.get(state);
+  if (cached && cached.rev === rev) return cached.topo;
+  const sigs = [];
+  const controlled = new Map();
+  for (const id in state.entities) {
+    const e = state.entities[id];
+    if (!e || e.ghost || e._removed || !BUILDINGS[e.type]?.railSignal) continue;
+    const tile = signalControlledTile(state, e);
+    if (!tile) continue;
+    const key = IDX(tile.x, tile.y);
+    if (controlled.has(key)) continue;
+    controlled.set(key, e);
+    sigs.push({ signal: e, tile, key, blockIndex: sigs.length, block: null });
+  }
+  for (let si = 0; si < sigs.length; si++) {
+    const topo = sigs[si];
+    const set = new Set([topo.key]);
+    const q = [topo.tile]; let h = 0;
+    while (h < q.length) {
+      const cur = q[h++];
+      for (const n of railNeighbors(state, cur.x, cur.y)) {
+        const nk = IDX(n.x, n.y);
+        if (set.has(nk)) continue;
+        const ctrl = controlled.get(nk);
+        if (ctrl && ctrl !== topo.signal) continue;
+        set.add(nk); q.push(n);
+      }
+    }
+    topo.block = set;
+  }
+  const sigById = new Map();
+  for (let si = 0; si < sigs.length; si++) sigById.set(sigs[si].signal.id, si);
+  const topo = { sigs, controlled, sigById };
+  _railTopoCache.set(state, { rev, topo });
+  return topo;
+}
+function computeTrainBlockOccupancy(topo, trainList) {
+  const tileOwners = new Map();
+  for (let ti = 0; ti < trainList.length; ti++) {
+    const tr = trainList[ti];
+    if (!tr || tr.ghost || tr._removed) continue;
+    for (const p of tr.carPos || []) {
+      if (!p) continue;
+      const tx = Math.floor(p.x), ty = Math.floor(p.y);
+      if (!inMap(tx, ty)) continue;
+      const k = IDX(tx, ty);
+      let set = tileOwners.get(k);
+      if (!set) { set = new Set(); tileOwners.set(k, set); }
+      set.add(tr.id);
+    }
+  }
+  return topo.sigs.map(sig => {
+    const occ = new Set();
+    for (const k of sig.block) {
+      const owners = tileOwners.get(k);
+      if (owners) for (const id of owners) occ.add(id);
+    }
+    return occ;
+  });
+}
+function findRedSignalStop(topo, blockOcc, e, dist, lookahead = 12) {
+  if (!e.route || e.route.length < 2) return null;
+  let cum = 0;
+  for (let i = 1; i < e.route.length; i++) {
+    const prev = e.route[i - 1], cur = e.route[i];
+    cum += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    if (cum <= dist + 0.02) continue;
+    if (cum - dist > lookahead) break;
+    const tx = Math.floor(cur.x), ty = Math.floor(cur.y);
+    if (!inMap(tx, ty)) continue;
+    const sig = topo.controlled.get(IDX(tx, ty));
+    if (!sig) continue;
+    const bi = topo.sigById.get(sig.id);
+    if (bi === undefined) continue;
+    const occ = blockOcc[bi];
+    let blocked = false;
+    if (occ) for (const id of occ) if (id !== e.id) { blocked = true; break; }
+    if (blocked) return Math.max(dist, cum - 1.05);
+  }
+  return null;
+}
+function trainsCollide(e, predicted, trainList) {
+  for (let ti = 0; ti < trainList.length; ti++) {
+    const other = trainList[ti];
+    if (!other || other.ghost || other._removed || other.id === e.id) continue;
+    const op = other.carPos || [];
+    for (let oi = 0; oi < op.length; oi++) {
+      const b = op[oi];
+      if (!b) continue;
+      for (let pi = 0; pi < predicted.length; pi++) {
+        const a = predicted[pi];
+        if (a && Math.hypot(a.x - b.x, a.y - b.y) < 1.0) return true;
+      }
+    }
+  }
+  return false;
+}
+function arriveAtStation(state, e, len) {
+  e.dist = len;
+  const st = state.entities[e.stationId];
+  if (st && !st.ghost && BUILDINGS[st.type]?.railStop) {
+    e.state = 'loading'; e.waitTimer = 6;
+    e._arriveCargo = trainCargoTotal(e);
+    e._waitingCargoNotice = false;
+    e.blocked = null;
+  } else {
+    e.state = 'idle'; e.stationId = null; e.route = null; e.dist = 0; e.blocked = 'nostation';
+  }
+}
 function updateTrains(state, dt, events) {
   const trainList = getTrainList(state);
+  normalizeTrainRoutes(trainList);
+  const topo = buildRailSignalTopology(state);
+  const blockOcc = computeTrainBlockOccupancy(topo, trainList);
   for (let ti = 0; ti < trainList.length; ti++) {
     const e = trainList[ti];
     if (!e || e.ghost) continue;
-    if (e.staticWagon) { updateTrainCarPositions(state, e); continue; }
+    if (e.staticWagon) { e.blocked = null; updateTrainCarPositions(state, e); continue; }
     if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
-    const def = BUILDINGS.train;
     if (e.state === 'moving' && e.route && e.route.length) {
-      if ((e.fuel || 0) > 0) {
-        e.fuel = Math.max(0, e.fuel - 600000 * dt);
-        const len = routeLength(e.route);
-        e.dist += 3.0 * dt;
-        if (e.dist >= len) {
-          e.dist = len;
-          const st = state.entities[e.stationId];
-          if (st && !st.ghost && BUILDINGS[st.type]?.railStop) {
-            e.state = 'loading'; e.waitTimer = 6;
-            e._arriveCargo = trainCargoTotal(e);
-            e._waitingCargoNotice = false;
-          }
-          else { e.state = 'idle'; e.route = null; e.stationId = null; }
-        }
+      const len = routeLength(e.route);
+      if ((e.fuel || 0) <= 0) {
+        // 没燃料时停在当前路线位置，保留 route/dist，补燃料后继续行驶
+        e.blocked = 'fuel';
+        updateTrainCarPositions(state, e);
+        continue;
+      }
+      if (e.dist >= len - 1e-6) {
+        arriveAtStation(state, e, len);
       } else {
-        e.state = 'idle'; // 没燃料就停在原地，加燃料后重新发车
-        e.route = null; e.dist = 0; e.stationId = null;
+        const nextPt = routePointAhead(e.route, e.dist);
+        const ntx = nextPt ? Math.floor(nextPt.x) : -1, nty = nextPt ? Math.floor(nextPt.y) : -1;
+        if (!nextPt || !isRailAt(state, ntx, nty)) {
+          e.blocked = 'norail';
+          updateTrainCarPositions(state, e);
+          continue;
+        }
+        let stopAt = len;
+        let blockReason = null;
+        const sigStop = findRedSignalStop(topo, blockOcc, e, e.dist, 12);
+        if (sigStop !== null) { stopAt = Math.min(stopAt, sigStop); blockReason = 'signal'; }
+        const maxAdvance = Math.min(len, e.dist + TRAIN_SPEED * dt, stopAt);
+        let newDist = e.dist;
+        if (maxAdvance > e.dist + 1e-6) {
+          const predicted = predictTrainCarPositions(e, maxAdvance);
+          if (trainsCollide(e, predicted, trainList)) {
+            blockReason = 'train';
+          } else {
+            newDist = maxAdvance;
+            blockReason = null;
+          }
+        } else if (sigStop !== null && stopAt <= e.dist + 1e-4) {
+          blockReason = 'signal';
+        }
+        if (newDist > e.dist + 1e-6) {
+          const moved = newDist - e.dist;
+          e.fuel = Math.max(0, (e.fuel || 0) - moved * 200000);
+          e.dist = newDist;
+          e.blocked = null;
+        } else {
+          e.blocked = blockReason;
+        }
+        if (e.dist >= len - 1e-6) arriveAtStation(state, e, len);
       }
     } else if (e.state === 'loading') {
       if (e.dispatchMode === 'hold') {
-        // 站内等待：保持停靠，不自动发车；等待玩家在列车面板点“立即发车”或切回自动调度
         e.waitTimer = 0;
+        e.blocked = null;
       } else {
         e.waitTimer -= dt;
         const cargo = trainCargoTotal(e);
         const minLoad = Math.max(0, Number(e.minLoad) || 0);
         if (e.waitTimer <= 0) {
-          if (cargo >= minLoad) {
-            const before = e._arriveCargo ?? cargo;
-            if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
-            e.cargoStats.trips += 1;
-            e.cargoStats.loaded += Math.max(0, cargo - before);
-            e.cargoStats.unloaded += Math.max(0, before - cargo);
-            e.lastCargoDelta = cargo - before;
-            e._arriveCargo = cargo;
-            departTrain(state, e);
+          if ((e.fuel || 0) <= 0) {
+            e.blocked = 'fuel';
+            e.waitTimer = 1;
+          } else if (cargo >= minLoad) {
+            if (departTrain(state, e)) {
+              const before = e._arriveCargo ?? cargo;
+              if (!e.cargoStats) e.cargoStats = { trips: 0, loaded: 0, unloaded: 0 };
+              e.cargoStats.trips += 1;
+              e.cargoStats.loaded += Math.max(0, cargo - before);
+              e.cargoStats.unloaded += Math.max(0, before - cargo);
+              e.lastCargoDelta = cargo - before;
+              e._arriveCargo = cargo;
+            }
           } else if (!e._waitingCargoNotice) {
             e._waitingCargoNotice = true;
             events.push({ type: 'toast-all', text: `列车在「${state.entities[e.stationId]?.stationName || '车站'}」等待装货：当前 ${cargo} / 目标 ${minLoad}` });
@@ -5799,26 +6128,29 @@ function updateTrains(state, dt, events) {
       }
     } else {
       e.cd = Math.max(0, (e.cd || 0) - dt);
-      if (e.cd <= 0 && trainStations(state).length) {
+      if ((e.fuel || 0) <= 0) {
+        e.blocked = 'fuel';
+      } else if (e.cd <= 0 && trainStations(state).length) {
         e.cd = 2;
         if (!e.route || !e.route.length) departTrain(state, e);
       }
     }
     updateTrainCarPositions(state, e);
   }
-  // 铁路信号灯：附近 4 格内有行驶/停靠的列车时亮红灯，否则绿灯；大门在有人靠近时自动打开
-  const trains = [];
+  // 基于移动后的位置刷新信号灯状态：闭塞区间内有任意车厢时亮红灯
+  const blockOccAfter = computeTrainBlockOccupancy(topo, trainList);
+  for (let si = 0; si < topo.sigs.length; si++) {
+    const sig = topo.sigs[si].signal;
+    const occupied = blockOccAfter[si] && blockOccAfter[si].size > 0;
+    sig.railSignalState = occupied ? 'red' : 'green';
+    sig.working = !occupied;
+  }
+  // 铁路道口：有人靠近时自动打开
   const players = Object.values(state.players || {});
   for (const id in state.entities) {
     const e = state.entities[id];
     if (!e || e.ghost) continue;
-    if (e.type === 'train') trains.push(e);
-    else if (BUILDINGS[e.type]?.railSignal) {
-      const tx = e.locoX ?? e.x, ty = e.locoY ?? e.y;
-      const occupied = trains.some(tr => dist(tx, ty, tr.locoX ?? tr.x, tr.locoY ?? tr.y) <= 4);
-      e.railSignalState = occupied ? 'red' : 'green';
-      e.working = !occupied;
-    } else if (BUILDINGS[e.type]?.gate) {
+    if (BUILDINGS[e.type]?.gate) {
       e.open = (e.enabled !== false) && circuitPresetAllows(state, e) && players.some(p => !p.dead && dist(p.x, p.y, e.x + 0.5, e.y + 0.5) <= 2.4);
     }
   }

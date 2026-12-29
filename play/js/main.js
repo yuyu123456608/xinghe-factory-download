@@ -1606,7 +1606,7 @@ function describeEntity(e) {
   if (e.fuelMax) parts.push(e.fuel > 0 ? `燃料 ${Math.round(e.fuel / e.fuelMax * 100)}%` : '缺燃料');
   if (def.electric && def.id !== 'brass' && (e.sat ?? 1) <= 0.02) parts.push('未通电');
   if (def.railStop) parts.push(e.stationName);
-  if (e.type === 'train') parts.push(e.state === 'moving' ? '行驶中' : e.state === 'loading' ? '装卸中' : '等待发车');
+  if (e.type === 'train') parts.push(e.state === 'moving' ? (e.blocked === 'fuel' ? '缺燃料' : e.blocked === 'signal' ? '等待信号' : e.blocked === 'train' ? '前方有列车' : e.blocked === 'norail' ? '铁轨中断' : '行驶中') : e.state === 'loading' ? '装卸中' : (e.blocked === 'fuel' ? '缺燃料' : e.blocked === 'noroute' ? '无可达车站' : '等待发车'));
   if (e.type === 'rocket-silo') parts.push(`火箭部件 ${e.parts || 0}/100`);
   return parts.join(' · ');
 }
@@ -3279,7 +3279,10 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-field"><span>车站名</span><input data-field="stationName" value="${escapeHTML(e.stationName || '')}" maxlength="20"></div><div class="muted small">列车会在所有火车站之间按建造顺序循环停靠；到达后停靠 6 秒，让机械臂装卸货厢。车站需要紧邻铁轨。</div></div>`;
   }
   else if (e.type === 'train') {
-    const stateName = e.state === 'moving' ? '行驶中' : e.state === 'loading' ? (e.dispatchMode === 'hold' ? '站内等待（手动发车）' : '正在车站装卸（等待装货阈值/6 秒）') : ((e.fuel || 0) > 0 ? '等待发车' : '缺少燃料，已停车');
+    const stateName = e.state === 'moving'
+      ? (e.blocked === 'fuel' ? '缺少燃料，已停车' : e.blocked === 'signal' ? '等待信号灯' : e.blocked === 'train' ? '前方有列车，等待中' : e.blocked === 'norail' ? '前方铁轨中断，已停车' : '行驶中')
+      : e.state === 'loading' ? (e.dispatchMode === 'hold' ? '站内等待（手动发车）' : '正在车站装卸（等待装货阈值/6 秒）')
+      : e.blocked === 'fuel' || (e.fuel || 0) <= 0 ? '缺少燃料，已停车' : e.blocked === 'noroute' ? '没有可到达的车站' : e.blocked === 'nostation' ? '等待设置火车站' : '等待发车';
     const curSt = e.stationId && st.entities[e.stationId] ? st.entities[e.stationId].stationName : '—';
     const cargoNow = e.cars ? e.cars.reduce((s, car) => s + Object.values(car.inv || {}).reduce((a, v) => a + (v || 0), 0), 0) : 0;
     const stats = e.cargoStats || { trips: 0, loaded: 0, unloaded: 0 };
@@ -3287,7 +3290,7 @@ function renderInspector() {
     html += `<div class="insp-section"><div class="insp-row"><span>状态</span><b>${stateName}</b></div><div class="insp-row"><span>当前/上一站</span><b>${escapeHTML(curSt)}</b></div><div class="insp-row"><span>调度模式</span><b>${mode === 'hold' ? '站内等待（不自动发车）' : '自动调度'}</b></div><div class="insp-row"><span>货厢当前载货</span><b>${cargoNow} 件 · 发车阈值 ≥ ${e.minLoad || 0}</b></div><div class="insp-row"><span>货运统计</span><b>${stats.trips} 趟 · 装货 ${stats.loaded} / 卸货 ${stats.unloaded} 件</b></div><div class="insp-row"><span>燃料</span><b>${Math.round((e.fuel || 0) / (e.fuelMax || 1) * 100)}%</b></div>${progressHTML((e.fuel || 0) / (e.fuelMax || 1) * 100)}${fuelButtonsHTML(e, true)}
       <div class="insp-btn-row"><button class="btn sm" data-act="train-mode" data-mode="auto">自动调度</button><button class="btn sm" data-act="train-mode" data-mode="hold">站内等待</button><button class="btn sm accent" data-act="train-depart">立即发车</button></div>
       <div class="cond-row"><span class="muted small">满载阈值</span><input id="trainMinLoadInput" type="number" min="0" max="5000" value="${e.minLoad || 0}" style="width:82px"><button class="btn sm" data-act="train-minload">设置阈值</button></div>
-      <div class="muted small">列车消耗燃料行驶，速度 3 格/秒。默认停站 6 秒后自动发车；设置满载阈值后，货厢总载货达到阈值才发车；切换“站内等待”可让列车一直停靠，适合精确装卸。</div></div>`;
+      <div class="muted small">列车消耗燃料行驶，速度 3 格/秒。默认停站 6 秒后自动发车；设置满载阈值后，货厢总载货达到阈值才发车；切换“站内等待”可让列车一直停靠，适合精确装卸。把货运/液罐/火炮车厢放在列车尾部相邻的空铁轨上会自动挂接到列尾。</div></div>`;
     e.cars.forEach((car, i) => {
       html += `<div class="insp-section"><div class="insp-section-title">${car.km === 'loco' ? '车头' : `货厢 ${i}`}</div>${invChips(car.inv, '空')}</div>`;
     });
@@ -3295,7 +3298,7 @@ function renderInspector() {
     html += `<div class="insp-btns"><button class="btn sm danger-ghost" data-act="remove-train">拆除列车并回收</button></div>`;
   }
   else if (e.type === 'rail') {
-    html += `<div class="insp-section"><div class="muted small">铁轨：相邻（含对角）铁轨自动连接。列车只能在铁轨上行驶，火车站必须紧邻铁轨。</div></div>`;
+    html += `<div class="insp-section"><div class="muted small">铁轨：只与上下左右四向相邻的铁轨自动连接，不会对角穿轨；弯道由相邻铁轨自动组成。列车只能在铁轨上行驶，火车站和铁路信号灯必须紧邻铁轨。</div></div>`;
   }
   else if (def.pole) {
     html += `<div class="insp-section"><div class="insp-row"><span>供电范围</span><b>${def.pole.wire} 格</b></div><div class="muted small">范围内所有用电建筑自动接入这台电线杆所在的电网；相邻电线杆之间距离不超过两者较小供电范围时自动连线。</div></div>`;
@@ -3332,7 +3335,7 @@ function renderInspector() {
   }
   else if (def.railSignal) {
     const red = e.railSignalState === 'red' || !e.working;
-    html += `<div class="insp-section"><div class="insp-row"><span>信号状态</span><b>${red ? '红灯（前方有列车）' : '绿灯（区间空闲）'}</b></div><div class="muted small">铁路信号灯会在 4 格内有列车时亮红灯，列车驶离后恢复绿灯。</div></div>`;
+    html += `<div class="insp-section"><div class="insp-row"><span>信号状态</span><b>${red ? '红灯（前方区间有列车）' : '绿灯（区间空闲）'}</b></div><div class="muted small">信号灯把前方铁轨划为闭塞区间：区间内有列车时红灯，后续列车会在信号灯前停车等待，区间清空后自动恢复绿灯通行。</div></div>`;
   }
   else {
     html += `<div class="insp-section"><div class="muted small">耐久 ${Math.ceil(e.hp)} / ${e.maxHp} · 右键点击可拆除并回收。</div></div>`;
@@ -4584,7 +4587,7 @@ function renderHelpModal(body) {
     </ul></div>
     <div class="help-card"><h4>高级系统</h4><ul>
       <li><b>石油化工：</b>抽油机放在油田上，管道连到炼油厂；化工厂需要同时接入对应流体与原料。重油/轻油可裂化，石油气做塑料和硫磺。</li>
-      <li><b>铁路：</b>铺连续铁轨 → 铁轨旁放火车站 → 用“列车”物品点到铁轨上。列车加燃料后在所有车站间循环，停站 6 秒；机械臂可对准车头/货厢装卸。</li>
+      <li><b>铁路：</b>铺四向连续铁轨 → 铁轨旁放火车站 → 用“机车”点到铁轨上，再把货运/液罐/火炮车厢放到列车尾部正后方的空铁轨上自动挂接。列车加燃料后在所有车站间循环，停站 6 秒；机械臂可对准车头/货厢装卸。信号灯必须紧邻铁轨，把前方铁轨划为闭塞区间，区间有车时亮红灯，后续列车在信号灯前停车等待。</li>
       <li><b>机器人：</b>机器人指令中心通电后覆盖 20 格。供货箱/储存箱提供材料，需求箱接收物资；蓝图幽灵由建设机器人自动建造。</li>
       <li><b>电路：</b>工具栏“红线/绿线”依次点两个建筑接线。常量信号器输出固定信号，算术/判断运算器处理网络信号，信号灯在正信号时发亮，机械臂可按条件启停。</li>
       <li><b>战斗：</b>手枪必须携带弹匣才能射击。普通弹匣容量 10 发、每发 5 物理伤害；穿甲弹匣容量 10 发、每发 8 物理伤害；铀弹匣每发 24。霰弹容量 10 发，每次发射 12 颗弹丸（穿甲霰弹 16 颗），每颗 8 伤害。加农炮、火箭、原子弹、火炮弹药容量均为 1。每个弹匣的剩余子弹独立显示，按 <kbd>E</kbd> 打开背包可点击切换当前弹匣。机枪炮塔射程 18 格、每秒 10 发并逐发消耗弹匣；激光炮塔射程 24 格、单发 20 伤害；喷火炮塔射程 30 格、使用管道供油；火炮炮塔射程 224 格。污染按原版 32×32 区块形成污染云，会向相邻区块扩散并被地表、树木与虫巢吸收；虫巢吸收污染后按兵种污染成本把虫子编入进攻队，每 1～10 分钟随机发动一次进攻，污染区内的虫子也会主动寻找污染源。石墙可以阻挡虫子，虫潮会混编红褐色近战虫（咬咬虫）、黄绿色喷吐虫和破土而出的沙虫。怪物按原版分为小型（前期）、中型（中期）、大型（后期）、巨型（终局）四级：随着时间、污染产量和摧毁虫巢提高进化度，高级虫族血量、伤害、攻击速度和体型都会提升，孵化冷却从 6 秒缩短到 2.5 秒；喷吐虫和沙虫的酸液会在地面留下持续伤害并减速的酸液滩。</li>
