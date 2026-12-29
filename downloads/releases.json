@@ -1,6 +1,16 @@
 {
-  "current": "20261226-fix89",
+  "current": "20261229-fix90",
   "releases": [
+    {
+      "version": "20261229-fix90",
+      "releasedAt": "2026-12-29",
+      "note": "修复三项问题：手搓配方原料行自动换行，四种材料全部可见；石油加工科技在完成采油并首次采出 1 份原油后自动解锁；高速与极速传送带支持从左右两侧垂直并入。另：本版改用新的 APK 签名密钥，旧签名版本请先导出存档码，卸载旧版后再安装本版并导入存档。",
+      "apkName": "XingheFactory-Android-4e4f06f6.apk",
+      "bytes": 477064,
+      "sha256": "4e4f06f64ba72a42aa70298bc161a720af77bcd83597a65b7305de940b9e5dce",
+      "recordedAt": "2026-12-29T13:18:00.000Z",
+      "rollbackTo": "20261226-fix89"
+    },
     {
       "version": "20261226-fix89",
       "releasedAt": "2026-12-26",
